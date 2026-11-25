@@ -13,7 +13,7 @@ can then open a script by a name relative to `Data`, for instance `CMGS-scripts/
 
 | Folder | Contents |
 |---|---|
-| `Algorithms/` | Interstys: ready-to-use creative recipes (Matrix, Flanger, Chorus, Phaser, Shimmer, Noise, Random, Math, Ring), each with its parameters on its `Instance` line; `Sources.mSL` gives test material. See its README (in French). |
+| `Algorithms/` | Interstys: ready-to-use creative recipes (Matrix, Flanger, Chorus, Phaser, Shimmer, Noise, Random, Math, Ring), each with its parameters on its `Instance` line; `Sources.mSL` gives test material; `Courbes.mSL` makes curves of the module Curves by functions (Interstys, Espaces). See its README (in French). |
 | `Presets/` | Interstys: five generation presets (mSL conductors that transform an input buffer into about ten minutes of sound). See its README (in French). |
 | `Examples/` | Interstys: small examples (a chain of effects, curves, MIDI links of an AKAI MIDI Mix, the dump and removal of the MIDI links, the check of an exported session). |
 | `Tests/` | The test series `Ex-NNNN.mSL` and `check_scripts.py` (below). |
@@ -36,6 +36,7 @@ Numbering of the scripts:
     Ex-1NNN   functions or structures specific to Interstys
     Ex-2NNN   specific to GamePlayer
     Ex-3NNN   specific to Espaces
+    Ex-4NNN   specific to ScriptMaster
 
 check_scripts.py takes the plugin from the name of the log ("syslog-Interstys-..."): it ignores the
 specific scripts of the other plugins, and reports one run in the wrong plugin as a failure.
@@ -59,7 +60,7 @@ plugin peut alors ouvrir un script par un nom relatif à `Data`, par exemple `CM
 
 | Dossier | Contenu |
 |---|---|
-| `Algorithms/` | Interstys : des recettes de création prêtes à l'emploi (Matrix, Flanger, Chorus, Phaser, Shimmer, Noise, Random, Math, Ring), chacune avec ses paramètres sur sa ligne `Instance` ; `Sources.mSL` fournit du matériau d'essai. Voir son README. |
+| `Algorithms/` | Interstys : des recettes de création prêtes à l'emploi (Matrix, Flanger, Chorus, Phaser, Shimmer, Noise, Random, Math, Ring), chacune avec ses paramètres sur sa ligne `Instance` ; `Sources.mSL` fournit du matériau d'essai ; `Courbes.mSL` fait des courbes du module Curves par des fonctions (Interstys, Espaces). Voir son README. |
 | `Presets/` | Interstys : cinq presets de génération (des chefs d'orchestre en mSL qui transforment un buffer d'entrée en une dizaine de minutes de son). Voir son README. |
 | `Examples/` | Interstys : de petits exemples (une chaîne d'effets, des courbes, les liens MIDI d'une MIDI Mix d'AKAI, l'affichage et le retrait des liens MIDI, la vérification d'une session exportée). |
 | `Tests/` | La série de tests `Ex-NNNN.mSL` et `check_scripts.py` (voir *Tests* plus haut). |

@@ -20,7 +20,13 @@
         Up, Down    the last lines run (MCON_NH)
         Left, Right, Home, End, Backspace, Del : edit the line
     A right clic in the module (without Shift : Shift + right clic is the Studio menu) : the menu of the modes,
-    Immediate / Incremental, the context, the columns, the help.
+    Immediate / Incremental, the context, the columns, the threads, the help.
+    (2026-11-25) The threads, in the same menu : "Lock the scripts" pauses every mSL thread of the application, but those
+    of the lines of the console (and those started after the lock) ; "Resume all the paused scripts" ; "Connect to a
+    thread" (running, waiting or paused) : its tables "vars" and "locs" become the context of the lines typed (Incremental),
+    as for a file dropped on the console (now also a connection) ; "Disconnect" : the own context of the console, saved
+    at the connection, comes back ; "Resume" / "Pause the connected thread". The title shows the thread connected, its
+    state, the count of the paused scripts.
     Immediate : each line is compiled alone, its variables do not last after it. Incremental : the variables declared by
     the lines ("var", "loc" : their tables, kept from the garbage collector in 2 entries of mm_usr_prot ; "ext" : their
     names) are known by the next lines (mSL_compile, flag 2, as the evaluator's compile), until "Clear the context". The
@@ -49,8 +55,12 @@
         - its drop loop : mcon_DropCheck(name) for each .mSL file, name as it will be compiled ;
         - its dispatcher : mcon_Tee(SchX) before the run of a thread, mSL_logTee = 0 after it (and after its end or its
           error) ; at the end of a thread (mSL_RC_Stop) mcon_End(SchX, 1), on an error mcon_End(SchX, 0) ;
-        - after its list mm_usr_prot : mcon_prot = mm_usr_prot_ptr; mm_usr_prot_ptr += 2; (both entries 0)
-          (mcon_prot < 0 : no incremental mode).
+        - after its list mm_usr_prot : mcon_prot = mm_usr_prot_ptr; mm_usr_prot_ptr += 4; (the 4 entries 0 ; 0, 1 :
+          the context ; 2, 3 : the own context of the console saved during a connection) (mcon_prot < 0 : no incremental
+          mode, no connection) ;
+        - (2026-11-25) its dispatcher : a thread whose SchedStatus has SchThrPaused (mSL_Scheduler) goes to the list
+          SchedPausedPts instead of running (after the test of mSL_Lock) ; its count of the locked threads (mSL_plck)
+          counts SchedPausedPts too.
 */
 
 <? mcon_part != 1 ? _suppress = 1; ?>
@@ -355,9 +365,97 @@ local(t, n, ip, lg)
     n;
 );
 
-// The context forgotten (the garbage collector frees its tables)
+// (2026-11-25) The threads of the application, seen from the console : lock (pause) the scripts, connect the console to
+// one of them (its tables "vars" and "locs" become the context of the lines typed), disconnect (the own context of the
+// console, saved at the first connection, comes back), resume. Paused : the flag SchThrPaused (mSL_Scheduler) ; the
+// dispatcher of the host puts such a thread in SchedPausedPts instead of running it. The threads of the lines of the
+// console (mcon_Find) are never paused by "Lock the scripts" (a lock pauses the threads present ; those started after it
+// run). A file dropped on the console is connected the same way (mcon_Adopt).
+MCON_NC = 16;               // the threads listed in the menu, at most
+mcon_mT = make_array(MCON_NC);
+mcon_sExt = make_array(max(1, MCON_NX));
+((mcon_mT <= 0) || (mcon_sExt <= 0)) ? (MCON_NC = 0; mcon_mT = mcon_sExt = 0;);
+mcon_cE = mcon_cP = 0;      // the thread connected (its entry, its process number ; 0 : none)
+mcon_sav = 0;               // 1 : the own context of the console is saved (mcon_sA, mcon_sO, mcon_sInc, mcon_sExt...)
+mcon_sA = mcon_sO = mcon_sInc = mcon_sExtN = 0;
+#mcon_sName = "";
+
+// an mSL thread in use (its entry e)
+function mcon_IsThr(e)
+(
+    (e >= SchedFirstEnt) && (e <= SchedLastEnt) && (SchedCode[e] === KRun_mSL_Thread)
+        && ((SchedStatus[e] & SchmSLThrUsed) === SchmSLThrUsed);
+);
+function mcon_Paused(e) ( mcon_IsThr(e) && ((SchedStatus[e] & SchThrPaused) !== 0); );
+// its state, in str
+function mcon_ThrState(str, e) local(l)
+(
+    l = e[SchedThList];
+    mcon_Paused(e) ? strcpy(str, (l === SchedPausedPts) ? "paused" : "pausing") :
+    (l === SchedDlydPts) ? strcpy(str, "waiting (delay)") :
+    (l === SchedEvntPts) ? strcpy(str, "waiting (event)") :
+    (l === SchedSuspPts) ? strcpy(str, "pending") :
+    (l === SchedLockdPts) ? strcpy(str, "locked (system)") : strcpy(str, "running");
+    str;
+);
+// its process number and its name, in str
+function mcon_ThrText(str, e)
+(
+    (SchedThrName[e] === 'Thrd') ? sprintf(str, "%d", SchedPid[e]) :
+        sprintf(str, "%d %s", SchedPid[e], mSL_edit_value(#mcon_tn, SchedThrName[e]));
+    str;
+);
+// the thread connected is still there (its entry, its process number)
+function mcon_ConnAlive() ( (mcon_cE > 0) && mcon_IsThr(mcon_cE) && (SchedPid[mcon_cE] === mcon_cP); );
+
+// the own context of the console saved (once : before the first connection), kept from the garbage collector
+function mcon_CtxSave() local(i)
+(
+    (!mcon_sav && (mcon_sExt > 0) && (mcon_prot >= 0)) ? (
+        mcon_sav = 1;
+        mcon_sA = mcon_ctxA; mcon_sO = mcon_ctxO; mcon_sInc = mcon_inc; strcpy(#mcon_sName, #mcon_ctxName);
+        i = 0; loop(mcon_extN, mcon_sExt[i] = mcon_ext[i]; i += 1;); mcon_sExtN = mcon_extN;
+        mm_usr_prot[mcon_prot + 2] = mcon_sA; mm_usr_prot[mcon_prot + 3] = mcon_sO;
+    );
+);
+// the connection broken : the own context of the console comes back (its variables, Immediate or Incremental)
+function mcon_Disconnect() local(i)
+(
+    mcon_sav ? (
+        mcon_ctxA = mcon_sA; mcon_ctxO = mcon_sO; mcon_inc = mcon_sInc; strcpy(#mcon_ctxName, #mcon_sName);
+        i = 0; loop(mcon_sExtN, mcon_ext[i] = mcon_sExt[i]; i += 1;); mcon_extN = mcon_sExtN;
+        mm_usr_prot[mcon_prot] = mcon_ctxA; mm_usr_prot[mcon_prot + 1] = mcon_ctxO;
+        mm_usr_prot[mcon_prot + 2] = mm_usr_prot[mcon_prot + 3] = 0;
+        mcon_sav = 0;
+        mcon_Log("? Disconnected : the context of the console is back");
+    );
+    mcon_cE = mcon_cP = 0;
+);
+// the console connected to the thread e : its tables "vars" and "locs" become the context (Incremental)
+function mcon_Connect(e) local(thr, n)
+(
+    (mcon_IsThr(e) && (mcon_prot >= 0) && (mcon_sExt > 0) && ((thr = SchedThrdPt[e]) > 0)) ? (
+        mcon_CtxSave();
+        mcon_ctxA = mcon_Fwd(thr[mSL_THR_baseAVars]); mcon_ctxO = mcon_Fwd(thr[mSL_THR_baseOVars]);
+        mcon_extN = 0;
+        mm_usr_prot[mcon_prot] = mcon_ctxA; mm_usr_prot[mcon_prot + 1] = mcon_ctxO;
+        mcon_inc = 1; mcon_cE = e; mcon_cP = SchedPid[e];
+        sprintf(#mcon_ctxName, "thread %s", mcon_ThrText(#mcon_tx, e));
+        n = mcon_CtxCount();
+        sprintf(#mcon_t, "? Connected to the %s (%s, %d name%s) : the lines typed share its variables (? vars, ? locs)",
+            #mcon_ctxName, mcon_ThrState(#mcon_ts, e), n, (n > 1) ? "s" : "");
+        mcon_Log(#mcon_t);
+    ) : (
+        mcon_Log("? This thread can not be connected (no more there, or no context in this application)");
+    );
+);
+
+// The context forgotten (the garbage collector frees its tables ; connected : first disconnected, then the own context
+// of the console is cleared)
 function mcon_CtxClear()
 (
+    mcon_sav ? mcon_Disconnect();
+    mcon_cE = mcon_cP = 0;
     mcon_ctxA = mcon_ctxO = 0; mcon_extN = 0;
     strcpy(#mcon_ctxName, "");
     (mcon_prot >= 0) ? (mm_usr_prot[mcon_prot] = mm_usr_prot[mcon_prot + 1] = 0;);
@@ -393,6 +491,61 @@ local(k, r)
         );
     );
     r;
+);
+
+// (2026-11-25) Lock the scripts : every mSL thread paused, but those of the lines of the console ; returns their count
+function mcon_LockAll() local(e, n)
+(
+    n = 0; e = SchedFirstEnt;
+    while (e <= SchedLastEnt) (
+        (mcon_IsThr(e) && (mcon_Find(e) < 0) && !mcon_Paused(e)) ? (SchedStatus[e] |= SchThrPaused; n += 1;);
+        e += SchedEntSiz;
+    );
+    sprintf(#mcon_t, "? Lock the scripts : %d thread%s paused (the lines of the console still run)", n, (n > 1) ? "s" : "");
+    mcon_Log(#mcon_t);
+    n;
+);
+// the thread e resumed : back in the active list if the dispatcher has put it aside (with the token : the lists are
+// shared by @block and @gfx in the GamePlayer ; not obtained : it stays paused) ; 1 if resumed
+function mcon_Resume(e) local(r)
+(
+    r = 0;
+    mcon_Paused(e) ? (
+        (e[SchedThList] === SchedPausedPts) ? (
+            mSL_tok_wait(2, 0.05) ? (
+                SchedStatus[e] -= (SchedStatus[e] & SchThrPaused);
+                SchedUnchainEnt(SchedPausedPts, e, SchETypeThrd);
+                SchedInsertTail(SchedActivPts, e, SchETypeThrd);
+                mSL_tok_give(2);
+                r = 1;
+            );
+        ) : (
+            SchedStatus[e] -= (SchedStatus[e] & SchThrPaused); r = 1; // (not yet put aside : it simply goes on)
+        );
+    );
+    r;
+);
+// the threads paused, the threads that a lock would pause
+function mcon_PausedN() local(e, n)
+(
+    n = 0; e = SchedFirstEnt;
+    while (e <= SchedLastEnt) ( mcon_Paused(e) ? (n += 1); e += SchedEntSiz; );
+    n;
+);
+function mcon_LockableN() local(e, n)
+(
+    n = 0; e = SchedFirstEnt;
+    while (e <= SchedLastEnt) ( (mcon_IsThr(e) && (mcon_Find(e) < 0) && !mcon_Paused(e)) ? (n += 1); e += SchedEntSiz; );
+    n;
+);
+// all the paused threads resumed
+function mcon_ResumeAll() local(e, n, m)
+(
+    n = m = 0; e = SchedFirstEnt;
+    while (e <= SchedLastEnt) ( mcon_Paused(e) ? (mcon_Resume(e) ? (n += 1) : (m += 1)); e += SchedEntSiz; );
+    sprintf(#mcon_t, "? Resume the scripts : %d thread%s resumed%s", n, (n > 1) ? "s" : "",
+        (m > 0) ? sprintf(#mcon_tw, ", %d still paused (busy : try again)", m) : "");
+    mcon_Log(#mcon_t);
 );
 
 function mcon_Started(ent)
@@ -476,8 +629,11 @@ local(n)
 (
     mcon_val = 0;
     mcon_isinc = (mcon_prot >= 0);
+    // (2026-11-25) a connection, as the menu does : the own context of the console saved first (back at "Disconnect")
+    mcon_isinc ? mcon_CtxSave();
     mcon_Started(ent);
     mcon_isinc ? (
+        mcon_cE = ent; mcon_cP = SchedPid[ent];
         mcon_inc = 1;
         mcon_BaseName(#mcon_adf, #mcon_ctxName);
         n = mcon_CtxCount();
@@ -808,7 +964,7 @@ local(box, siz, n, k, ptr, h, flg, c, cw, gap, rgb, x)
 // The menu of the console (a right clic) : the modes, Immediate / Incremental, the context, the columns, the help
 // (gfx_showmenu : the separators and the title of the sub-menu are not counted, the grayed items are)
 function mcon_Menu()
-local(m, n)
+local(m, n, nl, np, al, nt, e, i, k)
 (
     n = mcon_CtxCount();
     strcpy(#mcon_mnu, (mcon_mode === 0) ? "!" : ""); strcat(#mcon_mnu, "mSL with traces  ( > )|");
@@ -823,6 +979,30 @@ local(m, n)
     strcat(#mcon_mnu, (mcon_cols === 3) ? "!3|" : "3|");
     strcat(#mcon_mnu, (mcon_cols === 4) ? "<!4||" : "<4||");
     strcat(#mcon_mnu, mcon_view ? "!" : ""); strcat(#mcon_mnu, "Show the whole System Log (else : the console only)||");
+    // (2026-11-25) the threads : 12 Lock, 13 Resume all, the sub-menu of the threads to connect (14 ... 14 + max(1, nt) - 1),
+    // then k Disconnect, k + 1 Resume the connected thread, k + 2 Pause it ; k + 3 Help
+    nl = mcon_LockableN(); np = mcon_PausedN(); al = mcon_ConnAlive();
+    strcat(#mcon_mnu, (nl > 0) ? "" : "#");
+    strcat(#mcon_mnu, sprintf(#mcon_mnw, "Lock the scripts : pause the %d mSL thread%s, not those of the console|", nl, (nl > 1) ? "s" : ""));
+    strcat(#mcon_mnu, (np > 0) ? "" : "#");
+    strcat(#mcon_mnu, sprintf(#mcon_mnw, "Resume all the paused scripts (%d)|", np));
+    nt = 0; e = SchedFirstEnt;
+    while ((e <= SchedLastEnt) && (nt < MCON_NC)) ( (mcon_IsThr(e) && (mcon_Find(e) < 0)) ? (mcon_mT[nt] = e; nt += 1;); e += SchedEntSiz; );
+    strcat(#mcon_mnu, ">Connect to a thread (share its vars and locs)|");
+    (nt === 0) ? strcat(#mcon_mnu, "<#No mSL thread|") : (
+        i = 0; loop(nt,
+            e = mcon_mT[i];
+            (i === nt - 1) ? strcat(#mcon_mnu, "<");
+            (al && (e === mcon_cE)) ? strcat(#mcon_mnu, "!");
+            strcat(#mcon_mnu, sprintf(#mcon_mnw, "Thread %s : %s|", mcon_ThrText(#mcon_tx, e), mcon_ThrState(#mcon_ts, e)));
+            i += 1;
+        );
+    );
+    k = 14 + max(1, nt); // (the item after the threads)
+    mcon_sav ? strcat(#mcon_mnu, sprintf(#mcon_mnw, "Disconnect from the %s (the context of the console comes back)|", #mcon_ctxName)) :
+        strcat(#mcon_mnu, "#Disconnect (not connected)|");
+    strcat(#mcon_mnu, (al && mcon_Paused(mcon_cE)) ? "" : "#"); strcat(#mcon_mnu, "Resume the connected thread|");
+    strcat(#mcon_mnu, (al && !mcon_Paused(mcon_cE)) ? "" : "#"); strcat(#mcon_mnu, "Pause the connected thread||");
     strcat(#mcon_mnu, "Help  ( ? )");
     gfx_x = mouse_x; gfx_y = mouse_y;
     m = gfx_showmenu(#mcon_mnu);
@@ -833,7 +1013,13 @@ local(m, n)
     (m === 6) ? (mcon_CtxClear(); mcon_Log("? The context of the console is cleared");) :
     ((m >= 7) && (m <= 10)) ? (mcon_cols = m - 6;) :
     (m === 11) ? (mcon_view = !mcon_view; mcon_scr = 0; mcon_lseen = -1;) :
-    (m === 12) ? (mcon_Help(""););
+    (m === 12) ? mcon_LockAll() :
+    (m === 13) ? mcon_ResumeAll() :
+    ((m >= 14) && (m < 14 + nt)) ? mcon_Connect(mcon_mT[m - 14]) :
+    (m === k) ? mcon_Disconnect() :
+    (m === k + 1) ? (mcon_Resume(mcon_cE) ? mcon_Log("? The connected thread is resumed") : mcon_Log("? Not resumed (busy : try again)");) :
+    (m === k + 2) ? (SchedStatus[mcon_cE] |= SchThrPaused; mcon_Log("? The connected thread is paused");) :
+    (m === k + 3) ? (mcon_Help(""););
     ui_GFXdoNow |= 4;
 );
 
@@ -876,6 +1062,9 @@ local(hneed, hmin, zzmi, hi, n)
                 );
                 strcat(#mcon_title, #mcon_tw);
             );
+            // (2026-11-25) connected : the state of the thread ; scripts paused : their count
+            (mcon_cE > 0) ? strcat(#mcon_title, mcon_ConnAlive() ? sprintf(#mcon_tw, " [%s]", mcon_ThrState(#mcon_ts, mcon_cE)) : " [ended]");
+            ((n = mcon_PausedN()) > 0) ? strcat(#mcon_title, sprintf(#mcon_tw, ", %d script%s paused", n, (n > 1) ? "s" : ""));
             control_group(#mcon_title);
             ui_pad(0, ui_cg_pad_top, 0, ui_cg_pad_bottom);
             ui_split_bottom(hi);

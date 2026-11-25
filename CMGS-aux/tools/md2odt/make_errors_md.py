@@ -14,7 +14,9 @@ rows = [l.rstrip('\n').split('\t') for l in open(E, encoding='utf-8') if l.strip
 rows.sort(key=lambda r: int(r[0]))
 
 def cell(t):
-    t = t.replace('`set(`pval, …)`', '`` set(`pval, …) ``').replace('`thread(`new, …)`', '`` thread(`new, …) ``')
+    # a code span with a symbol inside, `op(`sym, ...)` (set(`pval, …), thread(`new, …), curve(`samples, …) ...) : a
+    # double backquote around it (2026-11-25 : any operation)
+    t = re.sub(r'`(\w+\(`[^`]*\))`', r'`` \1 ``', t)
     # (2026-11-19) a lone backquote (2303 : "` suivi d'un caractère") would open a code span over the next rows ;
     # (2026-11-22) only when the backquotes are odd in count : the closing one of `settings(data( GUI ... ))` is followed
     # by a space too

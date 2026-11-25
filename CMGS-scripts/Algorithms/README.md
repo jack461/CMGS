@@ -183,3 +183,20 @@ Un Ring multiplie sa source A par une porteuse : la source B si elle est branch�
 (`freq`, `wave`, `detune` et `spread` d'un canal au suivant). Modes : `Ring`, `AM` (`amount`), `Up` et `Down` (le
 décaleur de fréquence), `PM` et `FM` (la phase ou la fréquence de A modulée par la porteuse : `index`, en radians ; en
 FM, la déviation vaut `index` × `freq` Hz ; `amount` multiplie l'indice).
+
+## Des courbes faites par un script (Interstys, Espaces)
+
+`Courbes.mSL` se dépose dans Interstys ou dans Espaces : il crée des courbes nommées du module Curves, aussitôt
+utilisables (forme `Curve` d'un LFO, enveloppe des grains, saturation `Curve`, trajectoires). Deux façons, l'opération
+`curve` :
+
+- `curve(`samples, c, a, ty)` : une courbe échantillonnée, les valeurs du bloc `a` (2 à 4096, de x = 0 à x = 1),
+  exactes, d'une forme d'onde (`Wave`) ou d'une enveloppe (`Env`) ; elle ne s'édite pas à la souris :
+  Actions > Convert to points en fait une courbe de points éditable (au plus 128 points) ;
+- `curve(`points, c, a, ty)` : quelques points `x y c` (2 à 128 ; `c` la courbure du segment qui part du point),
+  aussitôt éditables ; tous les types (`Env`, `Wave`, `HEnv`, `QWave`, `HWave`).
+
+`c` est un numéro de courbe (1 à 64) ou un nom ; le bloc `a` vient de `malloc` (rendu par `mfree`), `array` ou
+`data`. Le fichier définit `crvF(c, f, ty)` (4096 valeurs d'une fonction `f(x)`, une lambda-expression) et
+`crvP(c, f, n, ty)` (n points de `f`), puis des exemples : `Impairs`, `Scie8` (formes d'onde), `Cloche`, `Gauss`
+(enveloppes), `Tanh3` (une saturation, 33 points), `Rebonds` (quelques points et leurs courbures).

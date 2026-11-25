@@ -1,0 +1,326 @@
+/*
+    mSL_Scripts.jsfx-inc  (2026-11-25)
+    The module "Scripts" shared by the CMGS applications : the Profile and the exports of the session and of the profile.
+
+    The Profile : an mSL file (any one : a session exported, the user's own file...) that gives an application its stable
+    environment (the place, the instrument, the look, the layout). A file dropped on the module becomes the Profile (it is not
+    run : a clic on its cell runs it) ; saved with the project. A blank instance (a new plug-in, nothing loaded by @serialize
+    about one second after its start) runs the profile found first among (relative to REAPER/Data) :
+        Profiles/<App>.mSL              the user's (REAPER/Data/Profiles/ScriptMaster.mSL...)
+        CMGS-data/Profiles/<App>.mSL    the one of the CMGS installation (none for now)
+    which becomes its Profile. A project loaded keeps its state (the profile is run only on demand).
+
+    The exports, as mSL settings, in the folder Data of the project (mSL_Export : written by CMGS-auxiliary.eel, command 30) :
+        Export session   <name>-<app>-session-<date>.mSL : the settings of the application (the host), then the rubric Layout
+                         (mSL_Layout), then the rubric GUI (mSL_GUI) : dropped on a blank plug-in, they make it identical
+                         (but the recorded data : the buffers, the samples)
+        Export profile   <name>-<app>-profile-<date>.mSL : the same with the profile part of the host (its stable settings)
+    The name is asked at each export (the last one proposed). The action menu also writes these texts in the log (no file,
+    no auxiliary script needed : the tests).
+
+    The pad, one line : 0 "Scripts" ; 1 the Profile (left clic : run it ; right : the menu) ; 2 the name of the exports
+    (clic : the prompt) ; 3 "Export session" ; 4 "Export profile" ; 5 "Actions" (the menu) ; then three lines of text.
+
+    Include in @init, after mSL_Export, mSL_GUI parts 1 and 2 (jg_Text, jg_Menu), mSL_Layout and the panes of the host
+    (keepBlockInfos). The host defines before it :
+        #scr_App                    the name of the application (ScriptMaster...) : the profile of a blank instance, the texts
+        scr_HostRun(fname)          compiles and runs the mSL file fname (ex. doMslCompile)
+        scr_HostText(kind)          writes its own settings with scr_Line(str) : kind 1 the session (all its state), 2 the
+                                    profile (its stable part) ; nothing if it has none
+    and calls : scr_Show(blockId) for its module ; scr_Frame() at each run of @gfx ; scr_DropCheck(file) in its loop of the
+    dropped files (1 : the file was dropped on the module, it becomes the Profile : not to be compiled) ; scr_SerStart() at
+    the start of @serialize (a state loaded : not a blank instance) and scr_Serialize() after its other records (record
+    'scr1' : the Profile, the name).
+    Error codes : none (messages in the log, "Scripts : ...").
+*/
+
+#scr_Prof = "";     // the Profile (a path ; empty : none)
+#scr_Name = "";     // the name of the exports
+#scr_Run = "";      // the file given to scr_HostRun (a stable string : the host may keep it in a list)
+#scr_File = "";     // the last exported file
+#scr_St1 = ""; #scr_St2 = ""; // the status lines (the start, the last action)
+scr_T0 = time_precise(); // the start of the plug-in (@init)
+scr_Loaded = 0;     // 1 : @serialize loaded a state (a project, a preset, an undo)
+scr_Blank = 0;      // 0 : not yet decided ; 1 : a blank instance (its profile searched) ; 2 : a state loaded
+scr_Frames = 0;     // the runs of @gfx since the start (the decision : after some of them)
+scr_xpOn = 0;       // the prompt of the name is open : 1 for a session, 2 for a profile
+scr_Wr = 0;         // the export : 0 nothing, 1 writing, 2 written, 3 not written
+scr_sink = 0;       // scr_Line : 0 the log, 1 the exported text
+scr_rx = scr_ry = scr_rw = scr_rh = 0; scr_visT = 0; // the rectangle of the module (pixels) when it was drawn
+
+// The pad of the module : 1 line of 6 cells
+SCR_PSIZ = 6;
+pad_SCRM = make_jpad(ui_jpad_ty_act | ui_jpad_mk_labs | ui_jpad_mk_colors, 1, SCR_PSIZ, SCR_PSIZ);
+pad_SCRM_Labs = pad_SCRM + pad_SCRM[ui_jpad_labs];
+pad_SCRM_Colrs = pad_SCRM + pad_SCRM[ui_jpad_clrs];
+i__k = 0; loop(SCR_PSIZ, pad_SCRM_Colrs[i__k] = Col_Inactive; pad_SCRM_Labs[i__k] = ""; i__k += 1;);
+ui_jpad_roles_set(pad_SCRM, 0, "iovaac");
+
+// a line of the text : the log or the export
+function scr_Line(str) ( (scr_sink === 1) ? xpt_Line(str) : mSL_log(SysLogBox, str); );
+
+// the short name of a path (after its last / or \)
+function scr_Short(dst, path) local(i, n, c, p)
+(
+    n = strlen(path); p = 0; i = 0;
+    loop(n, c = str_getchar(path, i, 'cu'); ((c === '/') || (c === 92)) ? (p = i + 1); i += 1;); // (92 : the backslash)
+    strcpy_substr(dst, path, p, n - p);
+    dst;
+);
+
+// ---- the Profile
+// run the file f (it becomes the file of scr_HostRun)
+function scr_RunFile(f)
+(
+    strcpy(#scr_Run, f);
+    sprintf(#scr_St2, "Profile run : %s", #scr_Run);
+    mSL_log(SysLogBox, sprintf(#scr_M, "Scripts : the profile %s is run", #scr_Run));
+    scr_HostRun(#scr_Run);
+);
+// the profile of a blank instance : the first file found (REAPER/Data/Profiles, then CMGS-data/Profiles) ; 1 if found
+function scr_FindProfile() local(h, r)
+(
+    r = 0;
+    sprintf(#scr_C, "Profiles/%s.mSL", #scr_App);
+    ((h = file_open(#scr_C)) >= 0) ? (file_close(h); r = 1;) : (
+        sprintf(#scr_C, "CMGS-data/Profiles/%s.mSL", #scr_App);
+        ((h = file_open(#scr_C)) >= 0) ? (file_close(h); r = 1;);
+    );
+    r ? strcpy(#scr_Prof, #scr_C);
+    r;
+);
+// a blank instance : its profile run, if any
+function scr_BlankStart()
+(
+    scr_FindProfile() ? (
+        sprintf(#scr_St1, "A blank instance : its profile %s was run.", #scr_Prof);
+        scr_RunFile(#scr_Prof);
+    ) : (
+        sprintf(#scr_St1, "A blank instance : no profile (REAPER/Data/Profiles/%s.mSL).", #scr_App);
+    );
+);
+// the Profile run now (none : the one of a blank instance, if any)
+function scr_RunProfile()
+(
+    (strlen(#scr_Prof) > 0) ? scr_RunFile(#scr_Prof) : (
+        scr_FindProfile() ? scr_RunFile(#scr_Prof) : (
+            sprintf(#scr_St2, "No profile : drop an mSL file on the module, or put one in REAPER/Data/Profiles/%s.mSL", #scr_App);
+            mSL_log(SysLogBox, sprintf(#scr_M, "Scripts : %s", #scr_St2));
+        );
+    );
+);
+// in the host's loop of the dropped files : a file dropped on the module becomes the Profile (1 : taken)
+function scr_DropCheck(name)
+(
+    ((time_precise() - scr_visT < 1) && (mouse_x >= scr_rx) && (mouse_y >= scr_ry)
+        && (mouse_x < scr_rx + scr_rw) && (mouse_y < scr_ry + scr_rh) && match("*.mSL", name)) ? (
+        strcpy(#scr_Prof, name);
+        sprintf(#scr_St2, "Profile : %s (a clic on its cell runs it)", #scr_Prof);
+        mSL_log(SysLogBox, sprintf(#scr_M, "Scripts : the profile is now %s (not run)", #scr_Prof));
+        ui_GFXdoNow |= 1;
+        1;
+    ) : 0;
+);
+
+// ---- the exports
+// the text of an export (kind 1 the session, 2 the profile) : with scr_Line, in the log (sink 0) or the file (1)
+function scr_Text(kind, sink)
+(
+    scr_sink = sink;
+    xpt_Date(#scr_D, 1);
+    scr_Line(sprintf(#scr_T, "print(\"%s. %s %s, exporte%s le %s.\");", #scr_Name, (kind === 1) ? "Session" : "Profil",
+        #scr_App, (kind === 1) ? "e" : "", #scr_D));
+    scr_Line("");
+    scr_Line(sprintf(#scr_T, "%c*", '/'));
+    (kind === 1) ? (
+        scr_Line(sprintf(#scr_T, "  Session \"%s\" de %s, exportee le %s.", #scr_Name, #scr_App, #scr_D));
+        scr_Line("  Deposee sur un plug-in vierge, ou choisie comme profil : les reglages de l'application, ses onglets, ses modules,");
+        scr_Line("  leurs hauteurs et l'aspect de l'interface sont refaits a l'identique (sauf les donnees enregistrees : les tampons).");
+    ) : (
+        scr_Line(sprintf(#scr_T, "  Profil \"%s\" de %s, exporte le %s.", #scr_Name, #scr_App, #scr_D));
+        scr_Line("  Les reglages stables de l'application, ses onglets, ses modules et l'aspect de l'interface. Copie dans");
+        scr_Line(sprintf(#scr_T, "  REAPER/Data/Profiles/%s.mSL, il est execute par chaque nouveau plug-in vierge.", #scr_App));
+    );
+    scr_Line(sprintf(#scr_T, "*%c", '/'));
+    scr_Line("");
+    scr_HostText(kind); // (the settings of the application)
+    // the layout, then the look (the count of the tabs : set by Layout, after Clear, before GUI)
+    lay_Write(sink);
+    scr_Line("");
+    sprintf(#scr_T, "settings(data( %s ));", jg_Text(#jg_w));
+    (sink === 1) ? xpt_Block(#scr_T, 0) : scr_Line(#scr_T);
+    scr_sink = 0;
+);
+// the prompt of the name (kind 1 a session, 2 a profile ; 3 : only the name)
+function scr_XpAsk(kind) local(c)
+(
+    ((kind !== 3) && ((c = xpt_Ready()) !== 0)) ? (
+        sprintf(#scr_St2, "No export : the auxiliary script CMGS-auxiliary.eel %s", (c === 1) ? "is not running" :
+            (c === 2) ? "is too old (start it again)" : "is busy (try again)");
+        mSL_log(SysLogBox, sprintf(#scr_M, "Scripts : %s", #scr_St2));
+    ) : (
+        scr_xpOn = kind;
+        ui_screen_open("control.prompt");
+        ui_screen_arg(0, #scr_Name);
+        ui_screen_arg(1, (kind === 1) ? "The name of the exported session" : (kind === 2) ? "The name of the exported profile" :
+            "The name of the exports");
+    );
+);
+function scr_XpDo(kind)
+(
+    xpt_Clean(#scr_Name);
+    xpt_Begin();
+    scr_Text(kind, 1);
+    xpt_Ov ? (
+        strcpy(#scr_St2, "No export : the text is too long for the exchange area");
+        mSL_log(SysLogBox, sprintf(#scr_M, "Scripts : %s", #scr_St2));
+    ) : (
+        xpt_FileName(#scr_File, #scr_Name, (strlen(#jg_App) > 0) ? #jg_App : "cmgs", (kind === 1) ? "session" : "profile");
+        xpt_Who = 'scr'; xpt_Send(#scr_File);
+        scr_Wr = 1;
+        sprintf(#scr_St2, "Writing %s", #scr_File);
+    );
+);
+
+// Each run of @gfx : the decision blank / loaded, the prompt closed, the file written
+function scr_Frame() local(r)
+(
+    scr_Frames += 1;
+    ((scr_Blank === 0) && (scr_Frames > 5) && (time_precise() - scr_T0 > 1)) ? (
+        scr_Loaded ? (
+            scr_Blank = 2; strcpy(#scr_St1, "Loaded with the project (its profile : only on demand).");
+        ) : (
+            scr_Blank = 1; scr_BlankStart();
+        );
+        ui_GFXdoNow |= 1;
+    );
+    (scr_xpOn && !(ui_screen() == "control.prompt")) ? (
+        r = scr_xpOn; scr_xpOn = 0;
+        ((r !== 3) && (strlen(#scr_Name) > 0)) ? scr_XpDo(r);
+        ui_GFXdoNow |= 1;
+    );
+    ((r = xpt_PollFor('scr')) !== 0) ? (
+        scr_Wr = (r > 0) ? 2 : 3;
+        sprintf(#scr_St2, (r > 0) ? "Written : %s" : "Not written : %s", #scr_File);
+        mSL_log(SysLogBox, sprintf(#scr_M, "Scripts : %s", #scr_St2));
+        ui_GFXdoNow |= 1;
+    );
+);
+
+// ---- the module
+function scr_Show(blockId)
+local(h1, h3, hneed, zzmi, zz, c, m, cl)
+(
+    h1 = uix_jpadHeight(1);
+    h3 = uix_jBoxHeight(3);
+    hneed = h1 + h3 + ui_jd_ctgr + 8;
+    (ui_height() >= hneed) ? (
+        ui_split_top(hneed);
+            zzmi = ui_hover();
+            keepBlockInfos(blockId);
+            scr_rx = ui_left_retina(); scr_ry = ui_top_retina(); scr_rw = ui_width_retina(); scr_rh = ui_height_retina();
+            scr_visT = time_precise();
+            (zzmi) ? (
+                ui_push();
+                    ui_color(Col_Frame);
+                    ui_border();
+                ui_pop();
+            );
+            control_group("Scripts : the profile, the exports");
+            ui_pad(0, ui_cg_pad_top, 0, ui_cg_pad_bottom);
+            ui_split_top(h1);
+                ui_pad(1, 2, 2, 2);
+                c = xpt_Ready();
+                mSL_setStrArray(pad_SCRM_Labs, SCR_PSIZ);
+                strcpy(pad_SCRM_Labs[0], "Scripts");
+                pad_SCRM_Colrs[0] = Col_InfoA;
+                (strlen(#scr_Prof) > 0) ? (
+                    strcpy(pad_SCRM_Labs[1], "Profile: "); strcat(pad_SCRM_Labs[1], scr_Short(#scr_S, #scr_Prof));
+                ) : strcpy(pad_SCRM_Labs[1], "No profile");
+                pad_SCRM_Colrs[1] = Col_P1;
+                (strlen(#scr_Name) > 0) ? strcpy(pad_SCRM_Labs[2], #scr_Name) : strcpy(pad_SCRM_Labs[2], "Name ?");
+                pad_SCRM_Colrs[2] = (strlen(#scr_Name) > 0) ? Col_P1 : Color_Goldenrod;
+                strcpy(pad_SCRM_Labs[3], "Export session");
+                pad_SCRM_Colrs[3] = (c === 0) ? Color_Limegreen : Col_Inactive;
+                strcpy(pad_SCRM_Labs[4], "Export profile");
+                pad_SCRM_Colrs[4] = (c === 0) ? Color_Limegreen : Col_Inactive;
+                strcpy(pad_SCRM_Labs[5], "Actions");
+                pad_SCRM_Colrs[5] = Col_P1;
+                ui_jpad_mark(pad_SCRM, 1, 0, strlen(#scr_Prof) === 0);
+                ui_jpad_mark(pad_SCRM, 3, 0, c !== 0);
+                ui_jpad_mark(pad_SCRM, 4, 0, c !== 0);
+                zz = control_jpad(pad_SCRM);
+                (zz > 0) ? (
+                    ui_GFXdoNow |= 4;
+                    cl = pad_SCRM[ui_jpad_last] - 1;
+                    (zz & (ui_jpad_ev_rmc | ui_jpad_ev_lmc)) ? (
+                        (cl === 1) ? (
+                            (zz & ui_jpad_ev_rmc) ? (
+                                sprintf(#scr_mnu, "#The profile : %s|Run the profile now|%sForget the profile|Find the profile of a blank instance (REAPER/Data/Profiles/%s.mSL)|Write the path of the profile in the log",
+                                    (strlen(#scr_Prof) > 0) ? #scr_Prof : "none (drop an mSL file on the module)",
+                                    (strlen(#scr_Prof) > 0) ? "" : "#", #scr_App);
+                                m = jg_Menu(#scr_mnu);
+                                (m === 2) ? scr_RunProfile() :
+                                (m === 3) ? (strcpy(#scr_Prof, ""); strcpy(#scr_St2, "No profile");) :
+                                (m === 4) ? (
+                                    scr_FindProfile() ? sprintf(#scr_St2, "Profile : %s (a clic on its cell runs it)", #scr_Prof) :
+                                        sprintf(#scr_St2, "No file REAPER/Data/Profiles/%s.mSL", #scr_App);
+                                ) :
+                                (m === 5) ? mSL_log(SysLogBox, sprintf(#scr_M, "Scripts : the profile : \"%s\"", #scr_Prof));
+                            ) : scr_RunProfile();
+                        ) :
+                        (cl === 2) ? scr_XpAsk(3) :
+                        (cl === 3) ? scr_XpAsk(1) :
+                        (cl === 4) ? scr_XpAsk(2) :
+                        (cl === 5) ? (
+                            m = jg_Menu("#Actions|Write the session in the log (no file)|Write the profile in the log (no file)|Write the rubric Layout in the log");
+                            (m === 2) ? scr_Text(1, 0) :
+                            (m === 3) ? scr_Text(2, 0) :
+                            (m === 4) ? lay_Write(0);
+                        );
+                    );
+                );
+            ui_pop();
+            ui_split_top(h3);
+                ui_pad(4, 2, 4, 2);
+                ui_pcolor(ui_jcolor_text);
+                ui_align(0, 0);
+                ui_split_top(ui_texth());
+                    (strlen(#scr_Prof) > 0) ? sprintf(#scr_S, "Profile : %s", #scr_Prof) : strcpy(#scr_S, "No profile (drop an mSL file here to choose one).");
+                    ui_text(#scr_S);
+                ui_pop();
+                ui_split_top(ui_texth()); ui_text(#scr_St1); ui_pop();
+                (c === 1) ? strcpy(#scr_S, "No auxiliary script (CMGS-auxiliary.eel) : no export.") :
+                (c === 2) ? strcpy(#scr_S, "CMGS-auxiliary.eel must be started again (an old version) : no export.") :
+                (strlen(#scr_St2) > 0) ? strcpy(#scr_S, #scr_St2) :
+                sprintf(#scr_S, "The exports go to the folder %s of the project.", #xpt_Folder);
+                ui_split_top(ui_texth()); ui_text(#scr_S); ui_pop();
+            ui_pop();
+        ui_pop();
+    );
+);
+
+// At the start of @serialize : a state with data loaded (a project, a preset, an undo) : the instance is not blank (a read
+// without any data, if REAPER does one for a new plug-in, does not count)
+function scr_SerStart() ( (file_avail(0) > 0) ? (scr_Loaded = 1); );
+// @serialize, after the other records of the host : the record 'scr1' (the Profile, the name)
+function scr_Serialize()
+(
+    (file_avail(0) >= 0) ? (
+        // ===LOAD===
+        (file_avail(0) > 0) ? (
+            memset(ser_hdr, 0, 4);
+            load_mem(0, ser_hdr, 4);
+            (ser_hdr[0] === 'scr1') ? (
+                file_string(0, #scr_Prof);
+                file_string(0, #scr_Name);
+            );
+        );
+    ) : (
+        // ===SAVE===
+        ser_hdr[0] = 'scr1'; ser_hdr[1] = 1; ser_hdr[2] = ser_hdr[3] = 0;
+        save_mem(0, ser_hdr, 4);
+        file_string(0, #scr_Prof);
+        file_string(0, #scr_Name);
+    );
+);

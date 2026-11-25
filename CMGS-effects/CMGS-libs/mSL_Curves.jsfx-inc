@@ -123,6 +123,21 @@ crv_phU = make_array(CRV_PHN); crv_phT = make_array(CRV_PHN); crv_phC = make_arr
 crv_phK = make_array(CRV_PHN); crv_phX = make_array(CRV_PHN);
 i__k = 0; loop(CRV_PHN, crv_phT[i__k] = -10; i__k += 1;);
 
+// (2026-11-25) The sampled curves (the mSL operation curve(`samples, ...), crv_OpCurve) : CRV_SN values of the complete
+// form F(j / CRV_TN), j = 0 ... CRV_TN, kept exactly in crv_smp (their table is their copy) ; the flag CRV_SAMPLED in crv_fF
+// (the types Env and Wave only : the complete form is the part edited) ; their points : an approximation (at most
+// CRV_PMX points, crv_SmpPoints), used by the code that reads the points (the dumps, the exports, Interstys), and kept when
+// the curve is converted to points (crv_SmpOff : an ordinary curve again, editable). crv_smpV : the version of the values
+// (each crv_SmpSet), crv_smpB : the version of the table (crv_Build).
+CRV_SAMPLED = 2;
+CRV_SN = CRV_TN + 1;
+crv_smp = make_array(CRV_MX * CRV_SN);
+crv_smpV = make_array(CRV_MX); crv_smpB = make_array(CRV_MX);
+crv_smpK = make_array(CRV_SN);            // (crv_SmpPoints : the samples kept)
+crv_smpS = make_array(4 * CRV_SN + 8);    // (crv_SmpPoints : its stack of intervals)
+crv_kSmp = mSL_symbol("samples"); crv_kPtsOp = mSL_symbol("points");
+crv_opB = make_array(CRV_TN + 8);         // (crv_OpCurve : the values of the block, their signs merged)
+
 // The block of the curve k ; it exists
 function crv_B(k) ( crv_blk + max(0, min(CRV_MX - 1, k|0)) * CRV_BS; );
 function crv_Ex(k) local(b) ( b = crv_B(k); (k >= 0) && (k < CRV_MX) && (b[crv_fU] > 0); );
@@ -132,14 +147,20 @@ function crv_Ex(k) local(b) ( b = crv_B(k); (k >= 0) && (k < CRV_MX) && (b[crv_f
 CRV_KS = 1000;
 function crv_Shape(t, c) ( (c === 0) ? t : t / (t + (CRV_KS ^ (-c)) * (1 - t)); );
 
-// The value of the curve b at x in [0, 1] (the part edited, V)
-function crv_Val(b, x) local(n, p, i, x0, x1)
+// The value of the curve b at x in [0, 1] (the part edited, V ; 2026-11-25 : a sampled curve of crv_blk, its values)
+function crv_Val(b, x) local(n, p, i, x0, x1, k, s)
 (
-    n = b[crv_fN]; p = b + crv_fP;
     x = max(0, min(1, x));
-    i = 0; while ((i < n - 2) && (p[3 * (i + 1)] <= x)) ( i += 1; );
-    p += 3 * i; x0 = p[0]; x1 = p[3];
-    (x1 <= x0) ? p[4] : p[1] + (p[4] - p[1]) * crv_Shape((x - x0) / (x1 - x0), p[2]);
+    ((b[crv_fF] & CRV_SAMPLED) && (b >= crv_blk) && (b < crv_blk + CRV_MX * CRV_BS)) ? (
+        k = floor((b - crv_blk) / CRV_BS); s = crv_smp + k * CRV_SN;
+        x *= CRV_TN; i = min(CRV_TN - 1, floor(x));
+        s[i] + (x - i) * (s[i + 1] - s[i]);
+    ) : (
+        n = b[crv_fN]; p = b + crv_fP;
+        i = 0; while ((i < n - 2) && (p[3 * (i + 1)] <= x)) ( i += 1; );
+        p += 3 * i; x0 = p[0]; x1 = p[3];
+        (x1 <= x0) ? p[4] : p[1] + (p[4] - p[1]) * crv_Shape((x - x0) / (x1 - x0), p[2]);
+    );
 );
 
 // The lowest y of the type ty : 0 for the envelopes, -1 for the waveforms
@@ -166,7 +187,7 @@ function crv_Clamp(b) local(lo, ty, p)
     b[crv_fN] = max(2, min(CRV_PMX, 0|b[crv_fN]));
     lo = crv_Lo(ty);
     p = b + crv_fP; loop(b[crv_fN], p[0] = max(0, min(1, p[0])); p[1] = max(lo, min(1, p[1])); p[2] = max(-1, min(1, p[2])); p += 3;);
-    ((ty !== CRV_ENV) && (ty !== CRV_WAVE)) ? (b[crv_fF] = b[crv_fF] & (-1 ~ CRV_PER));
+    ((ty !== CRV_ENV) && (ty !== CRV_WAVE)) ? (b[crv_fF] = b[crv_fF] & (-1 ~ (CRV_PER | CRV_SAMPLED))); // (2026-11-25 : sampled : Env, Wave)
     (b[crv_fF] & CRV_PER) ? (b[crv_fP + 3 * (b[crv_fN] - 1) + 1] = b[crv_fP + 1]);
     ((ty === CRV_QWAVE) || (ty === CRV_HWAVE)) ? (b[crv_fP + 1] = 0);
     (ty === CRV_HWAVE) ? (b[crv_fP + 3 * (b[crv_fN] - 1) + 1] = 0);
@@ -193,6 +214,12 @@ function crv_Build(k) local(b, t, n, ty, j, i, p)
     b = crv_B(k); t = crv_tab + k * CRV_TS + CRV_TG; n = CRV_TN;
     (b[crv_fU] > 0) ? (
         ty = b[crv_fT];
+        (b[crv_fF] & CRV_SAMPLED) ? (
+            // (2026-11-25) a sampled curve : its values (in the bounds of its type)
+            memcpy(t, crv_smp + k * CRV_SN, CRV_SN);
+            j = crv_Lo(ty); i = 0; loop(CRV_SN, t[i] = max(j, min(1, t[i])); i += 1;);
+            crv_smpB[k] = crv_smpV[k];
+        ) :
         (ty === CRV_HENV) ? (
             crv_Fill(b, t, n / 2);
             j = n / 2 + 1; loop(n / 2, t[j] = t[n - j]; j += 1;);
@@ -239,6 +266,8 @@ function crv_TbDiff(k) local(b, c, n, i, d)
     !crv_tbE[k] ? (d = 1) : (
         n = b[crv_fN];
         d = (b[crv_fT] !== c[crv_fT]) || (n !== c[crv_fN]) || (b[crv_fSus] !== c[crv_fSus]); // (the sustain : the plateau)
+        // (2026-11-25) sampled or not, new values
+        d = d || ((b[crv_fF] & CRV_SAMPLED) !== (c[crv_fF] & CRV_SAMPLED)) || ((b[crv_fF] & CRV_SAMPLED) && (crv_smpB[k] !== crv_smpV[k]));
         i = crv_fP; loop(d ? 0 : 3 * n, (b[i] !== c[i]) ? (d = 1); i += 1;);
     );
     d;
@@ -610,6 +639,7 @@ function crv_TbCommit() local(k, f, s, b, n, e, p)
                 n = b[crv_fN] = s[crv_fN];
                 memcpy(b + crv_fP, s + crv_fP, 3 * n);
                 b[crv_fP + 3 * n - 1] = 0; // (the last point starts no segment)
+                b[crv_fF] = b[crv_fF] & (-1 ~ CRV_SAMPLED); // (2026-11-25 : its points define it, not its values)
             );
             (f & 16) ? (b[crv_fSus] = s[crv_fSus]);
             (f & 4) ? strcpy(crv_nm[k], crv_tsNm[k]);
@@ -624,6 +654,148 @@ function crv_TbCommit() local(k, f, s, b, n, e, p)
     );
     crv_TbReset();
     ui_GFXdoNow |= 4;
+);
+
+// (2026-11-25) The points of the sampled curve k : an approximation of its values (Douglas-Peucker : the samples farther
+// than eps from the chord of their interval are kept ; eps grows until CRV_PMX points at most), straight segments
+function crv_SmpPoints(k) local(b, s, p, eps, cnt, sp, lo, hi, i, im, dm, d, y0, dy, n)
+(
+    b = crv_B(k); s = crv_smp + k * CRV_SN;
+    eps = 0.0005; cnt = CRV_PMX + 1;
+    while (cnt > CRV_PMX) (
+        memset(crv_smpK, 0, CRV_SN); crv_smpK[0] = crv_smpK[CRV_TN] = 1; cnt = 2;
+        crv_smpS[0] = 0; crv_smpS[1] = CRV_TN; sp = 2;
+        while ((sp > 0) && (cnt <= CRV_PMX)) (
+            sp -= 2; lo = crv_smpS[sp]; hi = crv_smpS[sp + 1];
+            (hi - lo > 1) ? (
+                dm = -1; im = -1; y0 = s[lo]; dy = (s[hi] - y0) / (hi - lo);
+                i = lo + 1;
+                loop(hi - lo - 1, d = abs(s[i] - (y0 + dy * (i - lo))); (d > dm) ? (dm = d; im = i;); i += 1;);
+                (dm > eps) ? (
+                    crv_smpK[im] = 1; cnt += 1;
+                    crv_smpS[sp] = lo; crv_smpS[sp + 1] = im; crv_smpS[sp + 2] = im; crv_smpS[sp + 3] = hi; sp += 4;
+                );
+            );
+        );
+        (cnt > CRV_PMX) ? (eps *= 1.6);
+    );
+    p = b + crv_fP; n = 0; i = 0;
+    loop(CRV_SN, crv_smpK[i] ? ( p[3 * n] = i / CRV_TN; p[3 * n + 1] = s[i]; p[3 * n + 2] = 0; n += 1; ); i += 1;);
+    b[crv_fN] = n;
+);
+// The curve k made of the n values of the block a (x regular from 0 to 1 : resampled to CRV_SN values, linear), of the type
+// ty (Env, Wave : the values in [0, 1], [-1, 1]) : a sampled curve
+function crv_SmpSet(k, a, n, ty) local(b, s, j, x, i, lo)
+(
+    b = crv_B(k); s = crv_smp + k * CRV_SN; lo = crv_Lo(ty);
+    j = 0;
+    loop(CRV_SN,
+        x = j / CRV_TN * (n - 1); i = min(n - 2, floor(x));
+        s[j] = max(lo, min(1, a[i] + (x - i) * (a[i + 1] - a[i])));
+        j += 1;
+    );
+    b[crv_fU] = 1; b[crv_fT] = ty; b[crv_fF] = CRV_SAMPLED; b[crv_fSel] = -1; b[crv_fSus] = -1;
+    crv_SmpPoints(k);
+    crv_smpV[k] += 1;
+);
+// The sampled curve k becomes an ordinary curve : its points (the approximation) define it, editable
+function crv_SmpOff(k) local(b)
+(
+    b = crv_B(k);
+    (b[crv_fF] & CRV_SAMPLED) ? ( crv_Pre(k); b[crv_fF] = b[crv_fF] & (-1 ~ CRV_SAMPLED); crv_Commit(); ui_GFXdoNow |= 4; );
+);
+
+/*
+    (2026-11-25) The mSL operation "curve" (the host : function mSL_141(argc, argv) ( crv_OpCurve(argc, argv); ) after
+    mSL_Comp_lib and this part, before mSL_Evaluator ; mSL_define_opcode("curve", 141) with its opcodes). The script gets
+    the memory of its block with malloc (or array, data) ; the curve c : 1 ... CRV_MX, or a name (the curve of that name,
+    else the first free curve, which gets the name) ; the type : Env or Wave (by default : Wave ; for points also HEnv,
+    QWave, HWave) :
+        curve(`samples, c, a [, type])   the n values of the block a (2 ... CRV_TN), x regular from 0 to 1 : resampled to
+                                         CRV_SN values, in the bounds of the type : a sampled curve (exact, its table is
+                                         its copy ; shown by the module Curves, editable once converted to points)
+        curve(`points, c, a [, type])    the points of the block a : x y c ... (2 ... CRV_PMX points ; x from 0 to 1 without
+                                         decreasing ; y in the bounds of the type ; c the curvature of the segment that
+                                         starts at the point, -1 ... 1) : an ordinary curve, editable
+    Returns the number of the curve (1 ... CRV_MX) ; errors (the thread stops) : 1657 the arguments, 1658 the block (its
+    size, its values), 1659 no curve free for a new name. Undo : the curve before (the module Curves).
+*/
+// the numbers of the block a (n words ; a data : a word "-" before a number, its sign) into crv_opB (mx at most) ; their
+// count, -1 if a word is not a number or if there are too many of them
+function crv_OpVals(a, n, mx) local(i, j, s, v)
+(
+    i = j = 0; s = 1;
+    while ((j >= 0) && (i < n)) (
+        v = a[i]; i += 1;
+        (v === mSL_cstMinus) ? (s = -s) :
+        ((abs(v) < mSL_CharConst) && !mSL_isString(v) && (j < mx)) ? ( crv_opB[j] = s * v; j += 1; s = 1; ) : (j = -1);
+    );
+    j;
+);
+// an error of the operation curve : the thread stops (mSL_errX), its explanation for "? n" (the mSL Console)
+function crv_OpErr(code, msg) ( mSL_errX = code; mSL_ErrNote(code, msg); );
+function crv_OpCurve(argc, argv) local(md, w, k, a, n, ty, i, lo, b, nw, ok)
+(
+    k = -1; ty = CRV_WAVE; nw = 0;
+    md = (argc >= 3) ? argv[0] : 0;
+    (argc >= 4) ? ( ty = -1; i = 0; loop(CRV_NTY, (argv[3] === crv_kTy[i]) ? (ty = i); i += 1;); );
+    a = (argc >= 3) ? argv[2] : 0;
+    ((argc < 3) || (argc > 4) || ((md !== crv_kSmp) && (md !== crv_kPtsOp)) || (ty < 0) ||
+        ((md === crv_kSmp) && (ty !== CRV_ENV) && (ty !== CRV_WAVE))) ? (
+        crv_OpErr(1657, "curve(`samples|`points, c, a [, type]) : `samples, Env or Wave only"); // (the arguments)
+    ) : !mSL_bl_check(a) ? (
+        crv_OpErr(1658, "curve : the third argument must be a block (malloc, array, data)");
+    ) : (
+        lo = crv_Lo(ty);
+        n = crv_OpVals(a, a[-1], (md === crv_kSmp) ? CRV_TN : 3 * CRV_PMX); a = crv_opB; // (the numbers, signed)
+        (md === crv_kSmp) ? (
+            ok = (n >= 2) && (n <= CRV_TN);
+        ) : (
+            ok = ((n % 3) === 0) && (n >= 6) && (n <= 3 * CRV_PMX) && (a[0] === 0) && (a[n - 3] === 1);
+            i = 0; while (ok && (i < n / 3)) (
+                ok = (a[3 * i + 1] >= lo) && (a[3 * i + 1] <= 1) && (a[3 * i + 2] >= -1) && (a[3 * i + 2] <= 1) &&
+                    ((i === 0) || (a[3 * i] >= a[3 * i - 3])) && (a[3 * i] >= 0) && (a[3 * i] <= 1);
+                i += 1;
+            );
+        );
+        !ok ? (
+            (md === crv_kSmp) ? crv_OpErr(1658, "curve(`samples ...) : 2 ... 4096 values") :
+                crv_OpErr(1658, "curve(`points ...) : 2 ... 128 points x y c, x from 0 to 1 not decreasing, y in the bounds of the type, c in [-1, 1]");
+        ) : (
+            // the curve : a number, or a name (the curve of that name, else a new one)
+            w = argv[1];
+            mSL_isString(w) ? (
+                ((k = crv_Find(w)) < 0) ? (
+                    crv_NmOk(w) ? ( i = 0; while ((k < 0) && (i < CRV_MX)) ( !crv_Ex(i) ? (k = i); i += 1; ); nw = 1; );
+                    (k < 0) ? (crv_NmOk(w) ? crv_OpErr(1659, "curve : no free curve for a new name (64 curves)") :
+                        crv_OpErr(1657, "curve : a curve name (no quote, no control character, not too long)"));
+                );
+            ) : (
+                ((w === floor(w)) && (w >= 1) && (w <= CRV_MX)) ? (k = w - 1) : crv_OpErr(1657, "curve : a curve number 1 ... 64, or a name");
+            );
+            (k >= 0) ? (
+                b = crv_B(k);
+                crv_Pre(k);
+                (md === crv_kSmp) ? crv_SmpSet(k, a, n, ty) : (
+                    memset(b, 0, CRV_BS);
+                    b[crv_fU] = 1; b[crv_fT] = ty; b[crv_fN] = n / 3; b[crv_fSel] = b[crv_fSus] = -1;
+                    memcpy(b + crv_fP, a, n);
+                    b[crv_fP + n - 1] = 0; // (the last point starts no segment)
+                    crv_Clamp(b);
+                );
+                crv_Commit();
+                nw ? strcpy(crv_nm[k], w);
+                i = 0; loop(CRV_NE, (crv_ed[i * CRV_ES] === k) ? memset(crv_edSel + i * CRV_PMX, 0, CRV_PMX); i += 1;);
+                (strlen(crv_nm[k]) > 0) ? sprintf(#crv_tbv, " \"%s\"", crv_nm[k]) : strcpy(#crv_tbv, "");
+                (md === crv_kSmp) ? sprintf(#crv_tbm, "Curves : curve %d%s (%s) : %d values (sampled, %d points to edit it)",
+                        k + 1, #crv_tbv, crv_tyN[ty], n, b[crv_fN]) :
+                    sprintf(#crv_tbm, "Curves : curve %d%s (%s) : %d points", k + 1, #crv_tbv, crv_tyN[ty], n / 3);
+                mSL_log(SysLogBox, #crv_tbm);
+                ui_GFXdoNow |= 4;
+            );
+        );
+    );
+    (k >= 0) && (mSL_errX === 0) ? k + 1 : 0;
 );
 
 <? _suppress = 0; ?>
@@ -687,6 +859,11 @@ local (x0, y0, w, h, lo, rp, mx, my, ms, ins, press, rpress, n, p, i, j, hs, hit
     ins = ui_hover();
     press = uix_click1 && ins && !(uix_mcap & 2);
     rpress = uix_click2 && ins && !(ms & 8); // (Shift + right clic : left to the host)
+    // (2026-11-25) a sampled curve is not edited (Actions : Convert to points) : a clic only says so
+    ((b[crv_fF] & CRV_SAMPLED) && (press || rpress)) ? (
+        mSL_log(SysLogBox, "Curves : a sampled curve (its values) : Actions > Convert to points, to edit it");
+        press = rpress = 0;
+    );
     n = b[crv_fN]; p = b + crv_fP;
     // the point under the mouse (the nearest one)
     hs = 8 * rp; hit = -1; f = 10^30;
@@ -834,25 +1011,39 @@ local (x0, y0, w, h, rsc, lo, i, n, p, xa, ya, xb, yb, d, k)
     );
     // the curve : each segment from its first point to the next one, one value per pixel
     ui_pcolor(uix_theme_accent(), 0.95);
-    p = b + crv_fP;
-    loop(b[crv_fN] - 1,
-        xa = crv_Px(x0, w, p[0]); ya = crv_Py(y0, h, lo, p[1]);
-        n = max(1, ceil(crv_Px(x0, w, p[3]) - xa));
-        i = 1; loop(n,
-            d = i / n;
-            xb = xa + (crv_Px(x0, w, p[3]) - crv_Px(x0, w, p[0])) / n;
-            yb = crv_Py(y0, h, lo, p[1] + (p[4] - p[1]) * crv_Shape(d, p[2]));
+    (b[crv_fF] & CRV_SAMPLED) ? (
+        // (2026-11-25) a sampled curve : its values (crv_Val), one per pixel ; no points (Actions : Convert to points)
+        n = max(2, floor(w - 2 * CRV_PAD));
+        xa = crv_Px(x0, w, 0); ya = crv_Py(y0, h, lo, crv_Val(b, 0));
+        i = 1; loop(n - 1,
+            d = i / (n - 1);
+            xb = crv_Px(x0, w, d); yb = crv_Py(y0, h, lo, crv_Val(b, d));
             gfx_line(xa, ya, xb, yb, 1);
             (rsc > 1) ? gfx_line(xa, ya + 1, xb, yb + 1, 1);
             xa = xb; ya = yb;
             i += 1;
         );
-        p += 3;
+    ) : (
+        p = b + crv_fP;
+        loop(b[crv_fN] - 1,
+            xa = crv_Px(x0, w, p[0]); ya = crv_Py(y0, h, lo, p[1]);
+            n = max(1, ceil(crv_Px(x0, w, p[3]) - xa));
+            i = 1; loop(n,
+                d = i / n;
+                xb = xa + (crv_Px(x0, w, p[3]) - crv_Px(x0, w, p[0])) / n;
+                yb = crv_Py(y0, h, lo, p[1] + (p[4] - p[1]) * crv_Shape(d, p[2]));
+                gfx_line(xa, ya, xb, yb, 1);
+                (rsc > 1) ? gfx_line(xa, ya + 1, xb, yb + 1, 1);
+                xa = xb; ya = yb;
+                i += 1;
+            );
+            p += 3;
+        );
     );
-    // the points
+    // the points (a sampled curve : none)
     k = 3 * rsc;
     p = b + crv_fP; i = 0;
-    loop(b[crv_fN],
+    loop((b[crv_fF] & CRV_SAMPLED) ? 0 : b[crv_fN],
         xa = crv_Px(x0, w, p[0]); ya = crv_Py(y0, h, lo, p[1]);
         crv_selF[i] ? ui_pcolor(Color_Goldenrod, 1) :
         ((i === 0) || (i === b[crv_fN] - 1)) ? ui_pcolor(Color_Light_Steel_Blue, 1) : ui_pcolor(Color_Limegreen, 1);
@@ -947,6 +1138,8 @@ function crv_Dump(k) local(b, p, n, q)
         (b[crv_fF] & CRV_PER) ? strcat(#crv_msg, "  periodic On");
         (b[crv_fSus] >= 0) ? (sprintf(#crv_t1, "  sustain %d", b[crv_fSus] + 1); strcat(#crv_msg, #crv_t1););
         strcat(#crv_msg, "  points");
+        // (2026-11-25) a sampled curve : its points are an approximation of its values
+        (b[crv_fF] & CRV_SAMPLED) ? (sprintf(#crv_t1, "  (sampled : %d values ; its points : an approximation)", CRV_SN); strcat(#crv_msg, #crv_t1););
         mSL_log(SysLogBox, #crv_msg);
         n = b[crv_fN]; p = b + crv_fP;
         while (n > 0) (
@@ -1072,6 +1265,31 @@ function crv_XpCurve(k) local(b, n, p, q)
         xpt_Block(#crv_xt, 8);
     );
 );
+// (2026-11-25) A sampled curve k, after the settings that give its points (an approximation) : its exact values, by the
+// operation curve (fixed decimals : mSL reads no exponent ; a data keeps the sign "-" apart, curve merges it) ; crv_xLog 1 :
+// in the log (a dump), else the exported text ; crv_XpSamplesN : the curve designated by the name nm (a text not empty ;
+// else by its name, or its number)
+crv_xLog = 0;
+function crv_XpLine(str) ( crv_xLog ? mSL_log(SysLogBox, str) : xpt_Line(str); );
+function crv_XpSamplesN(k, nm) local(s, b, j, q)
+(
+    b = crv_B(k); s = crv_smp + k * CRV_SN;
+    (b[crv_fF] & CRV_SAMPLED) ? (
+        (strlen(nm) > 0) ? sprintf(#crv_xt, "curve(`samples, \"%s\", data(", nm) :
+        (strlen(crv_nm[k]) > 0) ? sprintf(#crv_xt, "curve(`samples, \"%s\", data(", crv_nm[k]) :
+            sprintf(#crv_xt, "curve(`samples, %d, data(", k + 1);
+        crv_XpLine(#crv_xt);
+        j = 0;
+        while (j < CRV_SN) (
+            strcpy(#crv_xt, "   ");
+            q = 0; loop(min(12, CRV_SN - j), strcat(#crv_xt, sprintf(#crv_xv, " %.6f", s[j])); j += 1; q += 1;);
+            crv_XpLine(#crv_xt);
+        );
+        sprintf(#crv_xt, "    ), `%s);", crv_tyN[b[crv_fT]]);
+        crv_XpLine(#crv_xt);
+    );
+);
+function crv_XpSamples(k) ( crv_XpSamplesN(k, ""); );
 function crv_XpErr(msg)
 (
     sprintf(#crv_xm, "ERR: 1656    Curves : export : %s", msg);
@@ -1108,6 +1326,8 @@ function crv_Export(k) local(c, i, cnt)
         xpt_Line(sprintf(#crv_xt, "var r = settings(data(%s", #crv_xHd));
         i = 0; loop(CRV_MX, (((k < 0) || (i === k)) && crv_Ex(i)) ? crv_XpCurve(i); i += 1;);
         xpt_Line("));");
+        // (2026-11-25) the sampled curves : their exact values
+        crv_xLog = 0; i = 0; loop(CRV_MX, (((k < 0) || (i === k)) && crv_Ex(i)) ? crv_XpSamples(i); i += 1;);
         sprintf(#crv_xt, "print(sprintf(0, \"%s : settings %%d (0 : OK)\", r));", #crv_xn);
         xpt_Line(#crv_xt);
         xpt_Ov ? crv_XpErr("the text is too long : nothing is written") : (
@@ -1191,9 +1411,9 @@ function crv_Cell(k, c, rc, sh) local(b, ok, i, m, q)
     ) :
     (c === 7) ? (
         // Actions (both clics)
-        sprintf(#crv_mnu, "#Curve %d|New envelope|New half envelope (H-Envelope)|New waveform|New quarter waveform (Q-Waveform)|New half waveform (H-Waveform)||%sDuplicate into the first free curve|%sDump in the log||%sSustain : the selected point|%sSustain : none||%sDelete||%sExport : this curve (mSL settings)|Export : all the curves (mSL settings)",
+        sprintf(#crv_mnu, "#Curve %d|New envelope|New half envelope (H-Envelope)|New waveform|New quarter waveform (Q-Waveform)|New half waveform (H-Waveform)||%sDuplicate into the first free curve|%sDump in the log||%sSustain : the selected point|%sSustain : none||%sDelete||%sExport : this curve (mSL settings)|Export : all the curves (mSL settings)||%sConvert to points (a sampled curve becomes editable)",
             k + 1, ok ? "" : "#", ok ? "" : "#", (ok && (b[crv_fT] === CRV_ENV)) ? "" : "#", (ok && (b[crv_fSus] >= 0)) ? "" : "#", ok ? "" : "#",
-            ok ? "" : "#");
+            ok ? "" : "#", (ok && (b[crv_fF] & CRV_SAMPLED)) ? "" : "#");
         gfx_x = mouse_x; gfx_y = mouse_y;
         m = gfx_showmenu(#crv_mnu); uix_menu_end(m > 0);
         ((m >= 2) && (m <= 6)) ? (
@@ -1206,6 +1426,7 @@ function crv_Cell(k, c, rc, sh) local(b, ok, i, m, q)
             i = 0; while ((i < CRV_MX) && crv_Ex(i)) ( i += 1; );
             (i < CRV_MX) ? (
                 q = crv_B(i); memcpy(q, b, CRV_BS); strcpy(crv_nm[i], ""); q[crv_fSel] = -1;
+                (b[crv_fF] & CRV_SAMPLED) ? ( memcpy(crv_smp + i * CRV_SN, crv_smp + k * CRV_SN, CRV_SN); crv_smpV[i] += 1; ); // (2026-11-25)
                 crv_uiK = i;
                 sprintf(#crv_msg, "Curve %d : duplicated into the curve %d", k + 1, i + 1);
             ) : (
@@ -1231,7 +1452,9 @@ function crv_Cell(k, c, rc, sh) local(b, ok, i, m, q)
         ) :
         // (2026-11-24, step 4) the exports (mSL settings)
         ((m === 12) && ok) ? crv_Export(k) :
-        (m === 13) ? crv_Export(-1);
+        (m === 13) ? crv_Export(-1) :
+        // (2026-11-25) a sampled curve : its points (the approximation) define it, editable
+        ((m === 14) && ok) ? crv_SmpOff(k);
     );
     ui_GFXdoNow |= 4;
 );
@@ -1295,7 +1518,8 @@ local (h1, hg, h3, hf, hneed, zzmi, i, k, b, ok, zz, c, x0, w, mx, v, cgh)
                 ok ? (
                     (strlen(crv_nm[k]) > 0) ? strcpy(pad_Crv_Labs[1], crv_nm[k]) : strcpy(pad_Crv_Labs[1], "(no name)");
                     strcpy(pad_Crv_Labs[2], crv_tyL[b[crv_fT]]);
-                    sprintf(pad_Crv_Labs[3], "%d points", b[crv_fN]);
+                    (b[crv_fF] & CRV_SAMPLED) ? sprintf(pad_Crv_Labs[3], "Sampled (%d values)", CRV_SN) : // (2026-11-25)
+                        sprintf(pad_Crv_Labs[3], "%d points", b[crv_fN]);
                     strcpy(pad_Crv_Labs[4], (b[crv_fF] & CRV_PER) ? "Periodic" : "Not periodic");
                 ) : (
                     strcpy(pad_Crv_Labs[1], "No curve");
@@ -1394,6 +1618,8 @@ function crv_Serialize() local(k, b, n, go, e, p)
                         b[crv_fU] = 1; b[crv_fN] = n; b[crv_fSel] = -1;
                         crv_Clamp(b);
                         crv_sv[2] ? file_string(0, crv_nm[k]);
+                        // (2026-11-25) a sampled curve : its values (the older projects : crv_sv[3] 0)
+                        crv_sv[3] ? ( load_mem(0, crv_smp + k * CRV_SN, CRV_SN); crv_smpV[k] += 1; );
                     ) : (
                         go = 0;
                     );
@@ -1418,10 +1644,12 @@ function crv_Serialize() local(k, b, n, go, e, p)
         loop(CRV_MX,
             b = crv_B(k);
             (b[crv_fU] > 0) ? (
-                crv_sv[0] = k; crv_sv[1] = b[crv_fN]; crv_sv[2] = (strlen(crv_nm[k]) > 0); crv_sv[3] = 0;
+                crv_sv[0] = k; crv_sv[1] = b[crv_fN]; crv_sv[2] = (strlen(crv_nm[k]) > 0);
+                crv_sv[3] = (b[crv_fF] & CRV_SAMPLED) ? 1 : 0; // (2026-11-25 : 1, its values follow its name)
                 save_mem(0, crv_sv, 4);
                 save_mem(0, b, crv_fP + 3 * b[crv_fN]);
                 crv_sv[2] ? file_string(0, crv_nm[k]);
+                crv_sv[3] ? save_mem(0, crv_smp + k * CRV_SN, CRV_SN);
             );
             k += 1;
         );

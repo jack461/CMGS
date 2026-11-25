@@ -1,0 +1,287 @@
+/*
+    mSL_Layout.jsfx-inc  (2026-11-25)
+    The rubric Layout of the mSL settings, shared by the CMGS applications : the tabs (their count, names, panes, widths,
+    live display, the modules of each pane), the heights of the modules chosen by the user, the tab shown. Written at the
+    start of the exported sessions and profiles (module Scripts, mSL_Scripts), read by settings(data( Layout ... )) :
+
+        Layout
+            Clear               every tab emptied (no module, 1 pane, widths 600, live Off, no name), every height automatic
+            Tabs n              the count of the tabs (1 ... 16 ; fewer : only the empty tabs are removed, see mSL_Tabs)
+            Tab n  [name "x"]  [panes p]  [widths a b c d]  [live On|Off]  [pane1 "Module" ...] ... [pane4 "Module" ...]
+                                a tab (1 ... 16 ; more tabs shown if needed) ; a key pane1 ... pane4 : all the panes of the tab
+                                replaced (the panes not named : empty) ; a module unknown : a message in the log, ignored
+            Height "Module" h   the height of a module (in the units of ui-lib, as the line dragged under it ; 0 : automatic)
+            Current n           the tab shown
+            Dump                the rubric of the current layout, in the log
+
+    As for the rubric GUI, the first error stops the analysis (what was set before it stays) : ERR 1644 a key expected,
+    1645 a number out of its range, 1646 a "name" (a string) expected, 1647 the count of the tabs refused (not enough empty
+    tabs : put Clear first), 1648 a module unknown (Height).
+    The modules are designated by their names (blockModNames), never by their numbers (which change when an application gets
+    a new module) : the session of an application reads again in a later version.
+
+    Uses the common data of the tabs (mSL_Tabs ; mSL_Panes, or the copies of the Game Master and Interstys) : dcbTabsMax,
+    dcbTabsCount, dcbPannelsMax, dcbMSize, dcbMax, dcbWSize, dcbBlocksAll, serialBlock + Pr7_StudConf / Pr7_StudRat /
+    Pr7_StudLive, altTabsNames, blockFirst, blockUsrLast, blockModNames, uix_jmbsel ; tbs_Clear, tbs_SetCount, tbs_Goto ;
+    the heights uix_jmhH (UIX_JMHN, ui-lib-JJ-GUI) ; the export : mSL_Export (xpt_Line).
+    Include in @init after them (and after mSL_Utilities, mSL_Tabs). The host :
+        - its Set_Table : lay_IsLayout(tbl) ? lay_Settings(tbl) : ... (before the rubric GUI and its own settings) ;
+        - an export : lay_Write(1) writes the lines of the rubric with xpt_Line (lay_Write(0) : in the log).
+*/
+
+lay_kLayout = mSL_symbol("Layout");
+lay_kClear = mSL_symbol("Clear"); lay_kTabs = mSL_symbol("Tabs"); lay_kTab = mSL_symbol("Tab");
+lay_kHeight = mSL_symbol("Height"); lay_kCurrent = mSL_symbol("Current"); lay_kDump = mSL_symbol("Dump");
+lay_kName = mSL_symbol("name"); lay_kPanes = mSL_symbol("panes"); lay_kWidths = mSL_symbol("widths");
+lay_kLive = mSL_symbol("live"); lay_kOn = mSL_symbol("On"); lay_kOff = mSL_symbol("Off");
+lay_kEnd = mSL_symbol("End"); lay_kEof = mSL_symbol("EofMark");
+lay_kPane = make_array(4);
+lay_kPane[0] = mSL_symbol("pane1"); lay_kPane[1] = mSL_symbol("pane2");
+lay_kPane[2] = mSL_symbol("pane3"); lay_kPane[3] = mSL_symbol("pane4");
+// a tab being read (applied at its end, if no error) : the modules of its panes, their counts, the widths
+lay_TabM = make_array(4 * 32); lay_TabN = make_array(4); lay_TabW = make_array(4);
+lay_tbl = lay_itc = lay_ptr = lay_err = lay_act = 0;
+lay_sink = 0; // where lay_Out writes : 0 the log, 1 the exported text (xpt_Line)
+
+// ---- the analysis
+function lay_Err(code, msg)
+(
+    (lay_err === 0) ? (
+        lay_err = code;
+        sprintf(#lay_msg, "ERR: %04d    Layout settings (word %d) : %s", code, lay_ptr, msg);
+        mSL_log(SysLogBox, #lay_msg);
+        sprintf(#lay_note, "word %d : %s", lay_ptr, msg);
+        mSL_ErrNote(code, #lay_note);
+    );
+);
+// the next word (the commas skipped ; lay_kEnd after the last one) ; lay_Peek : the same, not taken
+function lay_Next() local(w)
+(
+    w = lay_kEnd;
+    while ((lay_ptr < lay_itc) && ((w = lay_tbl[lay_ptr]) === mSL_cstComma)) (lay_ptr += 1; w = lay_kEnd;);
+    (lay_ptr < lay_itc) ? (lay_ptr += 1) : (w = lay_kEnd);
+    w;
+);
+function lay_Peek() local(p, w)
+(
+    p = lay_ptr; w = lay_Next(); lay_ptr = p;
+    w;
+);
+// a number (not a string, not a symbol)
+function lay_IsNumW(w) ( (abs(w) < mSL_CharConst) && !mSL_isString(w); );
+// a number in [lo, hi] (a word "-" before it : negative) ; Undef and an error otherwise
+function lay_Num(key, lo, hi) local(w, s)
+(
+    s = 1;
+    ((w = lay_Next()) === mSL_cstMinus) ? (s = -1; w = lay_Next(););
+    lay_IsNumW(w) ? (w *= s);
+    (lay_IsNumW(w) && (w >= lo) && (w <= hi)) ? w : (
+        sprintf(#lay_w, "%s : a value in [%d, %d] is expected", key, lo, hi);
+        lay_Err(1645, #lay_w);
+        Undef;
+    );
+);
+// a word that starts a key of the rubric (or ends it)
+function lay_IsHead(w)
+(
+    (w === lay_kClear) || (w === lay_kTabs) || (w === lay_kTab) || (w === lay_kHeight) || (w === lay_kCurrent) ||
+    (w === lay_kDump) || (w === lay_kLayout) || (w === lay_kEnd) || (w === lay_kEof);
+);
+// the pane of a key pane1 ... pane4 : 0 ... 3, or -1
+function lay_PaneKey(w) local(i, r)
+(
+    r = -1; i = 0; while ((r < 0) && (i < dcbPannelsMax)) ( (lay_kPane[i] === w) ? (r = i); i += 1; );
+    r;
+);
+// the number of the module named s (blockModNames, case ignored) ; -1 : none
+function lay_ModNum(s) local(k, r)
+(
+    r = -1; k = blockFirst;
+    while ((r < 0) && (k <= blockUsrLast)) (
+        ((blockModNames[k] !== 0) && (strlen(blockModNames[k]) > 0) && (stricmp(s, blockModNames[k]) === 0)) ? (r = k);
+        k += 1;
+    );
+    r;
+);
+
+// Clear : every tab emptied, every height automatic (the count of the tabs : unchanged, see Tabs)
+function lay_Clear() local(t)
+(
+    t = 0; loop(dcbTabsMax, tbs_Clear(t); t += 1;);
+    (uix_jmhH > 0) ? memset(uix_jmhH, 0, UIX_JMHN);
+    ui_GFXdoNow |= 1;
+);
+
+// Tab n keys ... (a pane key : all the panes of the tab replaced ; a module unknown : a message, ignored)
+function lay_Tab() local(t, w, j, k, np, lv, nm, mn, pn, any, wdn, p, d)
+(
+    t = lay_Num("Tab", 1, dcbTabsMax);
+    (t !== Undef) ? (
+        t -= 1;
+        np = lv = -1; nm = any = wdn = 0;
+        memset(lay_TabN, 0, 4);
+        while ((lay_err === 0) && !lay_IsHead(w = lay_Peek())) (
+            lay_Next();
+            (w === lay_kName) ? (
+                nm = lay_Next();
+                !mSL_isString(nm) ? lay_Err(1646, "Tab : name \"text\" is expected");
+            ) :
+            (w === lay_kPanes) ? (
+                ((np = lay_Num("panes", 1, dcbPannelsMax)) === Undef) ? np = -1;
+            ) :
+            (w === lay_kLive) ? (
+                w = lay_Next();
+                (w === lay_kOn) ? (lv = 1) : (w === lay_kOff) ? (lv = 0) : lay_Err(1644, "live : On or Off is expected");
+            ) :
+            (w === lay_kWidths) ? (
+                wdn = 0;
+                while ((lay_err === 0) && (wdn < 4) && lay_IsNumW(lay_Peek())) (
+                    lay_TabW[wdn] = lay_Num("widths", 1, 100000); wdn += 1;
+                );
+            ) :
+            ((pn = lay_PaneKey(w)) >= 0) ? (
+                any = 1;
+                while (mSL_isString(mn = lay_Peek())) (
+                    lay_Next();
+                    ((k = lay_ModNum(mn)) < 0) ? (
+                        lay_act ? (
+                            sprintf(#lay_w, "Layout settings : Tab %d : no module named \"%s\" (ignored)", t + 1, mn);
+                            mSL_log(SysLogBox, #lay_w);
+                        );
+                    ) :
+                    (lay_TabN[pn] < min(dcbMax, 32)) ? ( lay_TabM[pn * 32 + lay_TabN[pn]] = k; lay_TabN[pn] += 1; );
+                );
+            ) : (
+                sprintf(#lay_w, "Tab : a key (name, panes, widths, live, pane1 ... pane4) is expected, not %s",
+                    mSL_edit_value(#lay_v, w));
+                lay_Err(1644, #lay_w);
+            );
+        );
+        (lay_act && (lay_err === 0)) ? (
+            (t >= dcbTabsCount) ? tbs_SetCount(t + 1); // (the new tabs : empty)
+            (np > 0) ? (serialBlock[Pr7_StudConf + t] = np);
+            (lv >= 0) ? (serialBlock[Pr7_StudLive + t] = lv);
+            j = 0; loop(wdn, serialBlock[Pr7_StudRat + 4 * t + j] = lay_TabW[j]; j += 1;);
+            (nm !== 0) ? strcpy(altTabsNames[t], nm);
+            any ? (
+                memset(dcbBlocksAll + t * dcbPannelsMax * dcbWSize, 0, dcbPannelsMax * dcbWSize);
+                p = 0; loop(dcbPannelsMax,
+                    d = dcbBlocksAll + (t * dcbPannelsMax + p) * dcbWSize;
+                    j = 0; loop(lay_TabN[p], d[j] = lay_TabM[p * 32 + j]; j += 1;);
+                    p += 1;
+                );
+            );
+            ui_GFXdoNow |= 1;
+        );
+    );
+);
+
+// Height "Module" h
+function lay_Height() local(w, k, h)
+(
+    w = lay_Next();
+    !mSL_isString(w) ? (
+        lay_Err(1646, "Height : the \"name\" of a module is expected");
+    ) : ((k = lay_ModNum(w)) < 0) ? (
+        sprintf(#lay_w, "Height : no module named \"%s\"", w);
+        lay_Err(1648, #lay_w);
+    ) : (
+        ((h = lay_Num("Height", 0, 100000)) !== Undef) ? (
+            (lay_act && (uix_jmhH > 0) && (k < UIX_JMHN)) ? (uix_jmhH[k] = (h > 0) ? max(1, h) : 0; ui_GFXdoNow |= 1;);
+        );
+    );
+);
+
+// ---- the text of the rubric
+function lay_Out(str) ( (lay_sink === 1) ? xpt_Line(str) : mSL_log(SysLogBox, str); );
+
+// the line of the tab t (0 ... dcbTabsCount - 1), 4 spaces before it
+function lay_TabText(str, t) local(p, d, i, n, nt)
+(
+    sprintf(str, "    Tab %d", t + 1);
+    ((altTabsNames[t] !== 0) && (strlen(altTabsNames[t]) > 0)) ? strcat(str, sprintf(#lay_v, "  name \"%s\"", altTabsNames[t]));
+    strcat(str, sprintf(#lay_v, "  panes %d", max(1, min(dcbPannelsMax, 0|serialBlock[Pr7_StudConf + t]))));
+    d = serialBlock + Pr7_StudRat + 4 * t;
+    strcat(str, sprintf(#lay_v, "  widths %.10g %.10g %.10g %.10g", d[0], d[1], d[2], d[3]));
+    strcat(str, sprintf(#lay_v, "  live %s", serialBlock[Pr7_StudLive + t] ? "On" : "Off"));
+    nt = 0;
+    p = 0; loop(dcbPannelsMax,
+        d = dcbBlocksAll + (t * dcbPannelsMax + p) * dcbWSize;
+        n = 0; i = 0; loop(dcbMax, ((d[i] >= blockFirst) && (d[i] <= blockUsrLast)) ? (n += 1); i += 1;);
+        nt += n;
+        (n > 0) ? (
+            strcat(str, sprintf(#lay_v, "  pane%d", p + 1));
+            i = 0; loop(dcbMax,
+                ((d[i] >= blockFirst) && (d[i] <= blockUsrLast)) ? strcat(str, sprintf(#lay_v, " \"%s\"", blockModNames[d[i]]));
+                i += 1;
+            );
+        );
+        p += 1;
+    );
+    (nt === 0) ? strcat(str, "  pane1"); // (an empty tab : its panes emptied when it is read)
+    str;
+);
+
+// The rubric Layout of the current layout : settings(data( Layout ... )); in the log (sink 0) or the exported text (1)
+function lay_Write(sink) local(t, k, n)
+(
+    lay_sink = sink;
+    lay_Out(sprintf(#lay_L, "settings(data( Layout  Clear  Tabs %d", dcbTabsCount));
+    t = 0; loop(dcbTabsCount, lay_Out(lay_TabText(#lay_L, t)); t += 1;);
+    // the heights chosen by the user (the modules that have a name)
+    (uix_jmhH > 0) ? (
+        strcpy(#lay_L, ""); n = 0;
+        k = blockFirst;
+        while ((k <= blockUsrLast) && (k < UIX_JMHN)) (
+            ((uix_jmhH[k] > 0) && (blockModNames[k] !== 0) && (strlen(blockModNames[k]) > 0)) ? (
+                (n > 0) ? strcat(#lay_L, "  ") : strcpy(#lay_L, "    ");
+                strcat(#lay_L, sprintf(#lay_v, "Height \"%s\" %d", blockModNames[k], 0|(uix_jmhH[k] + 0.5)));
+                n += 1;
+                (n >= 3) ? (lay_Out(#lay_L); n = 0;);
+            );
+            k += 1;
+        );
+        (n > 0) ? lay_Out(#lay_L);
+    );
+    lay_Out(sprintf(#lay_L, "    Current %d ));", max(0, min(dcbTabsCount - 1, uix_jmbsel)) + 1));
+    lay_sink = 0;
+);
+
+// ---- the settings
+// the analysis of tbl (itc words) from the word p ; act 1 : the values are set, 0 : only checked
+function lay_Run(tbl, itc, p, act) local(w, v, go)
+(
+    lay_tbl = tbl; lay_itc = itc; lay_ptr = p; lay_err = 0; lay_act = act;
+    go = 1;
+    while (go && (lay_err === 0)) (
+        w = lay_Next();
+        ((w === lay_kEnd) || (w === lay_kEof)) ? (go = 0) :
+        (w === lay_kLayout) ? 0 :
+        (w === lay_kClear) ? (act ? lay_Clear()) :
+        (w === lay_kTabs) ? (
+            ((v = lay_Num("Tabs", 1, dcbTabsMax)) !== Undef) ? (
+                (act && !tbs_SetCount(v)) ? lay_Err(1647, "Tabs : not enough empty tabs (only the empty tabs are removed : Clear first)");
+            );
+        ) :
+        (w === lay_kTab) ? lay_Tab() :
+        (w === lay_kHeight) ? lay_Height() :
+        (w === lay_kCurrent) ? (
+            ((v = lay_Num("Current", 1, dcbTabsMax)) !== Undef) ? (act ? tbs_Goto(v - 1));
+        ) :
+        (w === lay_kDump) ? (act ? lay_Write(0)) : (
+            sprintf(#lay_w, "a key (Clear, Tabs, Tab, Height, Current, Dump) is expected, not %s", mSL_edit_value(#lay_v, w));
+            lay_Err(1644, #lay_w);
+        );
+    );
+    lay_err;
+);
+// A block of settings that starts with the word Layout
+function lay_IsLayout(tbl)
+(
+    (tbl > 0) && (tbl[-1] > 0) && (tbl[0] === lay_kLayout);
+);
+// The settings of the rubric : returns 0, or the error (in the log)
+function lay_Settings(tbl)
+(
+    lay_Run(tbl, tbl[-1], 1, 1);
+);

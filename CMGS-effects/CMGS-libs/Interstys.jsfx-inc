@@ -2227,7 +2227,7 @@ DuplWA = make_array(StaticWASize); // pour load/save des pointeurs mémoire
 mm_usr_prot[mm_usr_prot_ptr] = StaticWA; mm_usr_prot_ptr += 1;
 mm_usr_prot[mm_usr_prot_ptr] = DuplWA; mm_usr_prot_ptr += 1;
 // 2 slots for the context of the mSL Console (its incremental mode : the tables of its variables, see mSL_Console)
-mcon_prot = mm_usr_prot_ptr; mm_usr_prot[mcon_prot] = mm_usr_prot[mcon_prot + 1] = 0; mm_usr_prot_ptr += 2;
+mcon_prot = mm_usr_prot_ptr; mm_usr_prot[mcon_prot] = mm_usr_prot[mcon_prot + 1] = mm_usr_prot[mcon_prot + 2] = mm_usr_prot[mcon_prot + 3] = 0; mm_usr_prot_ptr += 4; // (2026-11-25 : 4 entries, see mSL_Console)
 AltWAdec = DuplWA - StaticWA; // décalage pour accès aux objets similaires des deux ensembles
 
 sinc_table = make_array(SINC_TABLE_SIZE+2); // // valeurs d'une fonction "sinc"
@@ -11891,12 +11891,17 @@ local (item)
     );
 );
 
+// (2026-11-25) The operation curve (141) : a curve of the module Curves made by a script, curve(`samples, c, a [, Env|Wave])
+// or curve(`points, c, a [, type]) (see crv_OpCurve, mSL_Curves)
+function mSL_141(argc, argv) ( crv_OpCurve(argc, argv); );
+
 function mSL_define_extensions()
 (
     mSL_define_opcode("GM_Log", 133); // define "GM_Log"
     mSL_define_opcode("print", 133); // define print as a synonyp for "GM_Log"
     mSL_define_opcode("prod", 134); // define "prod"
     mSL_define_opcode("GM_Addr", 135); // etc.
+    mSL_define_opcode("curve", 141); // (2026-11-25) a curve of the module Curves made by a script (mSL_Curves)
 );
 
 // define our new extensions
@@ -14140,6 +14145,7 @@ function its_Tb_Curve() local(k, b, w, i, p)
                 memcpy(b + its_Crv_Pts, its_CrvTP, 3 * its_CrvTN);
                 b[its_Crv_Pts + 3 * its_CrvTN - 1] = 0; // (the last point starts no segment)
                 b[its_Crv_Sel] = -1; b[its_Crv_Sus] = -1;
+                b[its_Crv_Flags] = b[its_Crv_Flags] & (-1 ~ CRV_SAMPLED); // (2026-11-25 : its points define it, not its values)
             );
             its_CrvKS[4] ? (b[its_Crv_Sus] = its_CrvKv[4] - 1);
             its_Crv_Clamp(b);
@@ -18190,6 +18196,14 @@ function its_Xp_PatchBody(ty, k) local(i, f)
     its_Xp_E(4, #its_XpT);
     (its_Xp_Sink === 2) ? (
         xpt_Line("));");
+        // (2026-11-25) the sampled curves used : their exact values (mSL_Curves ; without a name : the name of the patch)
+        crv_xLog = 0;
+        i = 0; loop(its_CrvMx,
+            (its_XpCrU[i] && crv_Ex(i)) ? (
+                (strlen(its_CrvNm[i]) === 0) ? crv_XpSamplesN(i, sprintf(#its_XpV1, "%s-%d", #its_XpCB, i + 1)) : crv_XpSamples(i);
+            );
+            i += 1;
+        );
         sprintf(#its_XpT, "print(sprintf(0, \"%s. instance %s : %%d (0 : OK)\", r));", #its_XpFN, #its_XpIN); xpt_Line(#its_XpT);
     );
 );
@@ -18320,6 +18334,8 @@ function its_Xp_SessBody() local(i, k, b, t, m)
     its_Xp_Layout(); // (last : the views show the modules created above)
     (its_Xp_Sink === 2) ? (
         xpt_Line("));");
+        // (2026-11-25) the sampled curves : their exact values (mSL_Curves)
+        crv_xLog = 0; i = 0; loop(its_CrvMx, crv_Ex(i) ? crv_XpSamples(i); i += 1;);
         sprintf(#its_XpT, "print(sprintf(0, \"%s. session : %%d (0 : OK)\", r));", #its_XpFN); xpt_Line(#its_XpT);
     );
 );
@@ -19050,6 +19066,10 @@ mSL_log(SysLogBox, #itm);
 // the generic sliders are hidden at start (key 'S' shows them)
 its_Ctl_Show(gui_show_sliders);
 
+// (2026-11-25) The requests of CMGS-auxiliary.eel (the automatic tests : compile a file, export the log, the state ; see
+// mSL_Remote ; rmt_Poll in @gfx)
+<? include("CMGS-libs/mSL_Remote.jsfx-inc"); ?>
+
 @slider
 
 // (the generic sliders Ctl 1 ... NB_GSL : read by @block, they write the control cells)
@@ -19234,6 +19254,15 @@ loadMode ? (
                 );
             ) : (
                 ldok = 0; lderr = 2874; // bad curve number or count of points
+            );
+        ) :
+        (savtmp[0] === 'crvs') ? (
+            // (2026-11-25) the values of a sampled curve (savtmp[1] : its number ; its record 'crvc' before it ; mSL_Curves)
+            z__si = savtmp[1];
+            ((z__si >= 0) && (z__si < its_CrvMx)) ? (
+                ldtotal += load_mem(0, crv_smp + z__si * CRV_SN, CRV_SN); crv_smpV[z__si] += 1;
+            ) : (
+                ldok = 0; lderr = 2874; // bad curve number
             );
         ) :
         (savtmp[0] === 'crvu') ? (
@@ -19422,6 +19451,12 @@ loadMode ? (
             svtotal += save_mem(0, savtmp, TMPSIZ);
             svtotal += save_mem(0, z__sbl, its_Crv_Pts + 3 * z__sbl[its_Crv_N]);
             (savtmp[2] === -1) ? file_string(0, its_CrvNm[z__si]); // (its name)
+            // (2026-11-25) a sampled curve : its values (mSL_Curves), a record 'crvs'
+            (z__sbl[its_Crv_Flags] & CRV_SAMPLED) ? (
+                savtmp[0] = 'crvs'; savtmp[1] = z__si; savtmp[2] = CRV_SN; savtmp[3] = 0;
+                svtotal += save_mem(0, savtmp, TMPSIZ);
+                svtotal += save_mem(0, crv_smp + z__si * CRV_SN, CRV_SN);
+            );
         );
         z__si += 1;
     );
@@ -19590,7 +19625,7 @@ its_RdrSolos = b__j; // count of readers in solo mode
     // Manage process counting (shown in the Scripts pad and the Processes Manager)
     mSL_act = count_p_list(SchedActivPts) + (mSL_active_Thread > 0);
     mSL_wait = count_p_list(SchedDlydPts) + count_p_list(SchedEvntPts);
-    mSL_plck = count_p_list(SchedSuspPts) + count_p_list(SchedLockdPts);
+    mSL_plck = count_p_list(SchedSuspPts) + count_p_list(SchedLockdPts) + count_p_list(SchedPausedPts); // (2026-11-25 : the paused ones too)
     mSL_pmsg = count_p_list(SchedRcyclPts);
     mSL_inactv = SchedListSize(SchedFreePts);
     mSL_maxact = max(mSL_maxact, mSL_act);
@@ -19799,6 +19834,9 @@ function do_Plugin_Keys()
 );
 
 
+
+// (2026-11-25) The requests of CMGS-auxiliary.eel (the automatic tests, see mSL_Remote)
+rmt_Poll();
 
 g__efi = 1; g__idx = g__efs = 0;
 while (g__efi) (
@@ -20050,6 +20088,11 @@ while (SchedActive &&
         atomic_get(mSL_Lock) ? (
             // We are doing some exclusive operation. mSL Threads are not allowed to execute
             SchedInsertTail(SchedLockdPts, SchX, SchETypeThrd); // insert the thread in locked pts
+            SchX = -1;
+        ) :
+        (SchedStatus[SchX] & SchThrPaused) ? (
+            // (2026-11-25) paused by the user (mSL Console : Lock the scripts) : kept aside until it is resumed
+            SchedInsertTail(SchedPausedPts, SchX, SchETypeThrd);
             SchX = -1;
         ) : (
             tstrt = time_precise() + timeD;
