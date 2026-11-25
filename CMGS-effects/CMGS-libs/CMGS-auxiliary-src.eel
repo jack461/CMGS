@@ -23,7 +23,7 @@
 
 wArea = 0x100; // an array to keep infos.
 
-versionGMS=0x000106; // 1.6 : command 30 : a name with a folder ("Data/Toto.mSL"), a long text
+versionGMS=0x000107; // 1.6 : command 30 : a name with a folder ("Data/Toto.mSL"), a long text ; 1.7 (2026-11-25) : the automatic tests (REAPER/CMGS-run.txt)
 
 
 <? include("mSL_gmem_map.jsfx-inc"); ?>
@@ -145,6 +145,204 @@ loop (16,
 
 ShowConsoleMsg("***STRING TEST END***\n");
 */
+
+
+//======================================================>
+/*
+    (2026-11-25) The automatic tests : the instructions of REAPER/CMGS-run.txt (REAPER : its resource folder ; see
+    CMGS-aux/tools/autotest/README.md), read once, at the start of the script (started by Scripts/__startup.lua at the start
+    of REAPER). The file is copied at once as CMGS-run-<date UTC>.txt, then emptied (a new start of REAPER does not run it
+    again) ; its lines are done one by one by doWork (drv_Step : it never waits, the commands of the plugins go on) :
+        # text                 a comment (and the empty lines)
+        wait s                 wait s seconds
+        run App file           the application App (its shw_AppName : GamePlayer, Interstys, Espaces, ScriptMaster,
+                               FilePlayer) compiles and runs the mSL file (as a file dropped on it ; a path relative to
+                               REAPER/Data, or absolute)
+        idle App s             wait until App is idle (no mSL thread, no file to compile : twice in a row, one second apart),
+                               at most s seconds
+        log App                App exports its system log (as the key p) : "log <the file>" in the results
+        save                   save the project (the shell works on a copy of the project)
+        quit                   save the project, then quit REAPER
+        end                    the end (REAPER stays open)
+    The results, REAPER/CMGS-run-result.txt : one line per instruction ("ok", "timeout", "no answer"...), "log <file>" for
+    each log written, "done" at the end. The requests to the plugins : the mailbox rmtSeq ... rmtStr (mSL_gmem_map,
+    mSL_Remote in the plugins).
+*/
+drv_Fp = 0;     // the instructions being read (0 : none)
+drv_St = 0;     // 0 : no instructions ; 1 : the next line ; 2 : an instruction being done (drv_K) ; 3 : finished
+drv_K = 0;      // the instruction being done : 1 wait, 2 run, 3 idle, 4 log (its answer), 5 log (its file)
+drv_Seq = gmem[rmtSeq]; // the number of the last request
+drv_LastT = 0;  // the time of the last file written by the command 30 (#drv_LastF : its name)
+#drv_LastF = "";
+
+// the date "YYYY-MM-DD-HH-MM-SS" (UTC) of the unix time ts, in #drv_D
+function drv_Date(ts) local(a, b, y, x, m, d, s, mi, h)
+(
+    ts = floor(ts);
+    s = ts % 60; ts = floor(ts / 60); mi = ts % 60; ts = floor(ts / 60); h = ts % 24; ts = floor(ts / 24);
+    a = floor((4 * ts + 102032) / 146097) + 15;
+    b = ts + 2442113 + a - floor(a / 4);
+    y = floor((20 * b - 2442) / 7305);
+    x = b - 365 * y - floor(y / 4);
+    m = floor(x * 1000 / 30601);
+    d = x - m * 30 - floor(m * 601 / 1000);
+    (m <= 13) ? (y -= 4716; m -= 1;) : (y -= 4715; m -= 13;);
+    sprintf(#drv_D, "%04d-%02d-%02d-%02d-%02d-%02d", y, m, d, h, mi, s);
+);
+// a line of the results
+function drv_Res(str) local(fp)
+(
+    fp = fopen(#drv_ResF, "a");
+    (fp > 0) ? (fwrite(fp, str, 0); fwrite(fp, "\n", 0); fclose(fp););
+    sprintf(#drv_C, "CMGS-run : %s\n", str); ShowConsoleMsg(#drv_C);
+);
+// the words of the line #drv_L : #drv_W1, #drv_W2, the rest #drv_W3 (the spaces and the end of line removed)
+function drv_Tok() local(n, i, a)
+(
+    n = strlen(#drv_L);
+    while ((n > 0) && (str_getchar(#drv_L, n - 1, 'cu') <= 32)) (n -= 1;);
+    i = 0; while ((i < n) && (str_getchar(#drv_L, i, 'cu') <= 32)) (i += 1;);
+    a = i; while ((i < n) && (str_getchar(#drv_L, i, 'cu') > 32)) (i += 1;);
+    strcpy_substr(#drv_W1, #drv_L, a, i - a);
+    while ((i < n) && (str_getchar(#drv_L, i, 'cu') <= 32)) (i += 1;);
+    a = i; while ((i < n) && (str_getchar(#drv_L, i, 'cu') > 32)) (i += 1;);
+    strcpy_substr(#drv_W2, #drv_L, a, i - a);
+    while ((i < n) && (str_getchar(#drv_L, i, 'cu') <= 32)) (i += 1;);
+    strcpy_substr(#drv_W3, #drv_L, i, n - i);
+);
+// a request to the application #drv_W2 (the file : #drv_W3) ; its answer : gmem[rmtAck] === drv_Seq
+function drv_Post(cmd)
+(
+    gmem[rmtTaken] = 0; gmem[rmtAck] = 0; gmem[rmtRes] = 0; gmem[rmtCmd] = cmd;
+    mSL_g6packStr(rmtName, #drv_W2, 0, 8, 0);
+    (cmd === 1) ? mSL_g6packStr(rmtStr, #drv_W3, 0, 64, 0) : (gmem[rmtStr] = 0);
+    drv_Seq = max(drv_Seq, gmem[rmtSeq]) + 1;
+    gmem[rmtSeq] = drv_Seq; // (last : the plugins start on it)
+    drv_T1 = time_precise();
+);
+function drv_Answered() ( gmem[rmtAck] === drv_Seq; );
+// the number written in the string str (def : not a number)
+function drv_Num(str, def) local(v) ( match("%f", str, v) ? v : def; );
+// the end of the instructions
+function drv_Done()
+(
+    (drv_Fp > 0) ? (fclose(drv_Fp); drv_Fp = 0;);
+    drv_Res("done");
+    drv_St = 3;
+);
+
+// At the start of the script : the instructions, if any (copied, the file emptied)
+function drv_Init() local(fp, fq, n)
+(
+    GetResourcePath(#drv_Dir);
+    sprintf(#drv_In, "%s/CMGS-run.txt", #drv_Dir);
+    sprintf(#drv_ResF, "%s/CMGS-run-result.txt", #drv_Dir);
+    fp = fopen(#drv_In, "r");
+    (fp > 0) ? (
+        n = 0;
+        // (an empty file : instructions already taken, nothing to do, no copy)
+        (fgets(fp, #drv_L) > 0) ? (
+            drv_Date(time());
+            sprintf(#drv_Cp, "%s/CMGS-run-%s.txt", #drv_Dir, #drv_D);
+            fq = fopen(#drv_Cp, "w");
+            (fq > 0) ? (
+                fwrite(fq, #drv_L, 0); n = 1;
+                while (fgets(fp, #drv_L) > 0) (fwrite(fq, #drv_L, 0); n += 1;);
+                fclose(fq);
+            );
+        );
+        fclose(fp);
+        (n > 0) ? (
+            // the file emptied : a new start of REAPER does not run it again
+            fp = fopen(#drv_In, "w"); (fp > 0) ? fclose(fp);
+            fp = fopen(#drv_ResF, "w"); (fp > 0) ? fclose(fp);
+            sprintf(#drv_C, "start %s UTC : %s (%d lines)", #drv_D, #drv_Cp, n); drv_Res(#drv_C);
+            drv_Fp = fopen(#drv_Cp, "r");
+            drv_St = (drv_Fp > 0) ? 1 : 0;
+            (drv_St === 0) ? drv_Res("ERROR : the copy of the instructions can not be read");
+        );
+    );
+);
+
+// At each run of doWork : the instruction being done, or the next one
+function drv_Step()
+(
+    (drv_St === 1) ? (
+        (fgets(drv_Fp, #drv_L) <= 0) ? drv_Done() : (
+            drv_Tok();
+            ((strlen(#drv_W1) === 0) || (str_getchar(#drv_W1, 0, 'cu') === '#')) ? 0 :
+            (strcmp(#drv_W1, "wait") === 0) ? (
+                drv_Until = time_precise() + max(0, drv_Num(#drv_W2, 1)); drv_K = 1; drv_St = 2;
+            ) :
+            (strcmp(#drv_W1, "run") === 0) ? (
+                drv_Post(1); drv_K = 2; drv_St = 2;
+            ) :
+            (strcmp(#drv_W1, "idle") === 0) ? (
+                drv_Until = time_precise() + max(1, drv_Num(#drv_W3, 60)); drv_N = 0;
+                drv_T1 = drv_T2 = time_precise(); drv_Next = drv_T1 + 1; drv_K = 3; drv_St = 2; // (the first question after 1 s ; drv_T2 : the start)
+                drv_Seq = max(drv_Seq, gmem[rmtSeq]); gmem[rmtAck] = -1;
+            ) :
+            (strcmp(#drv_W1, "log") === 0) ? (
+                drv_Post(2); drv_K = 4; drv_St = 2;
+            ) :
+            (strcmp(#drv_W1, "save") === 0) ? (
+                Main_SaveProject(0, 0); drv_Res("save : ok");
+            ) :
+            (strcmp(#drv_W1, "quit") === 0) ? (
+                drv_Done();
+                Main_SaveProject(0, 0);
+                Main_OnCommand(40004, 0); // File: Quit REAPER
+            ) :
+            (strcmp(#drv_W1, "end") === 0) ? drv_Done() : (
+                sprintf(#drv_C, "%s : unknown instruction (wait, run, idle, log, save, quit, end)", #drv_L); drv_Res(#drv_C);
+            );
+        );
+    ) :
+    (drv_St === 2) ? (
+        (drv_K === 1) ? (
+            (time_precise() >= drv_Until) ? (sprintf(#drv_C, "wait %s : ok", #drv_W2); drv_Res(#drv_C); drv_St = 1;);
+        ) :
+        (drv_K === 2) ? (
+            drv_Answered() ? (
+                sprintf(#drv_C, "run %s %s : %s", #drv_W2, #drv_W3, (gmem[rmtRes] > 0) ? "ok" : "refused"); drv_Res(#drv_C); drv_St = 1;
+            ) : (time_precise() > drv_T1 + 5) ? (
+                sprintf(#drv_C, "run %s %s : no answer (is %s in the project ?)", #drv_W2, #drv_W3, #drv_W2); drv_Res(#drv_C); drv_St = 1;
+            );
+        ) :
+        (drv_K === 3) ? (
+            // a question each second ; idle twice in a row : done
+            (drv_Answered() && (drv_Seq > 0)) ? (
+                drv_N = (gmem[rmtRes] > 0) ? drv_N + 1 : 0;
+                gmem[rmtAck] = -1;
+                (drv_N >= 2) ? (
+                    sprintf(#drv_C, "idle %s : ok (%.1f s)", #drv_W2, time_precise() - drv_T2); drv_Res(#drv_C); drv_St = 1;
+                );
+            );
+            ((drv_St === 2) && (time_precise() >= drv_Next)) ? (
+                (time_precise() >= drv_Until) ? (
+                    sprintf(#drv_C, "idle %s %s : timeout", #drv_W2, #drv_W3); drv_Res(#drv_C); drv_St = 1;
+                ) : (
+                    drv_Post(3); drv_Next = time_precise() + 1;
+                );
+            );
+        ) :
+        (drv_K === 4) ? (
+            drv_Answered() ? (
+                drv_K = 5; // the file : written by the command 30, asked by the plugin
+            ) : (time_precise() > drv_T1 + 5) ? (
+                sprintf(#drv_C, "log %s : no answer (is %s in the project ?)", #drv_W2, #drv_W2); drv_Res(#drv_C); drv_St = 1;
+            );
+        ) :
+        (drv_K === 5) ? (
+            (drv_LastT > drv_T1) ? (
+                sprintf(#drv_C, "log %s", #drv_LastF); drv_Res(#drv_C); drv_St = 1;
+            ) : (time_precise() > drv_T1 + 15) ? (
+                sprintf(#drv_C, "log %s : not written", #drv_W2); drv_Res(#drv_C); drv_St = 1;
+            );
+        );
+    );
+);
+//======================================================>
 
 
 /*
@@ -341,6 +539,7 @@ function doWork()
                 //ShowConsoleMsg(#st);
                 sprintf(#st, "File written: %s\n", #ffn);
                 ShowConsoleMsg(#st);
+                strcpy(#drv_LastF, #ffn); drv_LastT = time_precise(); // (2026-11-25 : the tests, "log App" : drv_Step)
             ) : (
                 sprintf(#st, "ERROR: cannot write the file %s\n", #ffn);
                 ShowConsoleMsg(#st);
@@ -757,6 +956,9 @@ function doWork()
         );
     );
 
+    // (2026-11-25) the automatic tests : the instruction being done, or the next one (see drv_Init)
+    (drv_St === 1) || (drv_St === 2) ? drv_Step();
+
     (repeatExec) ? (
         defer("doWork();");
     );
@@ -770,6 +972,9 @@ function doEnd()
 );
 
 atexit("doEnd();");
+
+// (2026-11-25) the automatic tests : the instructions of REAPER/CMGS-run.txt, if any (see drv_Init)
+drv_Init();
 
 doWork();
 

@@ -1,0 +1,48 @@
+/*
+    mSL_Remote.jsfx-inc  (2026-11-25)
+    The requests of CMGS-auxiliary.eel to the plugins : the automatic tests (the instructions of REAPER/CMGS-run.txt, run by
+    the auxiliary script at the start of REAPER ; see CMGS-aux/tools/autotest/README.md). The mailbox is in gmem (rmtSeq ...
+    rmtStr, mSL_gmem_map) ; a request names the application (its shw_AppName : GamePlayer, Interstys, Espaces, ScriptMaster,
+    FilePlayer) ; the first instance of it that sees the request takes it (atomic on rmtTaken) :
+        1   compile and run the mSL file rmtStr (as a file dropped on the plugin) : doMslCompile
+        2   export the system log in the folder of the project (as the key p) : sysout(SysLogBox)
+        3   the state : rmtRes 1 if idle (no mSL thread active, waiting or locked, no file waiting to be compiled), else 0
+    Common to the 5 applications (their names are the same : doMslCompile, uuuMslFn, mSL_act, mSL_wait, mSL_plck, sysout,
+    SysLogBox, shw_AppName). Include at the end of @init (after them, after mSL_Utilities2 : mSL_g6unpackArray, mSL_Str_Tmp) ;
+    call rmt_Poll() at each run of @gfx.
+*/
+
+rmt_Last = gmem[rmtSeq]; // (a request made before the start of the plugin : ignored)
+#rmt_N = "";
+
+// idle : no mSL thread active, waiting or locked (counted each second by @block), no file waiting to be compiled
+function rmt_Idle() ( (mSL_act + mSL_wait + mSL_plck === 0) && (uuuMslFn === 0); );
+
+// at each run of @gfx : a new request, for this application, taken by this instance : done, answered (atomic_setifequal
+// (dest, the value expected, the new value) returns the old value : 0, the request was free and is now ours)
+function rmt_Poll() local(s, c, r, f)
+(
+    ((s = gmem[rmtSeq]) !== rmt_Last) ? (
+        rmt_Last = s;
+        mSL_g6unpackArray(#rmt_N, rmtName, 0);
+        ((strlen(shw_AppName) > 0) && (stricmp(#rmt_N, shw_AppName) === 0) && (atomic_setifequal(gmem[rmtTaken], 0, s) === 0)) ? (
+            c = gmem[rmtCmd]; r = -1;
+            (c === 1) ? (
+                f = mSL_Str_Tmp(0); // (as a file dropped)
+                mSL_g6unpackArray(f, rmtStr, 0);
+                (strlen(f) > 0) ? (
+                    sprintf(#rmt_M, "Remote (CMGS-auxiliary.eel) : compile %s", f); mSL_log(SysLogBox, #rmt_M);
+                    doMslCompile(f); r = 1;
+                );
+            ) :
+            (c === 2) ? (
+                sysout(SysLogBox); r = 1;
+            ) :
+            (c === 3) ? (
+                r = rmt_Idle();
+            );
+            gmem[rmtRes] = r;
+            gmem[rmtAck] = s; // (last)
+        );
+    );
+);

@@ -40,7 +40,7 @@ the rest of the log. A script which did not compile starts at its "ERR: NNNN can
 
 The first digit of the number of a script tells the plug-ins it runs in : Ex-0NNN (generic
 tests of the language) in all of them, Ex-1NNN in Interstys, Ex-2NNN in the GamePlayer, Ex-3NNN in
-Espaces. When the plug-in is known from the name of the log, the specific scripts of the other
+Espaces, Ex-4NNN in the ScriptMaster. When the plug-in is known from the name of the log, the specific scripts of the other
 plug-ins are ignored, and one run in this log is reported as a failure (not checked).
 
 A script run several times : its expected texts are checked in its last run, its expected errors are
@@ -60,7 +60,7 @@ EXPECTED = re.compile(r'//\s*Expect(?:ed)?\s*"(.*)"[ \t]*$', re.M)  # (the text 
 EXPECTED_ERR = re.compile(r'//\s*Expect(?:ed)?\s+error\s+(\d+)')
 ALLOWED_ERR = re.compile(r'//\s*Allowed\s+error\s+(\d+)')
 # the plug-in specific series of scripts (first digit of the number), named as in "syslog-<Plugin>-<date>.txt"
-SERIES = {'1': 'Interstys', '2': 'GamePlayer', '3': 'Espaces'}
+SERIES = {'1': 'Interstys', '2': 'GamePlayer', '3': 'Espaces', '4': 'ScriptMaster'}
 OLD_NAMES = {'Diffusion3': 'Espaces'}  # the logs written before 2026-11-25 (Espaces was Diffusion-3)
 SERIES_NAME = re.compile(r'^Ex-(\d)\d{3}\.mSL$')
 LOG_PLUGIN = re.compile(r'^syslog-(.+?)-\d{4}-')
