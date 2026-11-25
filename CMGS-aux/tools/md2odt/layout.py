@@ -58,6 +58,11 @@ new_styles = (
     '<style:style style:name="MCBM-Break-TOC" style:family="paragraph" style:master-page-name="MCBM-TOC"/>'
     % TEXT_W)
 st = st.replace('</office:styles>', new_styles + '</office:styles>', 1)
+# (2026-11-25, the user) the examples (Courier New : Source_Text, Preformatted Text) in 12pt, as the text of the
+# paragraphs (pandoc gives them 10pt, less readable)
+st = re.sub(r'(<style:style[^>]*style:name="(?:Source_Text|Preformatted_20_Text)"[^>]*>.*?</style:style>)',
+            lambda m: re.sub(r'((?:fo:font-size|style:font-size-asian|style:font-size-complex)=")10pt"', r'\g<1>12pt"',
+                             m.group(1)), st, flags=re.S)
 # chapters on a new page (first page without header)
 st = sub1(r'<style:style(?=[^>]*style:name="Heading_20_1")', '<style:style style:master-page-name="MCBM-Chapter"', st)
 # title page : Title, Subtitle, Author, Date (not defined by pandoc : replaced if present)
