@@ -30,7 +30,6 @@
 
 tr_sel = 0;                 // the trajectory selected (0 ...)
 tr_pend = -1;               // the trajectory being renamed (tr_Prompt), -1 : none
-tr_buf = make_array(ED_MAXP * 3 + 6);   // a trajectory resampled for an editor (tr_ToEdit)
 strcpy(#tr_prm, ""); strcpy(#tr_nm, ""); strcpy(#tr_txt, ""); strcpy(#tr_t2, ""); strcpy(#tr_mnu, "");
 // (2026-11-24, the user : a recorded path smoothed, resampled) the transforms of a trajectory of the library (tr_Smooth,
 // tr_Resample ; the menu tr_TfMenu, tr_TfDo) : the work areas (the points, the lengths along the path, the density
@@ -41,6 +40,9 @@ tr_wk = make_array(SP_MAXTRJ * 3); tr_ld = make_array(SP_MAXTRJ + 2); TR_GK = 10
 tr_ukI = -1; tr_ukN = tr_ukC = 0; tr_ukP = make_array(SP_MAXTRJ * 3);
 tr_rdep = 2;
 tr_tfm = make_array(512);
+// (2026-11-25) a request of a view Space (Espaces-Space3D, included before : it can not call tr_ResampleP) : the
+// trajectory tr_incI resampled by the dynamics (tr_incC, tr_incM) of the projector tr_incP (tr_Frame, each run of @gfx)
+tr_incReq = 0; tr_incI = tr_incP = tr_incC = tr_incM = 0;
 
 // The pad : 16 lines of 8 cells, one per trajectory
 pad_TRJ_NL = SP_NTRJ / 8;
@@ -136,25 +138,9 @@ function tr_Prompted()
     );
 );
 
-// The trajectory i copied into the editor e (to change it ; kind Trajectory ; more than ED_MAXP points : resampled
-// along its length ; beyond the room : the editor goes Free)
-function tr_ToEdit(i, e)
-local(n, m, st, k, f, src)
-(
-    n = sp_trN[i]; src = sp_trP + i * SP_MAXTRJ * 3;
-    m = min(n, ED_MAXP);
-    (n > ED_MAXP) ? s3d_resample(src, n, sp_trC[i], tr_buf, m) : memcpy(tr_buf, src, 3 * n);
-    f = 0; k = 0; loop(3 * m, (abs(tr_buf[k]) > 1) ? (f = 1); k += 1;);
-    st = ed_St(e);
-    ed_Keep(e);
-    f ? (st[ed_sFree] = 1);
-    ed_Load(e, tr_buf, m, 3, 2);
-    st[ed_sClosed] = sp_trC[i]; st[ed_sSmooth] = 0;
-    sp_NmGet(i, #tr_nm); strcpy(ed_nm[e], #tr_nm);
-    sprintf(#tr_w, "Trajectories : T%d copied into Edit %c (%d points%s%s)", i + 1, 'A' + e, m,
-        (n > ED_MAXP) ? sprintf(#tr_t2, ", resampled from %d", n) : "", f ? ", Free" : "");
-    mSL_log(SysLogBox, #tr_w);
-);
+// The trajectory i copied into the editor e (to change it ; see ed_FromLib, Espaces-Edit : 2026-11-25, also the first
+// cell of the editors)
+function tr_ToEdit(i, e) ( ed_FromLib(e, i); );
 
 function tr_Err(code, msg)
 (
@@ -332,6 +318,59 @@ function tr_Resample(i, n2, k, dep) local(n, cl, q, m, j, L, t, u, s, g, lo, hi,
         );
     );
 );
+// (2026-11-25) The dynamics of the projectors (sp_Ease, @block) for @gfx : the easings of Space 3D (s3d_easein), CRV_DYN + k
+// the curve k of the module Curves (crv_P : the place 0 ... 1), the modes in, out, in-out, out-in
+function tr_EaseIn(curve, t) ( (curve >= CRV_DYN) ? crv_P(curve - CRV_DYN, t) : s3d_easein(curve, t); );
+function tr_Ease(curve, mode, t)
+(
+    t = max(0, min(1, t));
+    (mode === 0) ? tr_EaseIn(curve, t) :
+    (mode === 1) ? 1 - tr_EaseIn(curve, 1 - t) :
+    (mode === 2) ? ((t < 0.5) ? 0.5 * tr_EaseIn(curve, 2 * t) : 1 - 0.5 * tr_EaseIn(curve, 2 - 2 * t)) :
+    ((t < 0.5) ? 0.5 - 0.5 * tr_EaseIn(curve, 1 - 2 * t) : 0.5 + 0.5 * tr_EaseIn(curve, 2 * t - 1));
+);
+// (2026-11-25) The trajectory i resampled with n2 points at equal times u : the point j at the place P(u) of the length
+// (P : the dynamics (curve, mode), as a projector in Shape only ; u = j / (n2 - 1), closed : j / n2) ; a motion with the
+// same time between the points (Shape and Speed, a Dyn Linear in) is then that of the trajectory before with this Dyn
+// in Shape only ; P need not be monotonic (Elastic, Bounce : the points go back) ; returns 1 when it was resampled
+function tr_ResampleP(i, n2, curve, mode) local(n, cl, q, m, j, L, s, u, lo, hi, md, g, f, a, b, c, r)
+(
+    r = 0; n = sp_trN[i]; cl = sp_trC[i]; q = sp_trP + i * SP_MAXTRJ * 3;
+    n2 = max(2, min(SP_MAXTRJ, n2|0));
+    (n >= 2) ? (
+        memcpy(tr_wk, q, 3 * n);
+        // the lengths from the start (closed : the segment back to the first point)
+        m = n + (cl ? 1 : 0);
+        tr_ld[0] = 0;
+        j = 1;
+        loop(m - 1,
+            a = 3 * (j - 1); b = 3 * (j % n);
+            tr_ld[j] = tr_ld[j - 1] + sqrt(sqr(tr_wk[b] - tr_wk[a]) + sqr(tr_wk[b + 1] - tr_wk[a + 1]) + sqr(tr_wk[b + 2] - tr_wk[a + 2]));
+            j += 1;
+        );
+        L = tr_ld[m - 1];
+        (L > 0) ? (
+            tr_TfKeep(i);
+            j = 0;
+            loop(n2,
+                s = max(0, min(1, tr_Ease(curve, mode, j / (cl ? n2 : n2 - 1))));
+                u = s * L;
+                // the segment : the last point whose length from the start is <= u
+                lo = 0; hi = m - 1;
+                while (hi - lo > 1) ( md = (lo + hi) >> 1; (tr_ld[md] <= u) ? (lo = md) : (hi = md); );
+                a = 3 * lo; b = 3 * ((lo + 1) % n);
+                g = tr_ld[lo + 1] - tr_ld[lo]; f = (g > 0) ? max(0, min(1, (u - tr_ld[lo]) / g)) : 0;
+                c = 0; loop(3, q[3 * j + c] = tr_wk[a + c] + f * (tr_wk[b + c] - tr_wk[a + c]); c += 1;);
+                j += 1;
+            );
+            sp_trN[i] = n2;
+            sp_libSeq += 1;
+            r = 1;
+        );
+    );
+    r;
+);
+
 // The items of the transforms of the trajectory i added to the menu str (nb : the items before ; tr_tfm : the code of each
 // item added, by its number : 1 ... 3 smooth, 10 ... 13 equal distances, 100 + k the density of the curve k, 200 + d the
 // depth, 300 Undo) ; returns the count of items added
@@ -361,6 +400,20 @@ function tr_TfMenu(str, nb, i) local(c, k, n, b)
             (tr_rdep === 1) ? "!" : "", (tr_rdep === 2) ? "!" : "", (tr_rdep === 3) ? "!" : "", (tr_rdep === 4) ? "!" : "");
         strcat(str, #tr_t2);
         k = 1; loop(4, tr_tfm[nb + c + 1] = 200 + k; c += 1; k += 1;);
+        // (2026-11-25) the place in time of a curve (its points at equal times : Shape and Speed, Speed : points)
+        strcat(str, "|>Resample : the place in time of a curve (the points at equal times : Shape and Speed)");
+        k = 0;
+        loop(CRV_MX,
+            b = crv_B(k);
+            crv_Ex(k) ? (
+                (strlen(crv_nm[k]) > 0) ? sprintf(#tr_nm, "%d  %s  (%s)", k + 1, crv_nm[k], crv_tyN[b[crv_fT]]) : sprintf(#tr_nm, "%d  (%s)", k + 1, crv_tyN[b[crv_fT]]);
+            ) : (
+                sprintf(#tr_nm, "#%d  -", k + 1);
+            );
+            sprintf(#tr_t2, "|%s%s", (k === CRV_MX - 1) ? "<" : "", #tr_nm); strcat(str, #tr_t2);
+            tr_tfm[nb + c + 1] = 400 + k; c += 1;
+            k += 1;
+        );
         sprintf(#tr_t2, "||<%sUndo the last transform", (tr_ukI === i) ? "" : "#"); strcat(str, #tr_t2);
         tr_tfm[nb + c + 1] = 300; c += 1;
     );
@@ -382,6 +435,11 @@ function tr_TfDo(i, cd) local(r, n)
     ((cd >= 100) && (cd < 100 + CRV_MX)) ? (
         tr_Resample(i, max(512, n), cd - 100, tr_rdep); r = 1;
         sprintf(#tr_w, "Trajectories : T%d resampled, %d points, the density of the curve %d (x %d at its top)", i + 1, sp_trN[i], cd - 99, 2 ^ tr_rdep);
+    ) :
+    ((cd >= 400) && (cd < 400 + CRV_MX)) ? (
+        // (2026-11-25) the place in time of the curve cd - 400 (crv_P : as a Dyn of the projectors)
+        tr_ResampleP(i, max(1024, n), CRV_DYN + cd - 400, 0); r = 1;
+        sprintf(#tr_w, "Trajectories : T%d resampled, %d points at equal times, the place in time of the curve %d (Shape and Speed)", i + 1, sp_trN[i], cd - 399);
     ) :
     ((cd >= 201) && (cd <= 204)) ? (
         tr_rdep = cd - 200;
@@ -530,5 +588,21 @@ local(h2, h3, hneed, zzmi, i, n, zz, e, hk, c)
             ui_pop();
 
         ui_pop();
+    );
+);
+
+// (2026-11-25) Each run of @gfx (after tr_EdSync) : the request of a view Space, "Incorporate the Dyn" (the view has set
+// the projector to Dyn Linear in, Shape and Speed)
+function tr_Frame() local(i, n)
+(
+    tr_incReq ? (
+        tr_incReq = 0; i = tr_incI;
+        ((i >= 0) && (i < SP_NTRJ) && ((n = sp_trN[i]) >= 2)) ? (
+            tr_ResampleP(i, max(1024, n), tr_incC, tr_incM) ? (
+                sprintf(#tr_w, "Trajectories : T%d resampled by the Dyn of the projector %d, %d points at equal times (Shape and Speed, Dyn Linear)",
+                    i + 1, tr_incP + 1, sp_trN[i]);
+                mSL_log(SysLogBox, #tr_w);
+            );
+        );
     );
 );

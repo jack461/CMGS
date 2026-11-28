@@ -690,7 +690,7 @@ function d3_StErrMsg(c)
     (c === 2439) ? "a color in [0, 0xFFFFFF] is expected" :
     (c === 2470) ? "trajectory : a number in [1, 128] is expected" :
     (c === 2471) ? "trajectory : a \"name\", closed, open or \":\" is expected" :
-    (c === 2472) ? "trajectory : a coordinate in [-10, 10] is expected (or more than 1024 points)" :
+    (c === 2472) ? "trajectory : a coordinate in [-10, 10] is expected (or more than 4096 points)" :
     (c === 2473) ? "trajectory : \",\" or \";\" is expected after a point" :
     (c === 2492) ? "source : a number in [1, 255] is expected" :
     (c === 2493) ? "source : \":\" is expected after its number" :
@@ -2327,7 +2327,7 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
                     un = 0;
                     ((ip % 3) === 0) ? (state = 65);
                 ) : (
-                    xErr = 2472; // trajectory : a coordinate in [-10, 10] is expected (or more than 1024 points)
+                    xErr = 2472; // trajectory : a coordinate in [-10, 10] is expected (or more than 4096 points)
                 );
                 //===64===//
 
@@ -2495,3 +2495,93 @@ function mSL_138(argc, argv)
         mSL_errX = 2438;
     );
 );
+
+/*
+    (2026-11-25) The mSL operation "trajectory" (opcode 142, mSL_142) : a trajectory of the library (Espaces-Spatial :
+    sp_trN, sp_trC, sp_trNm, sp_trP ; the module Trajectories, the menus A ... D of the views Space and of the
+    MetaSurfaces) made by a script, from the numbers of a block (malloc, array, data) :
+        trajectory(`xyz, t, a [, `closed|`open])   the points x y z of a (1 ... SP_MAXTRJ points)
+        trajectory(`xy, t, a [, `closed|`open])    the points x y of a (z = 0)
+    the coordinates from -10 to 10 (as the statement "trajectory n "name" closed : x y z, ... ;" of the settings) ; t : a
+    number 1 ... SP_NTRJ, or a name (the trajectory of that name, else the first empty one, which takes the name) ; open
+    by default. Returns the number of the trajectory (1 ... SP_NTRJ), 0 after an error (the thread stops) : 2452 the
+    arguments, 2453 the block, 2454 no empty trajectory for a new name. Defined before Espaces-Spatial (included after
+    the evaluator) : only its globals (as the statement trajectory above) ; sp_trTmp : the numbers of the block.
+*/
+tro_kXyz = mSL_symbol("xyz"); tro_kXy = mSL_symbol("xy"); tro_kCl = mSL_symbol("closed"); tro_kOp = mSL_symbol("open");
+
+function tro_Err(code, msg) ( mSL_errX = code; mSL_ErrNote(code, msg); );
+// the name of the trajectory i (characters as numbers, see sp_NmSet) is the string s
+function tro_NmIs(i, s) local(a, n, k, ok)
+(
+    a = sp_trNm + i * SP_NMLEN; n = strlen(s);
+    ok = (n < SP_NMLEN) && (a[n] === 0);
+    k = 0; while (ok && (k < n)) ( ok = (a[k] === str_getchar(s, k, 'cu')); k += 1; );
+    ok;
+);
+// a name for a new trajectory : 1 ... SP_NMLEN - 1 characters, no quote, no control character
+function tro_NmOk(s) local(n, k, c, ok)
+(
+    n = strlen(s); ok = (n >= 1) && (n < SP_NMLEN);
+    k = 0; while (ok && (k < n)) ( c = str_getchar(s, k, 'cu'); ((c === '"') || (c < 0x20)) ? (ok = 0); k += 1; );
+    ok;
+);
+function tro_OpTraj(argc, argv) local(d, cl, a, n, np, ok, k, v, w, i, nw, pt)
+(
+    i = -1; cl = 0; nw = 0;
+    d = (argc < 3) ? 0 : (argv[0] === tro_kXyz) ? 3 : (argv[0] === tro_kXy) ? 2 : 0;
+    (argc === 4) ? ( (argv[3] === tro_kCl) ? (cl = 1) : (argv[3] !== tro_kOp) ? (d = 0); );
+    ((argc < 3) || (argc > 4) || (d === 0)) ? (
+        tro_Err(2452, "trajectory(`xyz|`xy, t, a [, `closed|`open]) : the arguments");
+    ) : !mSL_bl_check(a = argv[2]) ? (
+        tro_Err(2453, "trajectory : the third argument must be a block (malloc, array, data)");
+    ) : (
+        n = crv_OpValsTo(a, a[-1], sp_trTmp, d * SP_MAXTRJ);
+        np = floor(max(0, n) / d);
+        ok = (n > 0) && (np * d === n);
+        k = 0; while (ok && (k < n)) ( v = sp_trTmp[k]; ok = (v >= -10) && (v <= 10); k += 1; );
+        !ok ? (
+            (d === 3) ? tro_Err(2453, "trajectory(`xyz ...) : 1 ... 4096 points x y z (3 numbers each), from -10 to 10") :
+                tro_Err(2453, "trajectory(`xy ...) : 1 ... 4096 points x y (2 numbers each), from -10 to 10");
+        ) : (
+            // the trajectory : a number, or a name (the trajectory of that name, else the first empty one)
+            w = argv[1];
+            mSL_isString(w) ? (
+                k = 0; while ((i < 0) && (k < SP_NTRJ)) ( ((sp_trN[k] > 0) && tro_NmIs(k, w)) ? (i = k); k += 1; );
+                (i < 0) ? (
+                    tro_NmOk(w) ? (
+                        k = 0; while ((i < 0) && (k < SP_NTRJ)) ( (sp_trN[k] <= 0) ? (i = k); k += 1; );
+                        (i < 0) ? tro_Err(2454, "trajectory : no empty trajectory for a new name (128 trajectories)") : (nw = 1);
+                    ) : (
+                        tro_Err(2452, "trajectory : a name (31 characters at most, no quote, no control character)");
+                    );
+                );
+            ) : (
+                ((w === floor(w)) && (w >= 1) && (w <= SP_NTRJ)) ? (i = w - 1) : tro_Err(2452, "trajectory : a trajectory number 1 ... 128, or a name");
+            );
+            (i >= 0) ? (
+                // its points (z = 0 for `xy), closed or open, its name if new ; the paths built again (sp_Gfx)
+                pt = sp_trP + i * SP_MAXTRJ * 3;
+                k = 0;
+                loop(np, pt[3 * k] = sp_trTmp[d * k]; pt[3 * k + 1] = sp_trTmp[d * k + 1]; pt[3 * k + 2] = (d === 3) ? sp_trTmp[d * k + 2] : 0; k += 1;);
+                sp_trN[i] = np; sp_trC[i] = cl;
+                nw ? (
+                    pt = sp_trNm + i * SP_NMLEN; n = strlen(w);
+                    k = 0; loop(n, pt[k] = str_getchar(w, k, 'cu'); k += 1;);
+                    pt[n] = 0;
+                );
+                sp_libSeq += 1;
+                // the log : its name (characters as numbers)
+                strcpy(#tro_nm, ""); pt = sp_trNm + i * SP_NMLEN;
+                k = 0; while ((k < SP_NMLEN) && (pt[k] > 0)) ( strcat(#tro_nm, sprintf(#tro_ch, "%c", pt[k])); k += 1; );
+                (strlen(#tro_nm) > 0) ? sprintf(#tro_q, " \"%s\"", #tro_nm) : strcpy(#tro_q, "");
+                sprintf(#tro_msg, "Trajectories : T%d%s : %d points, %s", i + 1, #tro_q, np, cl ? "closed" : "open");
+                mSL_log(SysLogBox, #tro_msg);
+                ui_GFXdoNow |= 4;
+            );
+        );
+    );
+    ((i >= 0) && (mSL_errX === 0)) ? i + 1 : 0;
+);
+// (opcode 142, named "trajectory" by mSL_define_extensions, Espaces)
+function mSL_142(argc, argv) ( tro_OpTraj(argc, argv); );

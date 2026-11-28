@@ -285,9 +285,25 @@ plus utilisés : ils concernaient les anciens fichiers de configuration séparé
 | 1631 | tous | `poke` : arguments ou adresse incorrects. |
 | 1632 | tous | `settings` (ou `table`) appelé sans argument. |
 | 1633 | tous | `settings` : plus de 1024 arguments (utiliser un bloc `data`). |
-| 1640 | tous | `settings(data( GUI ... ))` : une clé est attendue (theme, shade, size, style, tabs, variant, fonts, palette, hue, chroma, light, danger, hover, disabled, adjust, ptext, bold, ftext, fbold, fwidth, gapx, gapy, corners, fade, extend, select, contrast, frame, radius, thick, color, opacity, defaults, default, restore) ; après default (le défaut de l'utilisateur), theme et size ne sont pas acceptés, ni restore. |
+| 1640 | tous | `settings(data( GUI ... ))` : une clé est attendue (theme, shade, size, style, tabs, variant, fonts, palette, hue, chroma, light, danger, hover, disabled, fadetime, tabcount, adjust, ptext, bold, ftext, fbold, fwidth, gapx, gapy, corners, fade, extend, select, contrast, frame, radius, thick, color, opacity, defaults, default, restore) ; après default (le défaut de l'utilisateur), theme, size et tabcount ne sont pas acceptés, ni restore. |
 | 1641 | tous | `settings(data( GUI ... ))` : une valeur hors de sa plage. |
 | 1642 | tous | `settings(data( GUI ... ))` : une valeur parmi celles de la clé est attendue (frame : None, Rect, Round ; color : Cell, Lighter, Darker, Grey ; extend, bold, fbold : Off, On ; style : Classic, Soft ; tabs : Style, Always, Hover ; variant : Std, Faded, Text, Outline ; palette : Theme, Mono, Analog, Complement, Spectrum, Muted, Pastel, Contrast ; danger : Red, Palette ; adjust : un rôle (Action, Choice, Navigation, Value, Object, State, Danger, Alert, Information, Empty), une palette ou reset ; theme : 0 ... 11 ou un nom entre guillemets, "Default", "Black", "Tron", "Light Cyan", "Orange", "Blue", "Dark Cyan", "Dark Green", "Dark Red", "Light Amber", "Neon Green", "Light Magenta"). |
+| 1643 | tous | `settings(data( GUI tabcount n ))` : moins d'onglets refusé, pas assez d'onglets vides (seuls les onglets sans module ni affichage live sont supprimés : les derniers d'abord, puis ceux du milieu) ; rien n'est changé. |
+| 1644 | ScriptMaster, FilePlayer | `settings(data( Layout ... ))` : une clé est attendue (Clear, Tabs, Tab, Height, Current, Dump) ; après Tab n : name, panes, widths, live, pane1 ... pane4 ; live : On ou Off. |
+| 1645 | ScriptMaster, FilePlayer | `settings(data( Layout ... ))` : un nombre hors de sa plage (Tab, Tabs, Current : 1 ... 16 ; panes : 1 ... 4 ; widths : 1 ... 100000 ; Height : 0 ... 100000). |
+| 1646 | ScriptMaster, FilePlayer | `settings(data( Layout ... ))` : un texte entre guillemets est attendu (Tab n name "nom", Height "module" h). |
+| 1647 | ScriptMaster, FilePlayer | `settings(data( Layout Tabs n ))` : moins d'onglets refusé, pas assez d'onglets vides (mettre Clear avant) ; rien n'est changé. |
+| 1648 | ScriptMaster, FilePlayer | `settings(data( Layout Height "module" h ))` : aucun module de ce nom. |
+| 1650 | Espaces | `settings(data( Curve id ... ))` : un numéro de courbe (1 à 64) ou un nom est attendu, ou plus de courbe libre pour un nouveau nom. |
+| 1651 | Espaces | `settings(data( Curve ... name ... ))` : un nom de 1 à 31 caractères, sans guillemet, est attendu ; ou ce nom est celui d’une autre courbe. |
+| 1652 | Espaces | `settings(data( Curve ... ))` : type Env, Wave, HEnv, QWave ou HWave ; periodic On ou Off. |
+| 1653 | Espaces | `settings(data( Curve ... points ... ))` : des points x y c (2 à 128), x de 0 à 1 sans décroître, c de −1 à 1. |
+| 1654 | Espaces | `settings(data( Curve ... points ... ))` : un y hors de la plage du type (0 à 1 pour Env et HEnv, −1 à 1 pour les formes d’onde). |
+| 1655 | Espaces | `settings(data( Curve ... sustain ... ))` : un numéro de point de la courbe, ou Off ; seule une enveloppe (Env) a un point de sustain. |
+| 1656 | Espaces, Interstys | Curves, export : pas de courbe, le script CMGS-auxiliary.eel ne tourne pas, est trop ancien ou est occupé, le texte est trop long, ou le fichier n’a pas pu être écrit. |
+| 1657 | Espaces, Interstys | `` curve(`samples, c, a [, type]) `` ou `` curve(`points, c, a [, type]) `` : les arguments ; c, un numéro de courbe (1 à 64) ou un nom ; le mode samples : les types Env et Wave seulement. |
+| 1658 | Espaces, Interstys | `curve(...)` : le troisième argument, un bloc (malloc, array, data) ; le mode samples : 2 à 4096 valeurs ; le mode points : 2 à 128 points x y c (x de 0 à 1 sans décroître, y dans les bornes du type, c de -1 à 1). |
+| 1659 | Espaces, Interstys | `curve(...)` : un nouveau nom, mais aucune courbe libre (64 courbes). |
 | 1666 | tous | Les mots 0 à 7 de la mémoire ont été modifiés (erreur grave, mémoire endommagée). |
 | 1667 | tous | Les mots 0 à 7 de la mémoire ont été modifiés (erreur grave, mémoire endommagée). |
 | 1668 | tous | Les mots 0 à 7 de la mémoire ont été modifiés (erreur grave, mémoire endommagée). |
@@ -387,6 +403,19 @@ plus utilisés : ils concernaient les anciens fichiers de configuration séparé
 | 2438 | Espaces | D3_config : l’argument n’est pas une liste de mots (data(…)). |
 | 2439 | Espaces | Couleur attendue, de 0 à 0xFFFFFF (bgcolor). |
 | 2440 | Espaces | Fichier de configuration non trouvé. |
+| 2441 | Espaces | `settings(data( MetaSurface n ... ))` : un numéro de MetaSurface (1 à 32) est attendu. |
+| 2443 | Espaces | `settings(data( MetaSurface ... ))` : une valeur hors de sa plage (réglages, zone, place, glide, cycle, depth). |
+| 2444 | Espaces | `settings(data( MetaSurface ... ))` : un mot de la liste de la clé est attendu (surface Rect, Disk ; rule Fixed, Distance ; brush Mouse, Path ; mode Once, Loop, Back, Reverse ; speed Path, Points ; chain AB, ABC, ABCD ; flip None, X, Y, XY ; dyn Linear, Quad, Cubic, Quartic, Quintic, Exp, Circle, Sine, Elastic, Bounce). |
+| 2445 | Espaces | `settings(data( MetaSurface ... name ... ))` : un « texte » est attendu. |
+| 2446 | Espaces | `settings(data( MetaSurface ... zone ... ))` : plus de 32 configurations. |
+| 2447 | Espaces | `settings(data( MetaSurface ... ))` : dyn, modrot, modspeed, modmix : Curve n (1 à 64) ou Curve "nom" (une courbe du projet, ou d’un bloc Curve placé avant) est attendu. |
+| 2448 | Espaces | `settings(data( MetaSurface ... A ... ))` : une trajectoire est attendue après A, B, C ou D (None, Circle, Square, Star, Spiral, Central, Edit A à D, T1 à T128). |
+| 2449 | Espaces | `settings(data( MetaSurface ... ))` : place ou flip sans A, B, C, D ou path avant. |
+| 2450 | Espaces | MetaSurface, export : aucune MetaSurface utilisée, le script CMGS-auxiliary.eel ne tourne pas, est trop ancien ou est occupé, ou le texte est trop long : rien n’est écrit. |
+| 2451 | Espaces | MetaSurface, export : le fichier n’a pas pu être écrit. |
+| 2452 | Espaces | `` trajectory(`xyz, t, a [, `closed]) `` ou `` trajectory(`xy, t, a [, `closed]) `` : les arguments ; t, un numéro de trajectoire (1 à 128) ou un nom (31 caractères au plus, sans guillemet) ; le quatrième, closed ou open. |
+| 2453 | Espaces | `trajectory(...)` : le troisième argument, un bloc (malloc, array, data), de 1 à 4096 points (3 nombres par point en mode xyz, 2 en mode xy), les coordonnées de −10 à 10. |
+| 2454 | Espaces | `trajectory(...)` : un nouveau nom, mais aucune trajectoire vide (128 trajectoires). |
 | 2460 | Espaces | Projet : des enregistrements de la configuration trop grands, perdus au chargement. |
 | 2461 | Espaces | Configurations, copie ou renumérotation : un numéro de source (1 à 255) ou de diffusion (1 à 4094) est attendu. |
 | 2462 | Espaces | Configurations : ce numéro est déjà utilisé : supprimer d’abord la source ou la diffusion. |
@@ -398,7 +427,7 @@ plus utilisés : ils concernaient les anciens fichiers de configuration séparé
 | 2468 | Espaces | Export (Configurations, Trajectories) : le texte est trop long : rien n’est écrit. |
 | 2470 | Espaces | Numéro de trajectoire attendu, de 1 à 128 (trajectory). |
 | 2471 | Espaces | « nom », closed, open ou « : » attendu (trajectory). |
-| 2472 | Espaces | Coordonnée attendue, de −10 à 10 (trajectory ; ou plus de 1024 points). |
+| 2472 | Espaces | Coordonnée attendue, de −10 à 10 (trajectory ; ou plus de 4096 points). |
 | 2473 | Espaces | « , » ou « ; » attendu (trajectory). |
 | 2474 | Espaces | Trajectoire de GRM Spaces déposée : la bibliothèque est pleine (128). |
 | 2475 | Espaces | Edit, copie du tracé dans la bibliothèque : elle est pleine. |
@@ -513,7 +542,6 @@ plus utilisés : ils concernaient les anciens fichiers de configuration séparé
 | 2794 | Interstys | Table : « Curve » : les « x » des points doivent aller de 0 à 1 sans décroître. |
 | 2795 | Interstys | Table : « Curve » : un « y » est hors de l'intervalle permis pour ce type de courbe. |
 | 2796 | Interstys | Table : « Curve » : nom incorrect ou trop long. |
-| 2797 | Interstys | Table : « Curve » : mémoire insuffisante. |
 | 2799 | Interstys | Table : « Curve » : seule une enveloppe (Env) a un point de maintien (sustain). |
 | 2801 | Interstys | Lecteur : changement d'état impossible (lecteur invalide). |
 | 2802 | Interstys | Lecteur : changement de ligne impossible (lecteur invalide). |
