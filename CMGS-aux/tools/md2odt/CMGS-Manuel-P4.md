@@ -294,7 +294,7 @@ plus utilisés : ils concernaient les anciens fichiers de configuration séparé
 | 1646 | ScriptMaster, FilePlayer | `settings(data( Layout ... ))` : un texte entre guillemets est attendu (Tab n name "nom", Height "module" h). |
 | 1647 | ScriptMaster, FilePlayer | `settings(data( Layout Tabs n ))` : moins d'onglets refusé, pas assez d'onglets vides (mettre Clear avant) ; rien n'est changé. |
 | 1648 | ScriptMaster, FilePlayer | `settings(data( Layout Height "module" h ))` : aucun module de ce nom. |
-| 1649 | tous | `settings(data( GUI assign ... ))` ou Cmd + Alt + clic droit sur une cellule : trop d'étiquettes de pads (64) ou trop de types donnés aux cellules (128). |
+| 1649 | tous | `settings(data( GUI assign ... ))` ou Cmd + Alt + clic droit sur une cellule : trop d'étiquettes de pads (64), trop de types donnés aux cellules (128) ou de règles (64 : un type quand la cellule montre un texte). |
 | 1650 | Espaces | `settings(data( Curve id ... ))` : un numéro de courbe (1 à 64) ou un nom est attendu, ou plus de courbe libre pour un nouveau nom. |
 | 1651 | Espaces | `settings(data( Curve ... name ... ))` : un nom de 1 à 31 caractères, sans guillemet, est attendu ; ou ce nom est celui d’une autre courbe. |
 | 1652 | Espaces | `settings(data( Curve ... ))` : type Env, Wave, HEnv, QWave ou HWave ; periodic On ou Off. |
