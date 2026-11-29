@@ -14,7 +14,8 @@
     distance to a configuration divided by its weight) ; no sound yet (the mode Play only stops the editing).
 
     Step 2 (2026-11-23) : the brush, in the mode Play (no sound yet) : a yellow halo (its contour, the contour where its
-    energy is half, its centre, the place of the mouse ; held : dashed), its settings on the second line of the pad (Spread,
+    energy is half, its centre, the place of the mouse ; held : dashed ; 2026-11-29 : its energy as a gradient), its
+    settings on the second line of the pad (Spread,
     Power, Shape, Stretch, Offset, Rotation, Angle ; the brush on the mouse or held), the shares of the configurations under
     it (written next to them) and its coverage of the surface. The shares (ms_Shares) : the brush sampled (8 rings x 24
     rays, weighted by its energy) ; each sample inside the surface : its coordinates among the configurations (ms_Coords :
@@ -119,8 +120,14 @@ ms_sPl = 37; // (37 ... 52)
 ms_sFlip = 53;
 // (2026-11-24, step 3 of the curves) the modulators by a curve (ms_sMod + 3 j, j : 0 the rotation of the brush, 1 the speed
 // of the motion, 2 the mix) : the curve + 1 (0 : off), the cycle (0 : the place of the brush on the path ; else a period,
-// s), the depth (the rotation and the speed multiplied by 1 + depth x F ; the mix : + depth x F) ; 63 : free
+// s), the depth (the rotation and the speed multiplied by 1 + depth x F ; the mix : + depth x F)
 ms_sMod = 54; // (54 ... 62)
+// (2026-11-29, the user) the edge of the surface (ms_sEdge, 0 ... 1 ; the user : progressive, not all or nothing) : the
+// part of the energy of the brush outside the surface that counts, at the nearest point of its edge (ms_Clamp). 0 Fade :
+// that energy is lost (the amplitude : the square root of the coverage ; outside : silence) ; 1 Full : the whole power of
+// the inputs always goes to the outputs, the directions given by the configurations under the brush and near the edge ;
+// between them, the power is coverage + edge x (1 - coverage) (a brush wholly outside : -6 dB at 0.25, -3 dB at 0.5)
+ms_sEdge = 63;
 ms_lib = make_array(MS_NLIB * MS_ES);
 ms_seq = make_array(MS_NLIB);
 // (2026-11-24, step 4 of the curves) the blocks MetaSurface of the settings (mst_Meta, Espaces-Set-Table) : the work area
@@ -169,6 +176,12 @@ i__k = 0; loop(MS_NV, ms_bx[i__k] = ms_by[i__k] = 0.5; ms_att[i__k] = 1; i__k +=
 // the drag of the brush (ms_bd : 1 its cross, 2 its shape ; ms_bmv : moved ; ms_gvx, ms_gvy : the centre from the mouse)
 ms_bd = make_array(MS_NV); ms_bmv = ms_gvx = ms_gvy = 0;
 ms_bq = make_array(2 * 49); // (the points of a contour of the brush, ms_DrawBrush)
+// (2026-11-29, the user) the halo of the brush (ms_DrawHalo) : its contour (ms_Rho) and its profile (ms_Prof) in tables, made
+// again when its shape or its power change ; the opacity of its centre ; ms_cvg : the coverage of the surface (shown in the
+// cell Brush ; ms_cov : that of the sound, 1 with the edge Full)
+MS_HTN = 256; ms_hRho = make_array(MS_HTN + 1); ms_hPf = make_array(MS_HTN + 1); ms_hS = ms_hP = -10;
+MS_HALOA = 0.55;
+ms_cvg = make_array(MS_NV);
 // (2026-11-23) the placement of the path dragged (ms_qk : 0 none, 1 moved, 2 scaled, 3 turned, 4 turned and scaled ; the
 // button, the press, the placement then ; its centre on the screen)
 ms_qk = make_array(MS_NV); ms_qb = ms_qx0 = ms_qy0 = ms_qtx = ms_qty = ms_qta = ms_qtk = ms_qcx = ms_qcy = 0;
@@ -736,22 +749,24 @@ function ms_Brush(v, e) local(a, off)
     ms_BR = max(0.005, ms_S(e, ms_sSpread) * ((ms_st[v] === 0) ? 1 : ms_env[v])) * sqrt(a * a + 1);
     // (the angle from the vertical, clockwise : 0 up, 90 to the right ; ms_th from the x axis, y down)
     ms_th = (ms_S(e, ms_sAngle) / 360 + ms_ph[v]) * 2 * $pi - $pi / 2;
-    off = max(0, min(2, ms_S(e, ms_sOffset))) * ms_BR; // (2026-11-23, the user : up to 200 %)
+    off = max(0, min(4, ms_S(e, ms_sOffset))) * ms_BR; // (2026-11-23, the user : up to 200 % ; 2026-11-29 : 400 %)
     ms_cx = ms_bx[v] * a + off * cos(ms_th); ms_cy = ms_by[v] + off * sin(ms_th);
     ms_ax = sqrt(max(0.1, min(10, ms_S(e, ms_sStretch)))); ms_ay = 1 / ms_ax;
 );
 // The shares of the configurations under the brush of the view v (ms_sh + v * MS_MAXC) and its coverage (ms_cov[v]) : the
 // mean of the shares of its samples inside the surface, weighted by its energy ; the share of a sample : its coordinates
 // (ms_Coords) each one b -> sin^2(pi b / 2) (the law of the Hyper Slider : on a line, cos^2 and sin^2 of mergeconf), times
-// the weight of its configuration, normalized
-function ms_Shares(v, e) local(n, a, sh, P, S, j, k, r, pw, phi, rho, lx, ly, X, Y, wg, all, win, s0, s1, s2, sn, ct, st)
+// the weight of its configuration, normalized ; (2026-11-29, the user) the edge Full : the samples outside the surface
+// taken at the nearest point of its edge (the edge between 0 and 1 : their weight), the coverage of the sound 1
+function ms_Shares(v, e) local(n, a, sh, P, S, j, k, r, pw, phi, rho, lx, ly, X, Y, wg, wu, all, win, use, inn, eg, s0, s1, s2, sn, ct, st)
 (
     n = ms_N(e); a = max(0.5, min(4, ms_S(e, ms_sAspect)));
     sh = ms_sh + v * MS_MAXC; memset(sh, 0, MS_MAXC);
     ms_Places(v, e); ms_Brush(v, e);
     P = ms_S(e, ms_sPower); S = max(0, min(2, ms_S(e, ms_sShape)));
     ct = cos(ms_th); st = sin(ms_th);
-    all = win = 0;
+    eg = max(0, min(1, ms_S(e, ms_sEdge))); // (the edge : the weight of the samples outside the surface)
+    all = win = use = 0;
     j = 0;
     loop(MS_RINGS,
         r = (j + 0.5) / MS_RINGS; pw = ms_Prof(r, P) * r;
@@ -762,25 +777,30 @@ function ms_Shares(v, e) local(n, a, sh, P, S, j, k, r, pw, phi, rho, lx, ly, X,
             X = ms_cx + lx * ct - ly * st; Y = ms_cy + lx * st + ly * ct;
             wg = pw * rho * rho;
             all += wg;
-            ((n > 0) && ms_InUV(e, X / a, Y, 0)) ? (
-                win += wg;
+            inn = ms_InUV(e, X / a, Y, 0);
+            inn ? win += wg;
+            ((n > 0) && (inn || (eg > 0))) ? (
+                !inn ? (ms_Clamp(e, X / a, Y, 0); X = ms_cu * a; Y = ms_cv;); // (outside : the nearest point of the edge)
+                wu = inn ? wg : eg * wg;
+                use += wu;
                 ms_Coords(v, e, X, Y);
                 s0 = (ms_cn >= 1) ? sqr(sin($pi * ms_b0 / 2)) * ms_Cv(e, ms_c0, 3) : 0;
                 s1 = (ms_cn >= 2) ? sqr(sin($pi * ms_b1 / 2)) * ms_Cv(e, ms_c1, 3) : 0;
                 s2 = (ms_cn >= 3) ? sqr(sin($pi * ms_b2 / 2)) * ms_Cv(e, ms_c2, 3) : 0;
                 sn = s0 + s1 + s2;
                 (sn > 0) ? (
-                    (ms_cn >= 1) ? sh[ms_c0] += wg * s0 / sn;
-                    (ms_cn >= 2) ? sh[ms_c1] += wg * s1 / sn;
-                    (ms_cn >= 3) ? sh[ms_c2] += wg * s2 / sn;
+                    (ms_cn >= 1) ? sh[ms_c0] += wu * s0 / sn;
+                    (ms_cn >= 2) ? sh[ms_c1] += wu * s1 / sn;
+                    (ms_cn >= 3) ? sh[ms_c2] += wu * s2 / sn;
                 );
             );
             k += 1;
         );
         j += 1;
     );
-    (win > 0) ? (k = 0; loop(n, sh[k] /= win; k += 1;));
-    ms_cov[v] = (all > 0) ? win / all : 0;
+    (use > 0) ? (k = 0; loop(n, sh[k] /= use; k += 1;));
+    ms_cvg[v] = (all > 0) ? win / all : 0;
+    ms_cov[v] = (all > 0) ? use / all : 0; // (the power : coverage + edge x (1 - coverage) ; the edge Full : 1)
 );
 // (2026-11-24, step 3) The modulator j (0 the rotation, 1 the speed, 2 the mix) of the view v (entry e) : its phase (the
 // cycle Path : the place of the brush on the path, the part of its length, ms_marc ; else its own phase, ms_mph, ms_ModStep),
@@ -797,11 +817,11 @@ function ms_ModOn(e, j) local(k) ( k = ms_S(e, ms_sMod + 3 * j) - 1; (k >= 0) &&
 function ms_Update(v, e) local(t, rot)
 (
     t = time_precise(); rot = ms_S(e, ms_sRot) * (1 + ms_ModV(v, e, 0)); // (2026-11-24, step 3 : modulated)
-    ((ms_lt[v] > 0) && (t > ms_lt[v]) && !ms_pz[v]) ? ms_ph[v] += rot * min(0.5, t - ms_lt[v]); // (paused : it stays)
+    ((ms_lt[v] > 0) && (t > ms_lt[v]) && !ms_pzr[v]) ? ms_ph[v] += rot * min(0.5, t - ms_lt[v]); // (paused : it stays ; 2026-11-29 : its own pause)
     ms_ph[v] -= floor(ms_ph[v]);
     ms_lt[v] = t;
     ms_Shares(v, e);
-    (rot != 0) && !ms_pz[v];
+    (rot != 0) && !ms_pzr[v];
 );
 // The brush of the view v drawn (screen pixels : the surface at ms_gx ...) : yellow (in Play, not sounding : step 3 makes
 // it green), its contour, the contour where its energy is half, its centre, the place of the mouse ; held : dashed
@@ -845,48 +865,96 @@ function ms_HaloSet(v, al)
     (ms_st[v] > 0) ? (ms_hlt ? gfx_set(0, 0.58, 0.2, al) : gfx_set(0.25, 0.95, 0.4, al)) :
         (ms_hlt ? gfx_set(0.85, 0.5, 0, al) : gfx_set(1, 0.85, 0.1, al));
 );
-// The brush of the view v drawn : its contour and the contour where its energy is half (held : dashed), over a wider line
-// of the background (2026-11-23) ; its centre, the place of the mouse (a cross)
-function ms_DrawBrush(v, e) local(a, k, phi, rho, r, lx, ly, X, Y, px, py, qx, qy, ct, st, rs, r50, P, S, m, al, w, pass, hd, q)
+// (2026-11-29, the user : a halo, as the levels around the speakers, instead of the contours, dashed when held) The tables of
+// the halo for the shape S and the power P : the contour in the direction of each angle (-pi ... pi), the profile of the
+// energy at each radius (0 ... 1)
+function ms_HaloTabs(S, P) local(k)
+(
+    ((S != ms_hS) || (P != ms_hP)) ? (
+        k = 0;
+        loop(MS_HTN + 1,
+            ms_hRho[k] = ms_Rho(2 * $pi * k / MS_HTN - $pi, S); ms_hPf[k] = ms_Prof(k / MS_HTN, P);
+            k += 1;
+        );
+        ms_hS = S; ms_hP = P;
+    );
+);
+// The halo of the brush of the view v (screen pixels : the surface at ms_gx ...) : its energy as a translucent color (that of
+// ms_HaloSet ; MS_HALOA at its centre), drawn by small squares inside the rectangle of the view (about 110 x 110 at most)
+function ms_DrawHalo(v, e) local(a, S, P, ct, st, kx, ky, px, py, rm, ex, ey, x0, x1, y0, y1, bs, x, y, dx, dy, lx, ly, r, al, k)
+(
+    a = max(0.5, min(4, ms_S(e, ms_sAspect)));
+    ms_Brush(v, e);
+    P = ms_S(e, ms_sPower); S = max(0, min(2, ms_S(e, ms_sShape)));
+    ms_HaloTabs(S, P);
+    ct = cos(ms_th); st = sin(ms_th);
+    kx = ms_gw[v] / a * ms_BR; ky = ms_gh[v] * ms_BR; // (the pixels of a unit of the brush, before its stretch)
+    px = ms_gx[v] + ms_cx / a * ms_gw[v]; py = ms_gy[v] + ms_cy * ms_gh[v];
+    rm = 1.4143; // (the farthest contour : the corners of the square)
+    ex = rm * (abs(ms_ax * ct) + abs(ms_ay * st)) * max(kx, ky); ey = rm * (abs(ms_ax * st) + abs(ms_ay * ct)) * max(kx, ky);
+    x0 = max(ms_vx, floor(px - ex)); x1 = min(ms_vx + ms_vrw, ceil(px + ex));
+    y0 = max(ms_vy, floor(py - ey)); y1 = min(ms_vy + ms_vrh, ceil(py + ey));
+    ((kx > 0.5) && (ky > 0.5) && (x1 > x0) && (y1 > y0)) ? (
+        bs = max(2, ceil(max(x1 - x0, y1 - y0) / 110));
+        ms_HaloSet(v, 1);
+        y = y0;
+        while (y < y1) (
+            dy = (y + bs / 2 - py) / ky;
+            x = x0;
+            while (x < x1) (
+                dx = (x + bs / 2 - px) / kx;
+                lx = (dx * ct + dy * st) / ms_ax; ly = (dy * ct - dx * st) / ms_ay;
+                r = sqrt(lx * lx + ly * ly);
+                (r < rm) ? (
+                    k = floor((atan2(ly, lx) + $pi) / (2 * $pi) * MS_HTN + 0.5);
+                    r /= ms_hRho[max(0, min(MS_HTN, k))];
+                    (r < 1) ? (
+                        al = MS_HALOA * ms_hPf[floor(r * MS_HTN)];
+                        (al > 0.004) ? (gfx_a = al; gfx_rect(x, y, min(bs, x1 - x), min(bs, y1 - y)););
+                    );
+                );
+                x += bs;
+            );
+            y += bs;
+        );
+        gfx_a = 1;
+    );
+);
+// The brush of the view v drawn over the halo (ms_DrawHalo, under the configurations) : its contour, thin ; its centre (held :
+// a ring), the place of the mouse (a cross)
+function ms_DrawBrush(v, e) local(a, k, phi, rho, lx, ly, X, Y, px, py, qx, qy, ct, st, rs, S, w, hd, q)
 (
     a = max(0.5, min(4, ms_S(e, ms_sAspect))); rs = uix_drawconfig_current[9];
     ms_Brush(v, e); // (the brush of this view : ms_Frame computed those of all the views)
-    P = ms_S(e, ms_sPower); S = max(0, min(2, ms_S(e, ms_sShape)));
+    S = max(0, min(2, ms_S(e, ms_sShape)));
     ct = cos(ms_th); st = sin(ms_th);
-    r50 = 1 - 0.5 ^ (1 / (8 ^ max(-1, min(1, P)))); // (the radius where the energy is half that of the centre)
     hd = ms_Held(v);
-    m = 0;
-    loop(2,
-        r = (m === 0) ? 1 : r50; al = (m === 0) ? 1 : 0.6;
-        w = (m === 0) ? max(2, floor(1.5 * rs + 0.5)) : max(1, floor(rs + 0.5));
-        // the points of the contour (screen pixels)
-        k = 0;
-        loop(49,
-            phi = 2 * $pi * k / 48; rho = ms_Rho(phi, S);
-            lx = r * rho * cos(phi) * ms_ax * ms_BR; ly = r * rho * sin(phi) * ms_ay * ms_BR;
-            X = ms_cx + lx * ct - ly * st; Y = ms_cy + lx * st + ly * ct;
-            ms_bq[2 * k] = ms_gx[v] + X / a * ms_gw[v]; ms_bq[2 * k + 1] = ms_gy[v] + Y * ms_gh[v];
-            k += 1;
-        );
-        pass = 0;
-        loop(2,
-            (pass === 0) ? gfx_set(ms_bgr, ms_bgg, ms_bgb, 0.6 * al) : ms_HaloSet(v, al);
-            k = 1;
-            loop(48,
-                (!hd || (k & 1)) ? ms_TLine(ms_bq[2 * k - 2], ms_bq[2 * k - 1], ms_bq[2 * k], ms_bq[2 * k + 1], (pass === 0) ? w + 2 : w);
-                k += 1;
-            );
-            pass += 1;
-        );
-        m += 1;
+    // the contour (screen pixels)
+    k = 0;
+    loop(49,
+        phi = 2 * $pi * k / 48; rho = ms_Rho(phi, S);
+        lx = rho * cos(phi) * ms_ax * ms_BR; ly = rho * sin(phi) * ms_ay * ms_BR;
+        X = ms_cx + lx * ct - ly * st; Y = ms_cy + lx * st + ly * ct;
+        ms_bq[2 * k] = ms_gx[v] + X / a * ms_gw[v]; ms_bq[2 * k + 1] = ms_gy[v] + Y * ms_gh[v];
+        k += 1;
     );
+    ms_HaloSet(v, 0.45);
+    k = 1;
+    loop(48, ms_TLine(ms_bq[2 * k - 2], ms_bq[2 * k - 1], ms_bq[2 * k], ms_bq[2 * k + 1], 1); k += 1;);
     // the centre of the brush, the place of the mouse (when the offset moves the centre away from it : a line)
     px = ms_gx[v] + ms_cx / a * ms_gw[v]; py = ms_gy[v] + ms_cy * ms_gh[v];
     qx = ms_gx[v] + ms_bx[v] * ms_gw[v]; qy = ms_gy[v] + ms_by[v] * ms_gh[v];
     ((abs(px - qx) + abs(py - qy)) > 2) ? (ms_HaloSet(v, 0.6); ms_TLine(qx, qy, px, py, max(1, floor(rs + 0.5))););
     ((px - 5 * rs >= ms_vx) && (py - 5 * rs >= ms_vy) && (px + 5 * rs < ms_vx + ms_vrw) && (py + 5 * rs < ms_vy + ms_vrh)) ? (
-        gfx_set(ms_bgr, ms_bgg, ms_bgb, 0.7); gfx_circle(px, py, 3 * rs + 1.5, 1, 1);
-        ms_HaloSet(v, 1); gfx_circle(px, py, 3 * rs, 1, 1);
+        hd ? (
+            // held : a ring
+            w = max(2, floor(1.5 * rs + 0.5));
+            gfx_set(ms_bgr, ms_bgg, ms_bgb, 0.7); k = 0; loop(w + 2, gfx_circle(px, py, 3 * rs + 2 - k, 0, 1); k += 1;);
+            ms_HaloSet(v, 1); k = 0; loop(w, gfx_circle(px, py, 3 * rs + 1 - k, 0, 1); k += 1;);
+        ) : (
+            gfx_set(ms_bgr, ms_bgg, ms_bgb, 0.7); gfx_circle(px, py, 3 * rs + 1.5, 1, 1);
+            ms_HaloSet(v, 1); gfx_circle(px, py, 3 * rs, 1, 1);
+        );
     );
     q = 6 * rs; w = max(2, floor(1.5 * rs + 0.5));
     gfx_set(ms_bgr, ms_bgg, ms_bgb, 0.6);
@@ -1115,12 +1183,16 @@ function ms_SOf(lp, x) local(y)
 );
 // (2026-11-23, the user) The pause of the view v (on 1, 0 : off) : the motion along the path and the rotation of the brush
 // stopped where they are, the sound going on (the shares do not change) ; off : they go on from there
-function ms_PauseSet(v, on) local(t)
+// (2026-11-29, the user : separately) the pause of the motion (mot : the path, the glide, the phases of the modulators) and
+// that of the rotation (rot) ; ms_PauseSet : both
+function ms_PauseSet2(v, mot, rot) local(t)
 (
     t = time_precise();
-    (on && !ms_pz[v]) ? (ms_pz[v] = 1; ms_pzt[v] = t;) :
-    (!on && ms_pz[v]) ? (ms_pz[v] = 0; ms_lt[v] = t; ms_mlt[v] = t; ms_glT0[v] += t - ms_pzt[v];); // (a glide waits too)
+    (mot && !ms_pz[v]) ? (ms_pz[v] = 1; ms_pzt[v] = t;) :
+    (!mot && ms_pz[v]) ? (ms_pz[v] = 0; ms_mlt[v] = t; ms_glT0[v] += t - ms_pzt[v];); // (a glide waits too)
+    (rot && !ms_pzr[v]) ? (ms_pzr[v] = 1;) : (!rot && ms_pzr[v]) ? (ms_pzr[v] = 0; ms_lt[v] = t;);
 );
+function ms_PauseSet(v, on) ( ms_PauseSet2(v, on, on); );
 
 // The path of the view v (entry e, built : ms_PathLoad ; lt : a light background), 2026-11-23 (the user : hardly visible) :
 // a line in a color seen on all the themes (a dark magenta on the light ones, a light one on the dark ones) over a wider
@@ -1383,6 +1455,8 @@ function ms_Draw(v, x, y, w, h) local(vw, e, b, n, k, i, p, px, py, rs, sz, lt, 
     gfx_a = 1; gfx_mode = 2; // (the alpha of the image ignored)
     gfx_blit(MS_IMG + v, 1, 0);
     gfx_mode = 0;
+    // (2026-11-29, the user) the halo of the brush, under the configurations and their texts
+    ms_Shown(v) ? ms_DrawHalo(v, e);
     // the configurations : a square in their color, their number (and name, and weight if not 1)
     sz = max(3, floor(4.5 * rs));
     lt = (0.299 * ms_bgr + 0.587 * ms_bgg + 0.114 * ms_bgb) > 0.5;
@@ -1615,6 +1689,7 @@ ms_mx = make_array(MS_NV); ms_mlt = make_array(MS_NV); ms_mlp = make_array(MS_NV
 // left Play, ms_bpS sounding, ms_bpM moving, ms_bpI simulated, ms_bpE the progress of the motion ; ms_lm the mode of the view
 // at the previous run of @gfx, -1 : none yet)
 ms_pz = make_array(MS_NV); ms_pzt = make_array(MS_NV);
+ms_pzr = make_array(MS_NV); // (2026-11-29, the user) the pause of the rotation alone (ms_pz : that of the motion along the path)
 ms_bpS = make_array(MS_NV); ms_bpM = make_array(MS_NV); ms_bpI = make_array(MS_NV); ms_bpE = make_array(MS_NV);
 ms_lm = make_array(MS_NV);
 i__k = 0; loop(MS_NV, ms_lm[i__k] = -1; i__k += 1;);
@@ -1892,6 +1967,47 @@ function ms_Motion(v, e, t) local(x, s, lp, d, w, f)
                 crv_PhSet(4 * v, ms_marc[v], 0xD040C0, 'A' + v, "", -1);
             );
         );
+    );
+);
+// (2026-11-29, the user) The progress s (0 ... 1) whose place on the path of the view v (entry e, built) is the nearest to
+// the brush (ms_bx, ms_by) : the places of 400 progresses (the dynamics and the speed mode included), then 40 around the
+// best one
+function ms_Nearest(v, e) local(a, cv, md, sm, k, s, d, bd, bs, s0, st)
+(
+    a = max(0.5, min(4, ms_S(e, ms_sAspect)));
+    cv = ms_S(e, ms_sCurve); md = ms_S(e, ms_sDMode); sm = ms_S(e, ms_sSpeedM);
+    bd = 10^30; bs = 0;
+    k = 0;
+    loop(401,
+        s = k / 400; ms_PathAt(v, sp_Ease(cv, md, s), sm);
+        d = sqr((ms_cu - ms_bx[v]) * a) + sqr(ms_cv - ms_by[v]);
+        (d < bd) ? (bd = d; bs = s;);
+        k += 1;
+    );
+    s0 = max(0, bs - 1 / 400); st = (min(1, bs + 1 / 400) - s0) / 40;
+    k = 0;
+    loop(41,
+        s = s0 + k * st; ms_PathAt(v, sp_Ease(cv, md, s), sm);
+        d = sqr((ms_cu - ms_bx[v]) * a) + sqr(ms_cv - ms_by[v]);
+        (d < bd) ? (bd = d; bs = s;);
+        k += 1;
+    );
+    bs;
+);
+// (2026-11-29, the user) The motion of the view v (entry e) taken again from the point of its path nearest to the brush :
+// the cross there, the progress set for the mode (Back and forth : the direction kept ; Loop reverse : backwards), the
+// motion running (it moves while the MetaSurface sounds or is simulated, and is not paused)
+function ms_Resume(v, e) local(s, lp, x)
+(
+    ms_PathLoad(v, e);
+    (ms_pn[v] > 0) ? (
+        s = ms_Nearest(v, e);
+        lp = ms_S(e, ms_sLoop);
+        x = (lp === 0) ? min(0.999, s) : (lp === 1) ? min(0.999999, s) : (lp === 3) ? min(0.999999, 1 - s) :
+            ((ms_mdr[v] >= 0) ? s : 2 - s);
+        ms_mx[v] = x; ms_mlp[v] = lp; ms_mlt[v] = time_precise(); ms_mv[v] = 1; ms_mpr[v] = s;
+        ms_PathAt(v, sp_Ease(ms_S(e, ms_sCurve), ms_S(e, ms_sDMode), s), ms_S(e, ms_sSpeedM));
+        ms_bx[v] = ms_cu; ms_by[v] = ms_cv;
     );
 );
 // The recording of the view v : started ; ended (the points become a trajectory of the library : the first one empty, named
@@ -2232,8 +2348,8 @@ function ms_XpEntry(e) local(s, i, n, p, t, k, j)
         ed_Fmt(#ed_f2, s[ms_sPower]), ed_Fmt(#ed_f3, s[ms_sShape]), ed_Fmt(#ed_f4, s[ms_sStretch]), ed_Fmt(#ed_f5, s[ms_sOffset]),
         ed_Fmt(#ed_f6, s[ms_sRot]), ed_Fmt(#ms_xw, s[ms_sAngle]));
     xpt_Block(#ms_xt, 8);
-    sprintf(#ms_xt, "volume %s  latency %s  rule %s  attack %s  release %s", ed_Fmt(#ed_f1, s[ms_sVol]), ed_Fmt(#ed_f2, s[ms_sLat]),
-        s[ms_sLatMode] ? "Distance" : "Fixed", ed_Fmt(#ed_f3, s[ms_sAtt]), ed_Fmt(#ed_f4, s[ms_sRel]));
+    sprintf(#ms_xt, "volume %s  latency %s  rule %s  attack %s  release %s  edge %s", ed_Fmt(#ed_f1, s[ms_sVol]), ed_Fmt(#ed_f2, s[ms_sLat]),
+        s[ms_sLatMode] ? "Distance" : "Fixed", ed_Fmt(#ed_f3, s[ms_sAtt]), ed_Fmt(#ed_f4, s[ms_sRel]), ed_Fmt(#ed_f5, s[ms_sEdge]));
     xpt_Block(#ms_xt, 8);
     sprintf(#ms_xt, "brush %s  duration %s  mode %s  speed %s  radius %s", s[ms_sPath] ? "Path" : "Mouse", ed_Fmt(#ed_f1, s[ms_sDur]),
         (s[ms_sLoop] === 0) ? "Once" : (s[ms_sLoop] === 2) ? "Back" : (s[ms_sLoop] === 3) ? "Reverse" : "Loop",
@@ -2531,11 +2647,11 @@ function ms_Mouse(v, x, y, w, h, wheel) local(vw, e, b, mx, my, inside, p, c, i,
                 ms_Clamp(e, u, q, bd); ms_bx[v] = ms_cu; ms_by[v] = ms_cv;
                 ui_cursor_drag(8);
             ) : (
-                // the shape : its centre from the cross, Offset (in radii, 2 at most) and Angle (from the vertical, clockwise)
+                // the shape : its centre from the cross, Offset (in radii, 4 at most) and Angle (from the vertical, clockwise)
                 tx = u * a + ms_gvx; ty = q + ms_gvy;
                 vx = tx - ms_bx[v] * a; vy = ty - ms_by[v];
                 ms_Brush(v, e);
-                off = min(2, sqrt(vx * vx + vy * vy) / max(0.0001, ms_BR));
+                off = min(4, sqrt(vx * vx + vy * vy) / max(0.0001, ms_BR));
                 ms_SSet(e, ms_sOffset, floor(100 * off + 0.5) / 100);
                 (off > 0.005) ? ms_SSet(e, ms_sAngle, ms_Wrap360(floor(ms_Wrap360(atan2(vx, -vy) * 180 / $pi - 360 * ms_ph[v]) + 0.5)));
                 ui_cursor_drag(2);
@@ -2656,7 +2772,7 @@ function ms_DV(v, e, c) local(i)
     (c === 11) ? max(0.1, min(10, ms_S(e, ms_sStretch))) : (c === 12) ? 100 * ms_S(e, ms_sOffset) :
     (c === 13) ? 100 * ms_S(e, ms_sRot) : (c === 14) ? ms_S(e, ms_sAngle) :
     (c === 16) ? ms_S(e, ms_sVol) : (c === 17) ? max(5, ms_S(e, ms_sLat)) : (c === 19) ? max(0.01, ms_S(e, ms_sAtt)) :
-    (c === 20) ? max(0.01, ms_S(e, ms_sRel)) :
+    (c === 20) ? max(0.01, ms_S(e, ms_sRel)) : (c === 23) ? 100 * ms_S(e, ms_sEdge) :
     (c === 29) ? 100 * ms_S(e, ms_sMix) : (c === 30) ? max(1, min(300, ms_S(e, ms_sGlide))) :
     (c === 32) ? max(0.5, ms_S(e, ms_sDur)) : (c === 35) ? 100 * ms_S(e, ms_sRad) :
     ((c === 40) || (c === 41)) ? 100 * ms_S(e, ms_PlI(v, c - 40)) : (c === 42) ? ms_S(e, ms_PlI(v, 2)) :
@@ -2673,13 +2789,14 @@ function ms_DSet(v, e, c, x) local(i, k)
     (c === 9) ? ms_SSet(e, ms_sPower, max(-100, min(100, floor(x + 0.5))) / 100) :
     (c === 10) ? ms_SSet(e, ms_sShape, max(0, min(200, floor(x + 0.5))) / 100) :
     (c === 11) ? ms_SSet(e, ms_sStretch, max(0.1, min(10, x))) :
-    (c === 12) ? ms_SSet(e, ms_sOffset, max(0, min(200, floor(x + 0.5))) / 100) :
+    (c === 12) ? ms_SSet(e, ms_sOffset, max(0, min(400, floor(x + 0.5))) / 100) :
     (c === 13) ? ms_SSet(e, ms_sRot, max(-400, min(400, floor(x + 0.5))) / 100) :
     (c === 14) ? ms_SSet(e, ms_sAngle, ms_Wrap360(floor(x + 0.5))) :
     (c === 16) ? ms_SSet(e, ms_sVol, max(-60, min(12, floor(x + 0.5)))) :
     (c === 17) ? ms_SSet(e, ms_sLat, max(5, min(2000, floor(x + 0.5)))) :
     (c === 19) ? ms_SSet(e, ms_sAtt, max(0.01, min(60, x))) :
     (c === 20) ? ms_SSet(e, ms_sRel, max(0.01, min(60, x))) :
+    (c === 23) ? ms_SSet(e, ms_sEdge, max(0, min(100, floor(x + 0.5))) / 100) :
     // (2026-11-24) the mix (in the mode Glide : a glide to it), the glide, the duration, the radius, the placement
     (c === 29) ? (ms_S(e, ms_sGMode) ? ms_GlStart(v, e); ms_SSet(e, ms_sMix, max(0, min(100, floor(x + 0.5))) / 100);) :
     (c === 30) ? ms_SSet(e, ms_sGlide, max(1, min(300, x))) :
@@ -2695,11 +2812,11 @@ function ms_DRange(c)
 (
     (c === 4) ? (ms_lo = 0; ms_hi = 50;) : (c === 6) ? (ms_lo = 0.1; ms_hi = 10;) : (c === 8) ? (ms_lo = 1; ms_hi = 100;) :
     (c === 9) ? (ms_lo = -100; ms_hi = 100;) : (c === 10) ? (ms_lo = 0; ms_hi = 200;) : (c === 11) ? (ms_lo = 0.1; ms_hi = 10;) :
-    (c === 12) ? (ms_lo = 0; ms_hi = 200;) : (c === 13) ? (ms_lo = -400; ms_hi = 400;) :
+    (c === 12) ? (ms_lo = 0; ms_hi = 400;) : (c === 13) ? (ms_lo = -400; ms_hi = 400;) :
     // (2026-11-23, the user : the angles turn on as long as the mouse moves : 100 turns, wrapped by ms_DSet)
     ((c === 14) || (c === 42)) ? (ms_lo = -36000; ms_hi = 36000;) :
     (c === 16) ? (ms_lo = -60; ms_hi = 12;) : (c === 17) ? (ms_lo = 5; ms_hi = 2000;) :
-    ((c === 19) || (c === 20)) ? (ms_lo = 0.01; ms_hi = 60;) :
+    ((c === 19) || (c === 20)) ? (ms_lo = 0.01; ms_hi = 60;) : (c === 23) ? (ms_lo = 0; ms_hi = 100;) :
     (c === 29) ? (ms_lo = 0; ms_hi = 100;) : (c === 30) ? (ms_lo = 1; ms_hi = 300;) : (c === 32) ? (ms_lo = 0.5; ms_hi = 600;) :
     (c === 35) ? (ms_lo = 5; ms_hi = 100;) : ((c === 40) || (c === 41)) ? (ms_lo = -200; ms_hi = 200;) :
     (c === 43) ? (ms_lo = 0.1; ms_hi = 10;) :
@@ -2724,13 +2841,14 @@ ms_MVSet(8, "2 %|5 %|10 %|15 %|20 %|30 %|50 %|75 %|100 %", 9, 2, 5, 10, 15, 20, 
 ms_MVSet(9, "-1 : wide|-0.5|0 : a cone|0.5|1 : near the centre", 5, -100, -50, 0, 50, 100, 0, 0, 0, 0, 0);
 ms_MVSet(10, "Circle|Circle - square|Square|Square - cross|Cross", 5, 0, 50, 100, 150, 200, 0, 0, 0, 0, 0);
 ms_MVSet(11, "0.1|0.25|0.5|0.75|1|1.5|2|4|10", 9, 0.1, 0.25, 0.5, 0.75, 1, 1.5, 2, 4, 10, 0);
-ms_MVSet(12, "0 %|10 %|25 %|50 %|75 %|100 %|150 %|200 %", 8, 0, 10, 25, 50, 75, 100, 150, 200, 0, 0);
+ms_MVSet(12, "0 %|10 %|25 %|50 %|75 %|100 %|150 %|200 %|300 %|400 %", 10, 0, 10, 25, 50, 75, 100, 150, 200, 300, 400);
 ms_MVSet(13, "-1|-0.5|-0.25|-0.1|Off|0.1|0.25|0.5|1|2", 10, -100, -50, -25, -10, 0, 10, 25, 50, 100, 200);
 ms_MVSet(14, "0|45|90|135|180|225|270|315", 8, 0, 45, 90, 135, 180, 225, 270, 315, 0, 0);
 ms_MVSet(16, "-24 dB|-18 dB|-12 dB|-6 dB|-3 dB|0 dB|+3 dB|+6 dB", 8, -24, -18, -12, -6, -3, 0, 3, 6, 0, 0);
 ms_MVSet(17, "5 ms|20 ms|50 ms|80 ms|150 ms|300 ms|600 ms|1 s|2 s", 9, 5, 20, 50, 80, 150, 300, 600, 1000, 2000, 0);
 ms_MVSet(19, "0.05 s|0.2 s|0.5 s|1 s|2 s|4 s|8 s|15 s|30 s", 9, 0.05, 0.2, 0.5, 1, 2, 4, 8, 15, 30, 0);
 ms_MVSet(20, "0.05 s|0.2 s|0.5 s|1 s|2 s|4 s|8 s|15 s|30 s", 9, 0.05, 0.2, 0.5, 1, 2, 4, 8, 15, 30, 0);
+ms_MVSet(23, "0 % : fade|10 %|25 %|50 %|75 %|90 %|100 % : full", 7, 0, 10, 25, 50, 75, 90, 100, 0, 0, 0);
 ms_MVSet(32, "5 s|10 s|20 s|30 s|1 min|2 min|5 min|10 min", 8, 5, 10, 20, 30, 60, 120, 300, 600, 0, 0);
 ms_MVSet(35, "20 %|40 %|60 %|80 %|100 %", 5, 20, 40, 60, 80, 100, 0, 0, 0, 0, 0);
 ms_MVSet(40, "-50 %|-25 %|-10 %|0 %|10 %|25 %|50 %", 7, -50, -25, -10, 0, 10, 25, 50, 0, 0, 0);
@@ -2848,7 +2966,7 @@ function ms_PadCell(v, c, ev) local(vw, e, b, s, rc, sh, m, k, i, p)
             s[ms_sAspect] = ms_Aspect((k + (sh ? MS_NASP - 1 : 1)) % MS_NASP); ms_seq[e] += 1;
         );
     ) :
-    ((c === 4) || ((c >= 8) && (c <= 14)) || (c === 16) || (c === 17) || (c === 19) || (c === 20) || (c === 32) || (c === 35) ||
+    ((c === 4) || ((c >= 8) && (c <= 14)) || (c === 16) || (c === 17) || (c === 19) || (c === 20) || (c === 23) || (c === 32) || (c === 35) ||
         ((c >= 40) && (c <= 43))) ? (
         // the band, the brush, the sound, the duration, the radius, the placement (left : a drag, see ms_Drag ; Shift + left :
         // the default ; right : the menu of the values)
@@ -2856,7 +2974,10 @@ function ms_PadCell(v, c, ev) local(vw, e, b, s, rc, sh, m, k, i, p)
     ) :
     (c === 24) ? (
         // (step 5) the brush on the mouse or on the path
+        // (2026-11-29, the user) back on the path while it sounds (or was simulated) : the motion from its nearest point
+        k = ms_msim[v];
         ms_SSet(e, ms_sPath, !ms_S(e, ms_sPath)); ms_mv[v] = ms_msim[v] = 0;
+        (ms_S(e, ms_sPath) && vw[ms_vMode] && (k || (ms_st[v] === 1) || (ms_st[v] === 2))) ? (ms_msim[v] = k; ms_Resume(v, e););
     ) :
     ((c >= 25) && (c <= 28)) ? (
         // (2026-11-24, as the views Space) the trajectories A ... D : right, the menu (the kinds : sx_TrjMenu ; its placement,
@@ -3032,8 +3153,27 @@ function ms_PadCell(v, c, ev) local(vw, e, b, s, rc, sh, m, k, i, p)
         ms_SSet(e, ms_sLatMode, !ms_S(e, ms_sLatMode));
     ) :
     (c === 22) ? (
-        // (2026-11-23, the user) the pause : the motion along the path and the rotation stopped, the sound going on
-        ms_PauseSet(v, !ms_pz[v]);
+        // (2026-11-23, the user) the pause : the motion along the path and the rotation stopped, the sound going on ; left :
+        // on / off (both) ; (2026-11-29, the user) right : a menu (both, the path only ; the rotation again, or the path and
+        // the rotation again, from the point of the path nearest to the brush : the cross goes there, the brush on the path)
+        rc ? (
+            sprintf(#ms_mnu, "#Pause (the sound goes on)|%sPause : the path and the rotation|%sPause : the path only, the rotation going on||Resume the rotation (the cross on the nearest point of the path, the path paused)|Resume the path and the rotation, from the nearest point of the path|%sResume from where it is",
+                (ms_pz[v] && ms_pzr[v]) ? "!" : "", (ms_pz[v] && !ms_pzr[v]) ? "!" : "", (ms_pz[v] || ms_pzr[v]) ? "" : "#");
+            gfx_x = mouse_x; gfx_y = mouse_y;
+            m = gfx_showmenu(#ms_mnu); prv_MenuEnd(m > 0);
+            (m === 2) ? ms_PauseSet2(v, 1, 1) :
+            (m === 3) ? ms_PauseSet2(v, 1, 0) :
+            ((m === 4) || (m === 5)) ? (
+                k = ms_msim[v];
+                !ms_S(e, ms_sPath) ? (ms_SSet(e, ms_sPath, 1); ms_mv[v] = ms_msim[v] = 0;);
+                ms_PauseSet2(v, m === 4, 0);
+                ms_msim[v] = k;
+                ms_Resume(v, e);
+            ) :
+            (m === 6) ? ms_PauseSet2(v, 0, 0);
+        ) : (
+            ms_PauseSet(v, !(ms_pz[v] || ms_pzr[v]));
+        );
     ) :
     (c === 21) ? (
         // the sound : left, start with a fade-in / stop with a fade-out ; right, at once (as the clics on the surface, Play)
@@ -3168,7 +3308,7 @@ function show_MetaSurface_Pad(blockId, v) local(h1, hv, hneed, zzmi, zz, c, dr, 
                 sprintf(pad_MSV_Labs[14], "Angle %d deg", floor(s[ms_sAngle] + 0.5));
                 vw[ms_vMode] ? strcpy(pad_MSV_Labs[15], ms_att[v] ? "Brush : mouse" : "Brush : held") :
                     strcpy(pad_MSV_Labs[15], vw[ms_vBrush] ? "Brush : shown" : "Brush : hidden");
-                ms_Shown(v) ? (sprintf(#ms_t3, ", %d %%", floor(100 * ms_cov[v] + 0.5)); strcat(pad_MSV_Labs[15], #ms_t3););
+                ms_Shown(v) ? (sprintf(#ms_t3, ", %d %%", floor(100 * ms_cvg[v] + 0.5)); strcat(pad_MSV_Labs[15], #ms_t3););
                 // line 3 : the sound (step 3)
                 sprintf(pad_MSV_Labs[16], (s[ms_sVol] > 0) ? "Volume +%d dB" : "Volume %d dB", s[ms_sVol]);
                 sprintf(pad_MSV_Labs[17], s[ms_sLatMode] ? "Latency %d ms / 10 %%" : "Latency %d ms", s[ms_sLat]);
@@ -3177,8 +3317,10 @@ function show_MetaSurface_Pad(blockId, v) local(h1, hv, hneed, zzmi, zz, c, dr, 
                 sprintf(pad_MSV_Labs[20], "Release %.2f s", s[ms_sRel]);
                 strcpy(pad_MSV_Labs[21], (ms_st[v] === 1) ? "Fade-in" : (ms_st[v] === 2) ? "On" : (ms_st[v] === 3) ? "Fade-out" : "Off");
                 (ms_ownp[v] > 0) ? (sprintf(#ms_t3, " : P%d", ms_ownp[v]); strcat(pad_MSV_Labs[21], #ms_t3););
-                strcpy(pad_MSV_Labs[22], ms_pz[v] ? "Paused" : "Pause"); // (2026-11-23, the user)
-                i = 8; loop(15, pad_MSV_Colrs[i] = Col_P1; i += 1;);
+                strcpy(pad_MSV_Labs[22], (ms_pz[v] && ms_pzr[v]) ? "Paused" : ms_pz[v] ? "Paused : path" : ms_pzr[v] ? "Paused : rotation" : "Pause"); // (2026-11-23, 11-29, the user)
+                (s[ms_sEdge] <= 0) ? strcpy(pad_MSV_Labs[23], "Edge : fade") : (s[ms_sEdge] >= 1) ? strcpy(pad_MSV_Labs[23], "Edge : full") :
+                    sprintf(pad_MSV_Labs[23], "Edge %d %%", floor(100 * s[ms_sEdge] + 0.5)); // (2026-11-29, the user)
+                i = 8; loop(16, pad_MSV_Colrs[i] = Col_P1; i += 1;);
                 pad_MSV_Colrs[21] = vw[ms_vMode] ? Col_P1 : Col_Inactive; // (Edit : no sound)
                 // line 4 : the trajectories (step 5 ; 2026-11-24, as the views Space : A ... D, Mix, Glide, Dyn)
                 strcpy(pad_MSV_Labs[24], s[ms_sPath] ? "Brush : path" : "Brush : mouse");
@@ -3254,14 +3396,14 @@ function show_MetaSurface_Pad(blockId, v) local(h1, hv, hneed, zzmi, zz, c, dr, 
                 // (2026-11-24) line 4 : Brush, A ... D (Choice), Mix, Glide (Value), Dyn (Choice) ; line 5 : Duration (Value), the
                 // mode, Speed (Choice), Radius (Value), Simulate, Record (Choice), Restart (Action), the counter ; line 6 : x, y,
                 // turn, scale (Value), Placement (Action), Place (Choice)
-                // (2026-11-24) line 7 : the curve of each modulator (Choice), its depth (Value)
-                ui_jpad_roles_set(pad_MSV, 0, "ncicvcvavvvvvvvcvvcvvcc.cccccvvcvccvccasvvvvac..cvcvcv..");
+                // (2026-11-24) line 7 : the curve of each modulator (Choice), its depth (Value) ; (2026-11-29) cell 23 Edge (Value)
+                ui_jpad_roles_set(pad_MSV, 0, "ncicvcvavvvvvvvcvvcvvccvcccccvvcvccvccasvvvvac..cvcvcv..");
                 d3_Pad_Modes(pad_MSV, pad_MSV_Labs, pad_MSV_Colrs, MS_PSIZ);
                 ui_jpad_mark(pad_MSV, 1, vw[ms_vMode], 0);
                 ui_jpad_mark(pad_MSV, 15, vw[ms_vMode] ? !ms_att[v] : vw[ms_vBrush], 0); // (Play : held lit ; Edit : shown lit)
                 ui_jpad_mark(pad_MSV, 5, ms_ownp[v] > 0, 0); // (the projector driven : lit)
                 ui_jpad_mark(pad_MSV, 21, ms_st[v] > 0, !vw[ms_vMode]); // (sounding : lit)
-                ui_jpad_mark(pad_MSV, 22, ms_pz[v], 0); // (paused : lit)
+                ui_jpad_mark(pad_MSV, 22, ms_pz[v] || ms_pzr[v], 0); // (paused : lit)
                 ui_jpad_mark(pad_MSV, 24, s[ms_sPath], 0); // (on the path : lit)
                 ui_jpad_mark(pad_MSV, 30, s[ms_sGMode] || ms_glOn[v], 0); // (the mode Glide, a glide running : lit)
                 ui_jpad_mark(pad_MSV, 36, ms_msim[v], !vw[ms_vMode] || !s[ms_sPath]); // (simulated : lit)

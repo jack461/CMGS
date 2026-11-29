@@ -38,7 +38,8 @@
           largest size in the room, see ed_Normalize), copy another Edit, load the speakers of Diffusion or the source of
           the projector of the last view "Space",
           load a layout of its library, export the configuration : mSL settings (to load again), .lay, hppos, trajectory
-          .xml)
+          .xml ; 2026-11-29 : to a curve, the distance from a centre to the path, ed_ToCurve ; from a curve, in polar
+          coordinates, ed_FromCurve)
     The column at the left, the current point and the selection :
         0 P k / N (left : the next one, Shift + left : the previous one, selected alone ; right : menu of the points)
         1 No. k : its number (potentiometer, integer 1 ... N : the points in between move by one ; right : menu)
@@ -2086,6 +2087,82 @@ local(st, f, n, k, p, q, fr, out)
     ui_GFXdoNow |= 4;
 );
 
+// (2026-11-29, the user) The curve k as a trajectory in polar coordinates, into the editor e : its length is the angle d
+// (degrees ; > 0 clockwise seen from the top, < 0 counterclockwise ; from the front, the axis y), its value the radius (an
+// envelope as it is, a waveform from [-1, 1] to [0, 1] : crv_P) : a horizontal line becomes a circle, a ramp a spiral ; in
+// the plane z = val of the editor ; kind Trajectory, Smooth ; a whole number of turns with the same value at both ends :
+// closed ; 16 ... ED_MAXP points (one each 3 degrees) ; Undo : z
+function ed_FromCurve(e, k, d) local(st, n, cl, i, u, r, a, z, p)
+(
+    st = ed_St(e);
+    (crv_Ex(k) && (d != 0)) ? (
+        cl = ((abs(d) % 360) === 0) && (abs(crv_P(k, 0) - crv_P(k, 1)) < 0.000001);
+        n = min(ED_MAXP, max(16, floor(abs(d) / 3) + 1));
+        ed_Keep(e);
+        z = st[ed_sZ];
+        i = 0;
+        loop(n,
+            u = cl ? i / n : i / (n - 1);
+            r = crv_P(k, u); a = d * u * $pi / 180;
+            p = ed_P(e, i); memset(p, 0, ED_PS);
+            p[0] = r * sin(a); p[1] = r * cos(a); p[2] = z;
+            i += 1;
+        );
+        st[ed_sN] = n; st[ed_sKind] = 2; st[ed_sClosed] = cl; st[ed_sSmooth] = 1; st[ed_sLib] = 0;
+        ed_Sel1(e, 0);
+        crv_Name(#ed_cnm, k);
+        sprintf(ed_nm[e], "%s polar %d", #ed_cnm, d);
+        sprintf(#ed_lw, "Edit %c : the curve %s in polar coordinates, %d degrees (%d points%s)", 'A' + e, #ed_cnm, d, n,
+            cl ? ", closed" : "");
+        mSL_log(SysLogBox, #ed_lw);
+    ) : (
+        sprintf(#ed_lw, "Edit %c : the curve %d does not exist", 'A' + e, k + 1); mSL_log(SysLogBox, #ed_lw);
+    );
+    ui_GFXdoNow |= 4;
+);
+// (2026-11-29, the user) The trajectory of the editor e as the curve k (an envelope, sampled : Curves, Actions, Convert to
+// points to edit it) : the distance from the centre c (0 the barycentre of the points, 1 the centre of the room, 2 the
+// current point, else the barycentre) to the point of the path (its segments, bends included, 32 samples each at most :
+// the same time for each segment, as the points of the trajectory ; closed : back to the first point) ; in the units of the
+// room (the centre to a wall : 1), reduced if the largest is beyond 1 ; Undo : z in the module Curves
+ed_cbuf = make_array(CRV_TN + 8);
+function ed_ToCurve(e, c, k) local(st, n, ns, sp, m, s, j, cx, cy, cz, p, d, mx, i)
+(
+    st = ed_St(e); n = st[ed_sN]; ns = ed_NSeg(e);
+    ((n >= 2) && (k >= 0) && (k < CRV_MX)) ? (
+        cx = cy = cz = 0;
+        ((c === 2) && (st[ed_sCur] >= 0) && (st[ed_sCur] < n)) ? (
+            p = ed_P(e, st[ed_sCur]); cx = p[0]; cy = p[1]; cz = p[2];
+        ) : (c !== 1) ? (
+            c = 0; i = 0; loop(n, p = ed_P(e, i); cx += p[0]; cy += p[1]; cz += p[2]; i += 1;);
+            cx /= n; cy /= n; cz /= n;
+        );
+        sp = max(1, min(32, floor((CRV_TN - 1) / max(1, ns))));
+        m = 0; s = 0;
+        loop(ns,
+            ed_SegCtl(e, s);
+            j = 0;
+            loop(sp, ed_SegAt(j / sp); ed_cbuf[m] = sqrt(sqr(ed_bx - cx) + sqr(ed_by - cy) + sqr(ed_bz - cz)); m += 1; j += 1;);
+            s += 1;
+        );
+        p = ed_P(e, st[ed_sClosed] ? 0 : n - 1); // (the end of the path)
+        ed_cbuf[m] = sqrt(sqr(p[0] - cx) + sqr(p[1] - cy) + sqr(p[2] - cz)); m += 1;
+        mx = 0; i = 0; loop(m, mx = max(mx, ed_cbuf[i]); i += 1;);
+        (mx > 1) ? (i = 0; loop(m, ed_cbuf[i] /= mx; i += 1;));
+        crv_Pre(k);
+        crv_SmpSet(k, ed_cbuf, m, CRV_ENV);
+        crv_Commit();
+        i = 0; loop(CRV_NE, (crv_ed[i * CRV_ES] === k) ? memset(crv_edSel + i * CRV_PMX, 0, CRV_PMX); i += 1;);
+        sprintf(#ed_lw, "Edit %c : the distance from %s to the path : the curve %d (%d values, the largest %.4f%s)", 'A' + e,
+            (c === 2) ? "the current point" : (c === 1) ? "the centre of the room" : "the barycentre", k + 1, m, mx,
+            (mx > 1) ? ", reduced to 1" : "");
+        mSL_log(SysLogBox, #ed_lw);
+        ui_GFXdoNow |= 4;
+    ) : (
+        sprintf(#ed_lw, "Edit %c : a path of 2 points at least for a curve", 'A' + e); mSL_log(SysLogBox, #ed_lw);
+    );
+);
+
 // Each frame of @gfx (called by Espaces, after the drops) : a load asked by "Space 3D" (sx_edReq, sx_edSrc : no
 // more asked since the views "Space A" ... "D", 2026-11-11 ; the points fitted into [-1, 1]) ; the files written (by the
 // editors, or by the module "Trajectories")
@@ -2125,6 +2202,11 @@ local(e, n, k, q, r, st)
             mSL_log(SysLogBox, #ed_lg);
             ui_GFXdoNow |= 4;
         );
+    );
+    // (2026-11-29, the user) a request of the module Curves (mSL_Curves : crv_rqOp)
+    crv_rqOp ? (
+        k = crv_rqOp; crv_rqOp = 0;
+        ((crv_rqE >= 0) && (crv_rqE < ED_NV)) ? ((k === 1) ? ed_FromCurve(crv_rqE, crv_rqK, crv_rqA) : ed_ToCurve(crv_rqE, crv_rqA, crv_rqK));
     );
     ((r = xpt_Poll()) !== 0) ? (
         (r > 0) ? (
@@ -2431,8 +2513,8 @@ local(st, c, f)
     ((st[ed_sLib] >= 1) && (st[ed_sLib] <= SP_NTRJ)) ?
         sprintf(#ed_cpl, "Copy the path into the library of trajectories : T%d (its entry)", st[ed_sLib]) :
         strcpy(#ed_cpl, "Copy the path into the library of trajectories (same name, or free)");
-    sprintf(#ed_mnu, "Rename...|Clear all the points|Normalize : the barycentre at the origin, the largest size in the room [-1, 1]||%sCopy Edit A|%sCopy Edit B|%sCopy Edit C|%sCopy Edit D||Load the speakers of Espaces (hppos)|Load the source of the projector of the last view Space|Load a layout of the library (files dropped)...|%s||Export : configuration (mSL settings, to load again)|Export : layout of GRM Spaces (.lay)|Export : speakers of Espaces (hppos, .mSL)|Export : trajectory of GRM Spaces (.xml)",
-        (e === 0) ? "#" : "", (e === 1) ? "#" : "", (e === 2) ? "#" : "", (e === 3) ? "#" : "", #ed_cpl);
+    sprintf(#ed_mnu, "Rename...|Clear all the points|Normalize : the barycentre at the origin, the largest size in the room [-1, 1]||%sCopy Edit A|%sCopy Edit B|%sCopy Edit C|%sCopy Edit D||Load the speakers of Espaces (hppos)|Load the source of the projector of the last view Space|Load a layout of the library (files dropped)...|%s||Export : configuration (mSL settings, to load again)|Export : layout of GRM Spaces (.lay)|Export : speakers of Espaces (hppos, .mSL)|Export : trajectory of GRM Spaces (.xml)||%sTo a curve : the distance from a centre to the path...|From a curve : polar coordinates (the length an angle, the value the radius)...",
+        (e === 0) ? "#" : "", (e === 1) ? "#" : "", (e === 2) ? "#" : "", (e === 3) ? "#" : "", #ed_cpl, (st[ed_sN] >= 2) ? "" : "#");
     gfx_x = mouse_x; gfx_y = mouse_y;
     c = gfx_showmenu(#ed_mnu);
     prv_MenuEnd(c > 0);
@@ -2470,7 +2552,18 @@ local(st, c, f)
     (c === 12) ? ed_Export(e, 3) :
     (c === 13) ? ed_Export(e, 0) :
     (c === 14) ? ed_Export(e, 1) :
-    (c === 15) ? ed_Export(e, 2);
+    (c === 15) ? ed_Export(e, 2) :
+    // (2026-11-29, the user) the curves : the distance to a centre, the polar coordinates
+    (c === 16) ? (
+        ((f = crv_CtrMenu()) >= 0) ? (
+            ((c = crv_Menu("#Into the curve (replaced : Undo in the module Curves)", -1, 1)) >= 0) ? ed_ToCurve(e, f, c);
+        );
+    ) :
+    (c === 17) ? (
+        ((f = crv_Menu("#The curve", -1, 0)) >= 0) ? (
+            ((c = crv_DegMenu()) != 0) ? ed_FromCurve(e, f, c);
+        );
+    );
 );
 
 // A clic on the cell c of the pad of the configuration e
