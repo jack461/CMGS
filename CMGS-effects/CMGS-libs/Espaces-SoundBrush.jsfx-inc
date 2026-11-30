@@ -25,6 +25,25 @@
     menu : the identity, at random, reversed, turned by one, saved under a name, a saved one taken, a saved one removed ; the
     line 1 of the pad (the Sound Brush shown, the mode, Rows, Cols, A, B, the projector, Actions). No brush, no sound yet.
 
+    Step 2 (2026-11-30) : the brush, in the mode Play (no sound yet). Its geometry in cells (sb_Brush) : its centre (ms_bx,
+    ms_by : 0 ... 1 over the matrix, as the MetaSurfaces), its half axes Spread x Width / 2, Spread x Height / 2 (a half axis
+    0 : one column, one row ; both : one cell), its shape (ms_Rho : circle, square, cross), its angle and its rotation (ms_ph,
+    turns per second). The target of a cell (sb_Target) : the nearest point of the cell in the frame of the brush, its
+    distance to the centre over the contour, r ; the profile of the MetaSurfaces (1 - r)^(8^Power). The values of the cells
+    (sb_Step, at each run of @gfx, even when the window is closed) : down, they go to their target, up, to 0 (linear : 0 to
+    1 in Attack, 1 to 0 in Release ; immediate : at once) ; only the cells under the brush and those whose value is not 0
+    are computed (two lists). The mouse : the brush follows it on the matrix (Alt + clic : held / attached again ; held, its
+    cross dragged) ; left clic, down / up (Attack, Release) ; right clic, at once ; the wheel, Spread (Shift : Power). The
+    surface D at the right of the matrix : the profile of the power (a vertical drag), the square W x H (a drag : the width
+    and the height, Shift + drag : the spread ; right clic : shapes). The pad : line 2 the brush, line 3 the sound (Volume,
+    Law, Latency : step 3 ; Attack, Release, the state, the pause of the rotation, Clear).
+
+    Step 3 (2026-11-30) : the sound. The brush put down in Play takes the projector of the Sound Brush (ms_Take : its manual
+    mode, active ; refused when another view drives it) ; leaving Play, or another projector : released (ms_Release : its
+    configuration loaded again by @block). Meanwhile, at each run of @gfx, the gains of the cells (Law, Volume), composed with
+    the diffusions of the projector, are published as a list (sb_Publish) ; @block (sb_BlockHook, after ms_BlockHook) makes
+    the matrix of the projector of it, interpolated in Latency (the period of the publications at least ; at once : 5 ms).
+
     Saved with the project : the entries and the views with those of the MetaSurfaces (ms_Serialize, 'msf3') ; the
     permutations : sb_Serialize, record 'sbr1' (the last record of @serialize).
     Included in @init after Espaces-MetaSurface (ms_E, ms_S, ms_Name, ms_SetName, prv_Menu, prv_MenuEnd) ; functions only,
@@ -66,6 +85,43 @@ sb_nc = make_array(SB_NV); sb_lw = make_array(SB_NV); sb_lh = make_array(SB_NV);
 sb_hr = make_array(SB_NV); sb_hc = make_array(SB_NV); sb_hz = make_array(SB_NV);
 sb_dz = make_array(SB_NV); sb_di = make_array(SB_NV); sb_dt = make_array(SB_NV); sb_seen = make_array(SB_NV);
 sb_pend = 0; sb_pq = 0;     // a name asked (the view + 1 ; 1 the name of the Sound Brush, 2 save A, 3 save B)
+// (Step 2) the version of the settings of an entry (sb_cVer : 2, the brush ; the entries saved before : its defaults)
+sb_cVer = 7;
+// (Step 2) The cells of the matrix of each view (k = row x SB_NMAX + column) : their values (sb_va : 0 ... 1), the targets
+// of the brush (sb_tg : its profile over them, down or not), the frame where a cell was listed (sb_stp) ; the cells under the
+// brush (sb_fl, sb_fn of them) ; the cells active (under the brush, or their value not 0 : two lists sb_l0, sb_l1, sb_ln of
+// them, sb_lc the current one)
+SB_NCELL = SB_NMAX * SB_NMAX;
+sb_va = make_array(SB_NV * SB_NCELL); sb_tg = make_array(SB_NV * SB_NCELL); sb_stp = make_array(SB_NV * SB_NCELL);
+sb_fl = make_array(SB_NV * SB_NCELL); sb_fn = make_array(SB_NV);
+sb_l0 = make_array(SB_NV * SB_NCELL); sb_l1 = make_array(SB_NV * SB_NCELL); sb_ln = make_array(SB_NV); sb_lc = make_array(SB_NV);
+sb_fc = 0; // (the runs of sb_Step : the marks of sb_stp)
+// the brush of each view : down (1 : the cells under it rise ; 0 : they fall), at once (the next run : no Attack, no
+// Release), the time of its last run, the values moving (drawn at each run), its rotation paused, its cross dragged
+sb_down = make_array(SB_NV); sb_imm = make_array(SB_NV); sb_lt = make_array(SB_NV); sb_busy = make_array(SB_NV);
+sb_pz = make_array(SB_NV); sb_bd = make_array(SB_NV);
+// its geometry (sb_Brush, in cells : its centre, its half axes, its angle, its cos, its sin)
+sb_bcx = sb_bcy = sb_bhx = sb_bhy = sb_bth = sb_bct = sb_bst = 0;
+SB_MRG = 2; // (2026-11-30, the user) the cross of the brush up to 2 cells out of the matrix (no sound there)
+// the surface D (screen pixels : the square W x H, its left, top, side ; the profile of the power above it, its top, its
+// height ; its width, 0 : no room) ; a drag in it (sb_xd : 0 none, 1 the point W x H, 2 the spread, 3 the power ; the value
+// and the mouse at its start)
+sb_xx = make_array(SB_NV); sb_xy = make_array(SB_NV); sb_xs = make_array(SB_NV); sb_xpy = make_array(SB_NV);
+sb_xph = make_array(SB_NV); sb_xw = make_array(SB_NV); sb_xd = make_array(SB_NV); sb_xv0 = sb_xm0 = 0;
+// the values proposed by the cells of values (sb_VL fills sb_vl) : the sizes of the brush, the rotations, the times
+sb_vl = make_array(32);
+sb_whv = make_array(18);
+i__k = 0; loop(18, sb_whv[i__k] = (i__k <= 6) ? i__k : (i__k === 7) ? 8 : (i__k === 8) ? 10 : (i__k === 9) ? 12 : (i__k === 10) ? 16 :
+    (i__k === 11) ? 20 : (i__k === 12) ? 24 : (i__k === 13) ? 32 : (i__k === 14) ? 48 : (i__k === 15) ? 64 : (i__k === 16) ? 96 : 128;
+    i__k += 1;);
+sb_rtv = make_array(11);
+i__k = 0; loop(11, sb_rtv[i__k] = (i__k === 0) ? -2 : (i__k === 1) ? -1 : (i__k === 2) ? -0.5 : (i__k === 3) ? -0.25 : (i__k === 4) ? -0.1 :
+    (i__k === 5) ? 0 : (i__k === 6) ? 0.1 : (i__k === 7) ? 0.25 : (i__k === 8) ? 0.5 : (i__k === 9) ? 1 : 2;
+    i__k += 1;);
+sb_arv = make_array(13);
+i__k = 0; loop(13, sb_arv[i__k] = (i__k === 0) ? 0 : (i__k === 1) ? 0.02 : (i__k === 2) ? 0.05 : (i__k === 3) ? 0.1 : (i__k === 4) ? 0.2 :
+    (i__k === 5) ? 0.3 : (i__k === 6) ? 0.5 : (i__k === 7) ? 1 : (i__k === 8) ? 2 : (i__k === 9) ? 3 : (i__k === 10) ? 5 : (i__k === 11) ? 10 : 20;
+    i__k += 1;);
 
 // The rank of the entry e among the Sound Brushes (0 ... SB_NLIB - 1) ; its permutations
 function sb_Rk(e) ( max(0, min(SB_NLIB - 1, (e|0) - SB_E0)); );
@@ -103,7 +159,7 @@ function sb_PlB(k) ( sb_pl + max(0, min(SB_NPL - 1, k|0)) * SB_PLS; );
 function sb_PlName(k, s) local(b, i, c)
 (
     strcpy(s, ""); b = sb_PlB(k) + 2; i = 0;
-    while ((i < MS_NMLEN) && ((c = b[i]) > 0)) (sprintf(#sb_ch, "%c", c); strcat(s, #sb_ch); i += 1;);
+    while ((i < MS_NMLEN) && ((c = b[i]) > 0)) (sprintf(#sb_chr, "%c", c); strcat(s, #sb_chr); i += 1;);
     s;
 );
 // The first n values of p saved under the name s (a permutation of that name : replaced ; else the first free place) :
@@ -140,13 +196,16 @@ function sb_PlLoad(k, p, n) local(b, m)
 );
 
 // The settings of the entry e of a Sound Brush at their defaults : those of the engine (ms_SetDefaults), then its own ones
-// (the inputs and the outputs used, the law raw, a brush of 1 x 1 cell, the identities)
+// (the inputs and the outputs used, the law raw, a brush of 3 x 3 cells, the identities)
 function sb_SetDefaults(e) local(b)
 (
     ms_SetDefaults(e);
     b = ms_E(e) + ms_eCf;
     memset(b, 0, 4 * MS_MAXC);
-    b[sb_cW] = 1; b[sb_cH] = 1;
+    b[sb_cW] = 3; b[sb_cH] = 3; b[sb_cVer] = 2;
+    // (step 2) the brush : the spread a factor (1), the times of the cells, the latency of the sound (step 3)
+    b = ms_E(e) + ms_eSet;
+    b[ms_sSpread] = 1; b[ms_sAtt] = 0.3; b[ms_sRel] = 1.5; b[ms_sLat] = 40;
     sb_PermIdent(sb_PermIn(e)); sb_PermIdent(sb_PermOut(e));
     ms_seq[e] += 1;
 );
@@ -290,9 +349,439 @@ function sb_SizeMenu(e, k) local(c, i, m, n)
     ((m >= 2) && (m < 2 + SB_NSZ)) ? sb_CfSet(e, k, sb_szv[m - 2]);
 );
 
-// The pad of the views (shared : its labels are set before each drawing) : line 1 the Sound Brush (step 1)
-SB_PSIZ = 8;
-pad_SBV = make_jpad(ui_jpad_ty_act | ui_jpad_mk_labs | ui_jpad_mk_colors, 1, 8, SB_PSIZ);
+// (Step 2) The entries saved before the brush (sb_cVer < 2) : its defaults (the spread a factor, a brush of 3 x 3 cells, the
+// times of the cells)
+function sb_Upgrade(e) local(b, s)
+(
+    b = ms_E(e) + ms_eCf;
+    (b[sb_cVer] < 2) ? (
+        s = ms_E(e) + ms_eSet;
+        s[ms_sSpread] = 1; s[ms_sAtt] = 0.3; s[ms_sRel] = 1.5; s[ms_sLat] = 40;
+        (b[sb_cW] <= 1) ? (b[sb_cW] = 3); (b[sb_cH] <= 1) ? (b[sb_cH] = 3);
+        b[sb_cVer] = 2; ms_seq[e] += 1;
+    );
+);
+
+// (Step 2) The cells of values of the pad : 8 Spread, 9 Power, 10 Shape, 11 Width, 12 Height, 13 Rotation, 14 Angle (line 2,
+// the brush) ; 16 Volume, 18 Latency, 19 Attack, 20 Release (line 3, the sound). Their setting (sb_VGet, sb_VSet), the
+// values proposed (sb_VL : into sb_vl, their count), their label (sb_VFmt)
+function sb_VGet(e, c)
+(
+    (c === 8) ? ms_S(e, ms_sSpread) : (c === 9) ? ms_S(e, ms_sPower) : (c === 10) ? ms_S(e, ms_sShape) :
+    (c === 11) ? sb_Cf(e, sb_cW) : (c === 12) ? sb_Cf(e, sb_cH) : (c === 13) ? ms_S(e, ms_sRot) : (c === 14) ? ms_S(e, ms_sAngle) :
+    (c === 16) ? ms_S(e, ms_sVol) : (c === 18) ? ms_S(e, ms_sLat) : (c === 19) ? ms_S(e, ms_sAtt) : (c === 20) ? ms_S(e, ms_sRel) : 0;
+);
+function sb_VSet(e, c, x)
+(
+    (c === 8) ? ms_SSet(e, ms_sSpread, max(0.1, min(10, x))) : (c === 9) ? ms_SSet(e, ms_sPower, max(-1, min(1, x))) :
+    (c === 10) ? ms_SSet(e, ms_sShape, max(0, min(2, x))) :
+    (c === 11) ? sb_CfSet(e, sb_cW, max(0, min(SB_NMAX, x))) : (c === 12) ? sb_CfSet(e, sb_cH, max(0, min(SB_NMAX, x))) :
+    (c === 13) ? ms_SSet(e, ms_sRot, x) : (c === 14) ? ms_SSet(e, ms_sAngle, ms_Wrap360(x)) :
+    (c === 16) ? ms_SSet(e, ms_sVol, max(-60, min(12, x))) : (c === 18) ? ms_SSet(e, ms_sLat, max(5, min(2000, x))) :
+    (c === 19) ? ms_SSet(e, ms_sAtt, max(0, min(60, x))) : (c === 20) ? ms_SSet(e, ms_sRel, max(0, min(60, x)));
+    ms_seq[e] += 1;
+);
+function sb_VList(c) local(n, k)
+(
+    n = 0;
+    (c === 8) ? (k = 0; loop(11, sb_vl[k] = 0.25 * 2 ^ (k / 2); k += 1;); n = 11;) :
+    (c === 9) ? (k = 0; loop(9, sb_vl[k] = -1 + 0.25 * k; k += 1;); n = 9;) :
+    (c === 10) ? (k = 0; loop(5, sb_vl[k] = 0.5 * k; k += 1;); n = 5;) :
+    ((c === 11) || (c === 12)) ? (memcpy(sb_vl, sb_whv, 18); n = 18;) :
+    (c === 13) ? (memcpy(sb_vl, sb_rtv, 11); n = 11;) :
+    (c === 14) ? (k = 0; loop(24, sb_vl[k] = 15 * k; k += 1;); n = 24;) :
+    (c === 16) ? (k = 0; loop(15, sb_vl[k] = -36 + 3 * k; k += 1;); n = 15;) :
+    (c === 18) ? (k = 0; loop(7, sb_vl[k] = 10 * 2 ^ k; k += 1;); n = 7;) :
+    ((c === 19) || (c === 20)) ? (memcpy(sb_vl, sb_arv, 13); n = 13;);
+    n;
+);
+function sb_VFmt(c, x, s)
+(
+    (c === 8) ? sprintf(s, "Spread %.2f", x) :
+    (c === 9) ? ((x === 0) ? strcpy(s, "Power : cone") : sprintf(s, (x > 0) ? "Power +%.2f" : "Power %.2f", x)) :
+    (c === 10) ? ((x === 0) ? strcpy(s, "Shape : circle") : (x === 1) ? strcpy(s, "Shape : square") :
+        (x === 2) ? strcpy(s, "Shape : cross") : sprintf(s, "Shape %.2f", x)) :
+    (c === 11) ? ((x === 0) ? strcpy(s, "Width 0 : 1 column") : sprintf(s, "Width %d", x)) :
+    (c === 12) ? ((x === 0) ? strcpy(s, "Height 0 : 1 row") : sprintf(s, "Height %d", x)) :
+    (c === 13) ? ((x === 0) ? strcpy(s, "Rotation : off") : sprintf(s, "Rotation %.2f t/s", x)) :
+    (c === 14) ? sprintf(s, "Angle %d deg", floor(x + 0.5)) :
+    (c === 16) ? sprintf(s, (x > 0) ? "Volume +%d dB" : "Volume %d dB", x) :
+    (c === 18) ? sprintf(s, "Latency %d ms", x) :
+    (c === 19) ? ((x === 0) ? strcpy(s, "Attack : at once") : sprintf(s, "Attack %.2f s", x)) :
+    (c === 20) ? ((x === 0) ? strcpy(s, "Release : at once") : sprintf(s, "Release %.2f s", x)) : strcpy(s, "");
+    s;
+);
+// the next value of the list (dir 1 ; -1 : the previous one ; the angle turns, the others stop at the ends)
+function sb_VStep(e, c, dir) local(n, x, i, r)
+(
+    n = sb_VList(c); x = sb_VGet(e, c); r = x;
+    (n > 0) ? (
+        (dir > 0) ? (
+            i = 0; while ((i < n) && (sb_vl[i] <= x + 0.0001)) (i += 1);
+            r = (i < n) ? sb_vl[i] : (c === 14) ? sb_vl[0] : sb_vl[n - 1];
+        ) : (
+            i = n - 1; while ((i >= 0) && (sb_vl[i] >= x - 0.0001)) (i -= 1);
+            r = (i >= 0) ? sb_vl[i] : (c === 14) ? sb_vl[n - 1] : sb_vl[0];
+        );
+        sb_VSet(e, c, r);
+    );
+);
+// its menu (the values of the list, the current one checked)
+function sb_VMenu(e, c) local(n, x, i, m)
+(
+    n = sb_VList(c); x = sb_VGet(e, c);
+    strcpy(#sb_mnu, "");
+    i = 0;
+    loop(n,
+        sb_VFmt(c, sb_vl[i], #sb_t2);
+        sprintf(#sb_it, "%s%s%s", (i > 0) ? "|" : "", (abs(sb_vl[i] - x) < 0.0001) ? "!" : "", #sb_t2);
+        strcat(#sb_mnu, #sb_it);
+        i += 1;
+    );
+    gfx_x = mouse_x; gfx_y = mouse_y;
+    m = gfx_showmenu(#sb_mnu);
+    prv_MenuEnd(m > 0);
+    ((m >= 1) && (m <= n)) ? sb_VSet(e, c, sb_vl[m - 1]);
+);
+
+// (Step 2) The brush of the view v (the entry e, n rows, m columns), in cells : its centre, its half axes, its angle (0 : the
+// width along the columns ; clockwise)
+function sb_Brush(v, e, n, m) local(s)
+(
+    sb_bcx = ms_bx[v] * m; sb_bcy = ms_by[v] * n;
+    s = max(0.1, min(10, ms_S(e, ms_sSpread)));
+    sb_bhx = s * max(0, sb_Cf(e, sb_cW)) / 2; sb_bhy = s * max(0, sb_Cf(e, sb_cH)) / 2;
+    sb_bth = (ms_S(e, ms_sAngle) / 360 + ms_ph[v]) * 2 * $pi;
+    sb_bct = cos(sb_bth); sb_bst = sin(sb_bth);
+);
+// The target of the cell r, c (sb_Brush computed ; S its shape, P its power) : the nearest point of the cell in the frame of
+// the brush, its distance to the centre over the contour (a half axis 0 : only the cells it crosses)
+function sb_Target(r, c, S, P) local(dx, dy, lx, ly, ex, X, Y, q)
+(
+    dx = c + 0.5 - sb_bcx; dy = r + 0.5 - sb_bcy;
+    lx = dx * sb_bct + dy * sb_bst; ly = dy * sb_bct - dx * sb_bst;
+    ex = 0.5 * (abs(sb_bct) + abs(sb_bst)); // (the half extent of the cell along the axes of the brush)
+    lx = max(0, abs(lx) - ex); ly = max(0, abs(ly) - ex);
+    X = (lx <= 0) ? 0 : (sb_bhx > 0) ? lx / sb_bhx : 10^6;
+    Y = (ly <= 0) ? 0 : (sb_bhy > 0) ? ly / sb_bhy : 10^6;
+    q = sqrt(X * X + Y * Y);
+    (q <= 0) ? 1 : (q >= 1.5) ? 0 : ms_Prof(q / ms_Rho(atan2(Y, X), S), P);
+);
+// The values of the view v emptied (the brush up)
+function sb_ClearV(v) local(j, base, i)
+(
+    j = v - SB_V0; base = j * SB_NCELL;
+    i = 0; loop(sb_fn[j], sb_tg[base + sb_fl[base + i]] = 0; i += 1;);
+    memset(sb_va + base, 0, SB_NCELL);
+    sb_fn[j] = 0; sb_ln[j] = 0; sb_down[j] = 0; sb_busy[j] = 1;
+);
+// The brush down / up (fade 1 : with Attack and Release ; 0 : at once)
+// (step 3) down, in the mode Play : the projector of the Sound Brush taken (ms_Take ; refused : it stays up)
+function sb_Toggle(v, fade) local(j, e, p, ok)
+(
+    j = v - SB_V0; e = ms_VGet(v, ms_vE); ok = 1;
+    (!sb_down[j] && ms_VGet(v, ms_vMode)) ? (
+        p = ms_S(e, ms_sProj);
+        ((p >= 1) && (p <= MS_NPRJ)) ? (
+            (ms_ownp[v] !== p) ? (ms_Take(v, p) ? (sb_dirty[j] = 1) : (ok = 0));
+        ) : (
+            ok = 0; sprintf(#sb_msg, "Sound Brush %c : no projector", 'A' + j); mSL_log(SysLogBox, #sb_msg);
+        );
+    );
+    ok ? (sb_down[j] = !sb_down[j]; sb_imm[j] = sb_pim[j] = !fade; sb_busy[j] = 1;);
+);
+// A run of the view v (sb_Frame, at each run of @gfx) : the rotation ; the targets of the cells under the brush ; the cells
+// active ; their values (down : to their target, up : to 0). The mode Edit : the values kept
+function sb_Step(v) local(j, vw, e, n, m, t, dt, S, P, rb, r0, r1, c0, c1, r, c, k, f, base, L, Lo, cnt, a, tg, ka, kr, down, imm, busy, i)
+(
+    j = v - SB_V0; vw = ms_vw + v * MS_VS; e = vw[ms_vE];
+    n = sb_Rows(e); m = sb_Cols(e); base = j * SB_NCELL;
+    t = time_precise(); dt = (sb_lt[j] > 0) ? max(0, min(0.5, t - sb_lt[j])) : 0; sb_lt[j] = t;
+    sb_fc += 1;
+    ms_st[v] = sb_down[j] ? 2 : 0; // (the color of the brush, ms_HaloSet : green down, yellow up)
+    // the targets : those of the last run cleared
+    i = 0; loop(sb_fn[j], sb_tg[base + sb_fl[base + i]] = 0; i += 1;);
+    sb_fn[j] = 0;
+    vw[ms_vMode] ? (
+        // the rotation (not paused)
+        !sb_pz[j] ? (ms_ph[v] += ms_S(e, ms_sRot) * dt; ms_ph[v] -= floor(ms_ph[v]););
+        sb_Brush(v, e, n, m);
+        S = max(0, min(2, ms_S(e, ms_sShape))); P = ms_S(e, ms_sPower);
+        rb = max(sb_bhx, sb_bhy) * 1.5 + 1.5;
+        r0 = max(0, floor(sb_bcy - rb)); r1 = min(n - 1, ceil(sb_bcy + rb));
+        c0 = max(0, floor(sb_bcx - rb)); c1 = min(m - 1, ceil(sb_bcx + rb));
+        r = r0;
+        loop(max(0, r1 - r0 + 1),
+            c = c0;
+            loop(max(0, c1 - c0 + 1),
+                f = sb_Target(r, c, S, P);
+                (f > 0.0005) ? (k = r * SB_NMAX + c; sb_tg[base + k] = f; sb_fl[base + sb_fn[j]] = k; sb_fn[j] += 1;);
+                c += 1;
+            );
+            r += 1;
+        );
+        // the cells active : those under the brush, then those of the last run whose value is not 0 (inside the matrix)
+        Lo = sb_lc[j] ? sb_l1 : sb_l0; L = sb_lc[j] ? sb_l0 : sb_l1;
+        cnt = 0;
+        i = 0; loop(sb_fn[j], k = sb_fl[base + i]; sb_stp[base + k] = sb_fc; L[base + cnt] = k; cnt += 1; i += 1;);
+        i = 0;
+        loop(sb_ln[j],
+            k = Lo[base + i];
+            (sb_stp[base + k] !== sb_fc) ? (
+                (((k >> 7) < n) && ((k & 127) < m) && (sb_va[base + k] > 0)) ? (
+                    sb_stp[base + k] = sb_fc; L[base + cnt] = k; cnt += 1;
+                ) : (
+                    sb_va[base + k] = 0;
+                );
+            );
+            i += 1;
+        );
+        sb_ln[j] = cnt; sb_lc[j] = !sb_lc[j];
+        // the values (linear : 0 to 1 in Attack, 1 to 0 in Release ; 0 s or at once : the target)
+        down = sb_down[j]; imm = sb_imm[j]; sb_imm[j] = 0;
+        ka = (ms_S(e, ms_sAtt) > 0) ? dt / ms_S(e, ms_sAtt) : 2; kr = (ms_S(e, ms_sRel) > 0) ? dt / ms_S(e, ms_sRel) : 2;
+        busy = 0;
+        i = 0;
+        loop(cnt,
+            k = base + L[base + i];
+            tg = down ? sb_tg[k] : 0; a = sb_va[k];
+            imm ? (a = tg) : (a < tg) ? (a = min(tg, a + ka)) : (a > tg) ? (a = max(tg, a - kr));
+            (a !== sb_va[k]) ? (busy = 1);
+            sb_va[k] = a;
+            i += 1;
+        );
+        sb_busy[j] = busy;
+    ) : (
+        sb_busy[j] = 0;
+    );
+);
+
+// (Step 3) The sound : the publication of the view v for @block (sb_Publish, in @gfx) : the gains of its cells (the law :
+// raw, V a ; or the power of each input kept, V a m / sqrt(sum a^2) on its row ; V the volume) from the input A[r] to the
+// output B[c], composed with the diffusions of the projector (as confload : outdiff x G x indiff), into a list (the indices
+// in the matrix, the gains : two buffers for each view, sb_pk, sb_pg, sb_pn of them ; the time of the interpolation sb_pT ;
+// the sequence sb_pSq written last) ; @block (sb_BlockHook) : the matrix of the projector (prx_pcons) from the last list,
+// its interpolation. A list written only when @block has read the last one (sb_bSq) : the buffer it reads is never written
+sb_pk = make_array(SB_NV * 2 * SB_NCELL); sb_pg = make_array(SB_NV * 2 * SB_NCELL); sb_pn = make_array(SB_NV * 2);
+sb_pT = make_array(SB_NV); sb_pSq = make_array(SB_NV); sb_bSq = make_array(SB_NV);
+// a publication waiting (sb_dirty), at once (sb_pim : 5 ms), the time of the last one ; the key of the last one (the entry,
+// its changes, the projector, its diffusions)
+sb_dirty = make_array(SB_NV); sb_pim = make_array(SB_NV); sb_ptl = make_array(SB_NV);
+sb_kE = make_array(SB_NV); sb_kS = make_array(SB_NV); sb_kP = make_array(SB_NV); sb_kI = make_array(SB_NV); sb_kO = make_array(SB_NV);
+// the work of sb_Publish : the matrix accumulated (sb_dn ; sb_dm, the mark of the indices used, sb_dk their list, sb_nk of
+// them), the rows (sb_rq : sum a^2, sb_rx : max a) ; the diffusion of the inputs as lists (for each input of the matrix, the
+// inputs of the projector, their weights : sb_ilN, sb_ilP, sb_ilW ; built when the diffusion changes, sb_ilK)
+sb_dn = make_array(matrsiz); sb_dm = make_array(matrsiz); sb_dk = make_array(matrsiz); sb_nk = 0; sb_dgen = 0;
+sb_rq = make_array(SB_NMAX); sb_rx = make_array(SB_NMAX);
+sb_ilN = make_array(SB_NMAX); sb_ilP = make_array(SB_NMAX * SB_NMAX); sb_ilW = make_array(SB_NMAX * SB_NMAX); sb_ilK = -1;
+
+function sb_Add(k, x) ( (sb_dm[k] !== sb_dgen) ? (sb_dm[k] = sb_dgen; sb_dn[k] = 0; sb_dk[sb_nk] = k; sb_nk += 1;); sb_dn[k] += x; );
+// the diffusion of the inputs ind (a block of gains ; 0 : none) as lists (ms_InT : its transposed matrix)
+function sb_IndBuild(ind) local(s, p, a, n)
+(
+    (ind !== sb_ilK) ? (
+        sb_ilK = ind;
+        memset(sb_ilN, 0, SB_NMAX);
+        (ind > 0) ? (
+            ms_InT(ind);
+            s = 0;
+            loop(SB_NMAX,
+                n = 0; p = 0;
+                loop(chinmax, a = ms_inT[s * chmax + p]; (a != 0) ? (sb_ilP[s * SB_NMAX + n] = p; sb_ilW[s * SB_NMAX + n] = a; n += 1;); p += 1;);
+                sb_ilN[s] = n;
+                s += 1;
+            );
+        );
+    );
+);
+// The publication of the view v (the entry e, the projector p), when its values or its settings changed and when @block read
+// the last one
+function sb_Publish(v, e, p) local(j, base, L, n, m, pa, pb, ind, oud, law, vol, i, k, r, c, a, g, src, tg, ql, q, t, b, kl, gl, lat, tt)
+(
+    j = v - SB_V0; base = j * SB_NCELL;
+    ind = cf_Blk(serialBlock[Pr7_PrjInD + p - 1]); oud = cf_Blk(serialBlock[Pr7_PrjOutD + p - 1]);
+    ((sb_kE[j] !== e) || (sb_kS[j] !== ms_seq[e]) || (sb_kP[j] !== p) || (sb_kI[j] !== ind) || (sb_kO[j] !== oud)) ? (
+        sb_kE[j] = e; sb_kS[j] = ms_seq[e]; sb_kP[j] = p; sb_kI[j] = ind; sb_kO[j] = oud;
+        sb_dirty[j] = 1;
+    );
+    sb_busy[j] ? (sb_dirty[j] = 1);
+    (sb_dirty[j] && (sb_bSq[j] === sb_pSq[j])) ? (
+        sb_dirty[j] = 0;
+        n = sb_Rows(e); m = sb_Cols(e); pa = sb_PermIn(e); pb = sb_PermOut(e);
+        L = sb_lc[j] ? sb_l1 : sb_l0;
+        law = sb_Cf(e, sb_cLaw); vol = 10 ^ (ms_S(e, ms_sVol) / 20);
+        // the rows (the law : the power of each input kept)
+        law ? (
+            memset(sb_rq, 0, SB_NMAX); memset(sb_rx, 0, SB_NMAX);
+            i = 0;
+            loop(sb_ln[j],
+                k = L[base + i]; r = k >> 7; a = sb_va[base + k];
+                ((a > 0) && (r < n) && ((k & 127) < m)) ? (sb_rq[r] += a * a; sb_rx[r] = max(sb_rx[r], a););
+                i += 1;
+            );
+        );
+        (ind > 0) ? sb_IndBuild(ind);
+        sb_dgen += 1; sb_nk = 0;
+        i = 0;
+        loop(sb_ln[j],
+            k = L[base + i]; r = k >> 7; c = k & 127; a = sb_va[base + k];
+            ((a > 0) && (r < n) && (c < m)) ? (
+                g = vol * a * (law ? sb_rx[r] / sqrt(max(0.000000001, sb_rq[r])) : 1);
+                src = pa[r] - 1; tg = pb[c]; // (the input of the matrix, 0 ... ; its output, 1 ...)
+                ((ind === 0) && (oud === 0)) ? sb_Add(src * chmax + tg - 1, g) : (
+                    ql = (oud > 0) ? cf_Src(oud, tg) : 0;
+                    t = 0;
+                    loop((ind > 0) ? sb_ilN[src] : 1,
+                        b = (ind > 0) ? sb_ilP[src * SB_NMAX + t] : src;
+                        q = (ind > 0) ? g * sb_ilW[src * SB_NMAX + t] : g;
+                        (oud > 0) ? (
+                            kl = ql;
+                            while ((kl > 0) && (kl[0] > 0)) ( sb_Add(b * chmax + kl[0] - 1, q * kl[1]); kl += 2; );
+                        ) : (
+                            sb_Add(b * chmax + tg - 1, q);
+                        );
+                        t += 1;
+                    );
+                );
+            );
+            i += 1;
+        );
+        // the list, in the buffer that @block does not read ; the time of the interpolation (Latency ; the period of the
+        // publications at least ; at once : 5 ms) ; the sequence last
+        b = (sb_pSq[j] + 1) & 1;
+        kl = sb_pk + (j * 2 + b) * SB_NCELL; gl = sb_pg + (j * 2 + b) * SB_NCELL;
+        q = 0; i = 0;
+        loop(sb_nk, k = sb_dk[i]; (abs(sb_dn[k]) > 0.0000001) ? (kl[q] = k; gl[q] = sb_dn[k]; q += 1;); i += 1;);
+        sb_pn[j * 2 + b] = q;
+        t = time_precise(); lat = max(0.005, ms_S(e, ms_sLat) / 1000);
+        tt = sb_pim[j] ? 0.005 : max(lat, min(0.2, max(0.02, t - sb_ptl[j])));
+        sb_pim[j] = 0; sb_ptl[j] = t;
+        sb_pT[j] = min(10, tt);
+        sb_pSq[j] += 1; // (written last : @block reads the buffer of this sequence)
+    );
+);
+// @block, in the loop of the projectors (after ms_BlockHook, which keeps the loads of a configuration away from the
+// projectors driven, and loads it again when they are released) : the matrix of a projector driven by a view of a Sound
+// Brush, from its last list. Returns 1 when its matrix changed (cfchng)
+function sb_BlockHook(prid, ppro) local(v, j, b, cons, n, K, G, i, blkw, r)
+(
+    r = 0;
+    ((prid >= 1) && (prid <= MS_NPRJ) && ((v = ms_own[prid] - 1) >= SB_V0)) ? (
+        j = v - SB_V0;
+        (sb_pSq[j] !== sb_bSq[j]) ? (
+            sb_bSq[j] = sb_pSq[j];
+            b = sb_pSq[j] & 1;
+            cons = ppro[prx_pcons];
+            memset(cons, 0, matrsiz);
+            n = sb_pn[j * 2 + b]; K = sb_pk + (j * 2 + b) * SB_NCELL; G = sb_pg + (j * 2 + b) * SB_NCELL;
+            i = 0; loop(n, cons[K[i]] = G[i]; i += 1;);
+            blkw = max(16, sb_pT[j] * srate);
+            ppro[prx_steps] = blkw; ppro[prx_coefinc] = 2 / (blkw * (blkw + 1)); ppro[prx_index] = 0;
+            r = 1;
+        );
+    );
+    r;
+);
+
+// (Step 2) The colors : the values of the cells (orange), on a light background (lt) or a dark one
+function sb_ValCol(lt, al) ( lt ? gfx_set(0.85, 0.33, 0, al) : gfx_set(1, 0.6, 0.15, al); );
+// The brush of the view v drawn over the matrix (sb_Brush computed) : its contour (yellow up, green down ; ms_HaloSet), the
+// place of the mouse (a cross ; held : a ring around it)
+function sb_DrawBrush(v, e, gx, gy, cs) local(k, phi, rho, lx, ly, X, Y, S, rs, px, py, q, w)
+(
+    rs = uix_drawconfig_current[9];
+    S = max(0, min(2, ms_S(e, ms_sShape)));
+    ((sb_bhx > 0) || (sb_bhy > 0)) ? (
+        k = 0;
+        loop(49,
+            phi = 2 * $pi * k / 48; rho = ms_Rho(phi, S);
+            lx = rho * cos(phi) * sb_bhx; ly = rho * sin(phi) * sb_bhy;
+            X = sb_bcx + lx * sb_bct - ly * sb_bst; Y = sb_bcy + lx * sb_bst + ly * sb_bct;
+            ms_bq[2 * k] = gx + X * cs; ms_bq[2 * k + 1] = gy + Y * cs;
+            k += 1;
+        );
+        ms_HaloSet(v, 0.8);
+        k = 1;
+        loop(48, ms_TLine(ms_bq[2 * k - 2], ms_bq[2 * k - 1], ms_bq[2 * k], ms_bq[2 * k + 1], max(1, floor(rs + 0.5))); k += 1;);
+    );
+    px = gx + sb_bcx * cs; py = gy + sb_bcy * cs;
+    q = 6 * rs; w = max(2, floor(1.5 * rs + 0.5));
+    !ms_att[v] ? (
+        gfx_set(ms_bgr, ms_bgg, ms_bgb, 0.7); k = 0; loop(w + 2, gfx_circle(px, py, 9 * rs + 2 - k, 0, 1); k += 1;);
+        ms_HaloSet(v, 1); k = 0; loop(w, gfx_circle(px, py, 9 * rs + 1 - k, 0, 1); k += 1;);
+    );
+    gfx_set(ms_bgr, ms_bgg, ms_bgb, 0.6);
+    ms_TLine(px - q - 1, py, px + q + 1, py, w + 2); ms_TLine(px, py - q - 1, px, py + q + 1, w + 2);
+    ms_HaloSet(v, 1);
+    ms_TLine(px - q, py, px + q, py, w); ms_TLine(px, py - q, px, py + q, w);
+);
+// The surface D of the view v (sb_Geo : its place) : the profile of the power (the energy across the brush, from its edge
+// to its centre and back ; a vertical drag : Power), the square W x H (their square roots : the small sizes larger ; the point
+// of the brush ; a drag : W and H, Shift + drag : Spread)
+function sb_DrawD(v, e, lt, tr) local(j, x, y, s, py, ph, P, i, u, f, qx, qy, W, H, rs, g)
+(
+    j = v - SB_V0; x = sb_xx[j]; y = sb_xy[j]; s = sb_xs[j]; py = sb_xpy[j]; ph = sb_xph[j];
+    rs = uix_drawconfig_current[9];
+    (sb_xw[j] > 0) ? (
+        P = ms_S(e, ms_sPower);
+        // the profile
+        gfx_set(lt ? 0 : 1, lt ? 0 : 1, lt ? 0 : 1, 0.05); gfx_rect(x, py, s, ph);
+        gfx_set(tr, tr, tr, 0.35); gfx_rect(x, py, s, ph, 0);
+        sb_ValCol(lt, 0.9);
+        i = 0;
+        loop(65,
+            u = 2 * i / 64 - 1; f = ms_Prof(abs(u), P);
+            qx = x + 2 + (s - 4) * i / 64; qy = py + ph - 2 - f * (ph - 6);
+            (i === 0) ? (gfx_x = qx; gfx_y = qy;) : gfx_lineto(qx, qy, 1);
+            i += 1;
+        );
+        (P === 0) ? strcpy(#sb_lb, "Power : cone") : sprintf(#sb_lb, (P > 0) ? "Power +%.2f" : "Power %.2f", P);
+        gfx_set(tr, tr, tr, 0.85); gfx_x = x + 3; gfx_y = py + 2; gfx_drawstr(#sb_lb);
+        // the square W x H (W to the right, H up ; the square roots)
+        (s >= 24) ? (
+            gfx_set(lt ? 0 : 1, lt ? 0 : 1, lt ? 0 : 1, 0.05); gfx_rect(x, y, s, s);
+            gfx_set(tr, tr, tr, 0.35); gfx_rect(x, y, s, s, 0);
+            // the sizes 1, 4, 16, 64
+            g = 1;
+            loop(4,
+                f = sqrt(g / SB_NMAX);
+                gfx_set(tr, tr, tr, 0.15);
+                gfx_line(x + f * s, y, x + f * s, y + s); gfx_line(x, y + s - f * s, x + s, y + s - f * s);
+                g *= 4;
+            );
+            W = sb_Cf(e, sb_cW); H = sb_Cf(e, sb_cH);
+            qx = x + sqrt(W / SB_NMAX) * s; qy = y + s - sqrt(H / SB_NMAX) * s;
+            sb_ValCol(lt, 0.9);
+            gfx_circle(qx, qy, 4 * rs, 1, 1);
+            gfx_set(tr, tr, tr, 0.85);
+            sprintf(#sb_lb, "W %d x H %d", W, H); gfx_x = x + 3; gfx_y = y + 2; gfx_drawstr(#sb_lb);
+            sprintf(#sb_lb, "Spread %.2f", ms_S(e, ms_sSpread)); gfx_x = x + 3; gfx_y = y + s + 3; gfx_drawstr(#sb_lb);
+        );
+    );
+);
+// The menu of the square W x H : shapes of the brush (the drawing of J.-J. Girardot : a point, a column, a row, discs)
+function sb_ShapeMenu(e) local(m, n)
+(
+    n = SB_NMAX;
+    gfx_x = mouse_x; gfx_y = mouse_y;
+    m = gfx_showmenu("#The brush : its width x its height|A cell (0 x 0)|A column (0 x 128)|A row (128 x 0)|3 x 3|5 x 5|9 x 9|17 x 17|9 x 3|3 x 9||Spread 1");
+    prv_MenuEnd(m > 0);
+    (m === 2) ? (sb_CfSet(e, sb_cW, 0); sb_CfSet(e, sb_cH, 0);) :
+    (m === 3) ? (sb_CfSet(e, sb_cW, 0); sb_CfSet(e, sb_cH, n);) :
+    (m === 4) ? (sb_CfSet(e, sb_cW, n); sb_CfSet(e, sb_cH, 0);) :
+    (m === 5) ? (sb_CfSet(e, sb_cW, 3); sb_CfSet(e, sb_cH, 3);) :
+    (m === 6) ? (sb_CfSet(e, sb_cW, 5); sb_CfSet(e, sb_cH, 5);) :
+    (m === 7) ? (sb_CfSet(e, sb_cW, 9); sb_CfSet(e, sb_cH, 9);) :
+    (m === 8) ? (sb_CfSet(e, sb_cW, 17); sb_CfSet(e, sb_cH, 17);) :
+    (m === 9) ? (sb_CfSet(e, sb_cW, 9); sb_CfSet(e, sb_cH, 3);) :
+    (m === 10) ? (sb_CfSet(e, sb_cW, 3); sb_CfSet(e, sb_cH, 9);) :
+    (m === 11) ? ms_SSet(e, ms_sSpread, 1);
+);
+
+// The pad of the views (shared : its labels are set before each drawing) : line 1 the Sound Brush (step 1) ; (step 2) line 2
+// the brush, line 3 the sound
+SB_PSIZ = 24;
+pad_SBV = make_jpad(ui_jpad_ty_act | ui_jpad_mk_labs | ui_jpad_mk_colors, 3, 8, SB_PSIZ);
 ui_jpad_label(pad_SBV, "Sound Brush", 0); // (the assignments of its cells, see mSL_ui_Pads)
 pad_SBV_Labs = pad_SBV + pad_SBV[ui_jpad_labs];
 pad_SBV_Colrs = pad_SBV + pad_SBV[ui_jpad_clrs];
@@ -304,12 +793,14 @@ function sb_PadCell(v, c, ev) local(vw, e, b, s, rc, sh, m, k)
     vw = ms_vw + v * MS_VS; e = vw[ms_vE]; b = ms_E(e); s = b + ms_eSet;
     rc = ev & ui_jpad_ev_rmc; sh = mouse_cap & 8;
     (c === 0) ? (
-        // the Sound Brush shown : left, the next one (Shift : the previous one) ; right, the menu of the library
+        // the Sound Brush shown : left, the next one (Shift : the previous one) ; right, the menu of the library (another
+        // one : the values of the view emptied)
         rc ? (
             ((m = sb_LibMenu("#The Sound Brush shown", e)) >= 0) ? (vw[ms_vE] = m);
         ) : (
             vw[ms_vE] = SB_E0 + (e - SB_E0 + (sh ? SB_NLIB - 1 : 1)) % SB_NLIB;
         );
+        (vw[ms_vE] !== e) ? sb_ClearV(v);
     ) :
     (c === 1) ? (
         vw[ms_vMode] = !vw[ms_vMode];
@@ -351,42 +842,77 @@ function sb_PadCell(v, c, ev) local(vw, e, b, s, rc, sh, m, k)
             k = SB_E0 + m - 3;
             (k !== e) ? (
                 memcpy(ms_E(k), ms_E(e), MS_ES); memcpy(sb_PermIn(k), sb_PermIn(e), SB_NMAX); memcpy(sb_PermOut(k), sb_PermOut(e), SB_NMAX);
-                ms_seq[k] += 1; vw[ms_vE] = k;
+                ms_seq[k] += 1; vw[ms_vE] = k; sb_ClearV(v);
             );
         ) :
-        (m === 3 + SB_NLIB) ? sb_Clear(e);
+        (m === 3 + SB_NLIB) ? (sb_Clear(e); sb_ClearV(v););
+    ) :
+    // (step 2) the cells of values : left, the next value (Shift : the previous one) ; right, their menu
+    (((c >= 8) && (c <= 14)) || (c === 16) || (c === 18) || (c === 19) || (c === 20)) ? (
+        rc ? sb_VMenu(e, c) : sb_VStep(e, c, sh ? -1 : 1);
+    ) :
+    (c === 15) ? (
+        ms_att[v] = !ms_att[v]; // (the brush on the mouse, or held)
+    ) :
+    (c === 17) ? (
+        sb_CfSet(e, sb_cLaw, !sb_Cf(e, sb_cLaw)); // (the law of the gains, step 3 : raw, or the power of each input kept)
+    ) :
+    (c === 21) ? (
+        // the state : the brush down / up (left : with Attack and Release ; right : at once ; Play)
+        vw[ms_vMode] ? sb_Toggle(v, !rc);
+    ) :
+    (c === 22) ? (
+        sb_pz[v - SB_V0] = !sb_pz[v - SB_V0]; // (the rotation paused)
+    ) :
+    (c === 23) ? (
+        sb_ClearV(v); // (Clear : all the values to 0 at once, the brush up)
     );
     ui_GFXdoNow |= 4;
 );
 
 // The matrix of the view v in the rectangle x, y, w, h (screen pixels) : its corner, the size of its cells, the room of the
-// numbers (sb_gx ... ; the cells square, as large as the room allows, the whole centred)
-function sb_Geo(v, e, x, y, w, h) local(j, n, m, tw, th, lw, lh, sh, cs)
+// numbers (sb_gx ... ; the cells square, as large as the room allows, the whole centred) ; (step 2) the surface D at its
+// right when the view is wide enough (sb_xx ...)
+function sb_Geo(v, e, x, y, w, h) local(j, n, m, tw, th, lw, lh, sh, cs, dw, mw, s)
 (
     j = v - SB_V0;
     n = sb_Rows(e); m = sb_Cols(e);
     gfx_measurestr("000", tw, th);
     lw = tw + 8; lh = th + 4; sh = th + 6; // (the numbers of the rows, of the columns ; the line of the texts under the matrix)
-    cs = max(2, floor(min((w - lw - 4) / m, (h - lh - sh - 4) / n)));
+    dw = (w >= 360) ? min(180, max(100, floor(w * 0.2))) : 0;
+    mw = w - (dw ? dw + 12 : 0);
+    cs = max(2, floor(min((mw - lw - 4) / m, (h - lh - sh - 4) / n)));
     sb_nr[j] = n; sb_nc[j] = m; sb_cs[j] = cs; sb_lw[j] = lw; sb_lh[j] = lh; sb_th[j] = th;
-    sb_gx[j] = floor(x + (w - lw - m * cs) / 2) + lw;
+    sb_gx[j] = floor(x + (mw - lw - m * cs) / 2) + lw;
     sb_gy[j] = floor(y + (h - sh - lh - n * cs) / 2) + lh;
+    // the surface D : the profile of the power (0.45 of its width high), the square W x H under it, a line of text under it
+    sb_xw[j] = dw;
+    dw ? (
+        sb_xx[j] = x + w - dw; sb_xpy[j] = y + lh; sb_xph[j] = floor(dw * 0.45);
+        sb_xy[j] = sb_xpy[j] + sb_xph[j] + 8;
+        s = min(dw, y + h - sb_xy[j] - th - 6);
+        sb_xs[j] = max(0, floor(s));
+    );
 );
 
 // The mouse over the view v : the row and the column under it ; a number dragged onto another (the two exchanged) ; right
-// clic on the numbers, the menu of their permutation
-function sb_Mouse(v, x, y, w, h) local(j, vw, e, mx, my, gx, gy, cs, n, m, r, c, inR, inC, inM, p, i, t)
+// clic on the numbers, the menu of their permutation ; (step 2) the brush (Play) and the surface D ; returns 1 when the
+// wheel was used
+function sb_Mouse(v, x, y, w, h, wheel) local(j, vw, e, mx, my, gx, gy, cs, n, m, r, c, inR, inC, inM, inX, inP, inB, p, i, t, used, rs, qx, qy, near, u, q, ex, ey)
 (
     j = v - SB_V0; vw = ms_vw + v * MS_VS; e = vw[ms_vE];
+    rs = uix_drawconfig_current[9];
     sb_Geo(v, e, x, y, w, h);
     gx = sb_gx[j]; gy = sb_gy[j]; cs = sb_cs[j]; n = sb_nr[j]; m = sb_nc[j];
-    mx = mouse_x; my = mouse_y;
-    (sb_seen[j] < gfx_executed - 1) ? (sb_dz[j] = 0); // (a view not drawn in the previous frame : no drag going on)
+    mx = mouse_x; my = mouse_y; used = 0;
+    (sb_seen[j] < gfx_executed - 1) ? (sb_dz[j] = 0; sb_bd[j] = 0; sb_xd[j] = 0;); // (a view not drawn in the previous frame : no drag going on)
     sb_seen[j] = gfx_executed;
     r = floor((my - gy) / cs); c = floor((mx - gx) / cs);
     inR = (mx >= gx - sb_lw[j]) && (mx < gx) && (r >= 0) && (r < n);
     inC = (my >= gy - sb_lh[j]) && (my < gy) && (c >= 0) && (c < m);
     inM = (mx >= gx) && (mx < gx + m * cs) && (my >= gy) && (my < gy + n * cs);
+    inX = (sb_xw[j] > 0) && (sb_xs[j] >= 24) && (mx >= sb_xx[j]) && (mx < sb_xx[j] + sb_xs[j]) && (my >= sb_xy[j]) && (my < sb_xy[j] + sb_xs[j]);
+    inP = (sb_xw[j] > 0) && (mx >= sb_xx[j]) && (mx < sb_xx[j] + sb_xs[j]) && (my >= sb_xpy[j]) && (my < sb_xpy[j] + sb_xph[j]);
     sb_hr[j] = (inR || inM) ? r : -1; sb_hc[j] = (inC || inM) ? c : -1;
     sb_hz[j] = inR ? 1 : inC ? 2 : inM ? 3 : 0;
     ((mx >= x) && (my >= y) && (mx < x + w) && (my < y + h)) ? (uix_jmove = 1); // (drawn again when the mouse moves)
@@ -411,27 +937,103 @@ function sb_Mouse(v, x, y, w, h) local(j, vw, e, mx, my, gx, gy, cs, n, m, r, c,
     );
     // right clic on the numbers : the menu of their permutation (Shift + right : the Studio menu)
     (uix_click2 && !(mouse_cap & 8)) ? (
-        inR ? sb_PermMenu(v, e, 0) : inC ? sb_PermMenu(v, e, 1);
+        inR ? sb_PermMenu(v, e, 0) : inC ? sb_PermMenu(v, e, 1) : inX ? sb_ShapeMenu(e);
     );
+    // (step 2) the surface D : a drag in the square (W x H ; Shift : the spread), in the profile (the power)
+    (uix_click1 && !(uix_mcap & 2)) ? (
+        inX ? (
+            (mouse_cap & 8) ? (sb_xd[j] = 2; sb_xv0 = ms_S(e, ms_sSpread); sb_xm0 = my;) : (sb_xd[j] = 1);
+        ) : inP ? (
+            sb_xd[j] = 3; sb_xv0 = ms_S(e, ms_sPower); sb_xm0 = my;
+        );
+    );
+    (sb_xd[j] > 0) ? (
+        (uix_mcap & 1) ? (
+            (sb_xd[j] === 1) ? (
+                u = max(0, min(1, (mx - sb_xx[j]) / max(1, sb_xs[j]))); q = max(0, min(1, (sb_xy[j] + sb_xs[j] - my) / max(1, sb_xs[j])));
+                sb_CfSet(e, sb_cW, floor(SB_NMAX * u * u + 0.5)); sb_CfSet(e, sb_cH, floor(SB_NMAX * q * q + 0.5));
+            ) : (sb_xd[j] === 2) ? (
+                ms_SSet(e, ms_sSpread, max(0.1, min(10, floor(100 * sb_xv0 * 2 ^ (-(my - sb_xm0) / 60) + 0.5) / 100)));
+            ) : (
+                ms_SSet(e, ms_sPower, max(-1, min(1, floor(100 * (sb_xv0 - (my - sb_xm0) / 80) + 0.5) / 100)));
+            );
+            ui_cursor_drag(7); ui_GFXdoNow |= 4;
+        ) : (
+            sb_xd[j] = 0;
+        );
+    );
+    // (step 2) the brush, in the mode Play ; (2026-11-30, the user) its cross up to 2 cells out of the matrix (a brush of 3 x 3
+    // there : no cell, no sound) : the brush follows the mouse in that margin too, its cross held is taken and dragged there
+    // (the clics that put it down or up : on the matrix, the margin is over the numbers)
+    vw[ms_vMode] ? (
+        u = (mx - gx) / max(1, m * cs); q = (my - gy) / max(1, n * cs);
+        ex = SB_MRG / max(1, m); ey = SB_MRG / max(1, n);
+        inB = (u >= -ex) && (u <= 1 + ex) && (q >= -ey) && (q <= 1 + ey) && !inX && !inP;
+        qx = gx + ms_bx[v] * m * cs; qy = gy + ms_by[v] * n * cs;
+        near = (sqr(mx - qx) + sqr(my - qy) <= sqr(8 * rs));
+        (uix_click1 && (inM || near) && !(uix_mcap & 2)) ? (
+            (mouse_cap & 16) ? (
+                ms_att[v] = !ms_att[v]; // (Alt + clic : held / attached again)
+            ) : (!ms_att[v] && near) ? (
+                sb_bd[j] = 1; sb_dz[j] = 0; // (held : its cross dragged, not a number under it)
+            ) : inM ? (
+                sb_Toggle(v, 1); // (down / up, with Attack and Release)
+            );
+            ui_GFXdoNow |= 4;
+        );
+        (uix_click2 && inM && !(mouse_cap & 8)) ? (sb_Toggle(v, 0); ui_GFXdoNow |= 4;); // (at once)
+        (sb_bd[j] > 0) ? (
+            (uix_mcap & 1) ? (ms_bx[v] = max(-ex, min(1 + ex, u)); ms_by[v] = max(-ey, min(1 + ey, q)); ui_cursor_drag(8);) : (sb_bd[j] = 0);
+        ) : (ms_att[v] && inB && (sb_dz[j] === 0) && (sb_xd[j] === 0)) ? (
+            ms_bx[v] = max(-ex, min(1 + ex, u)); ms_by[v] = max(-ey, min(1 + ey, q)); // (the brush follows the mouse)
+        );
+        // the wheel : Spread (Shift : Power)
+        ((inM || inB) && (wheel != 0)) ? (
+            (mouse_cap & 8) ? ms_SSet(e, ms_sPower, max(-1, min(1, ms_S(e, ms_sPower) + wheel / 1200))) :
+                ms_SSet(e, ms_sSpread, max(0.1, min(10, ms_S(e, ms_sSpread) * exp(wheel / 1000))));
+            used = 1; ui_GFXdoNow |= 4;
+        );
+    );
+    used;
 );
 
 // The drawing of the view v : the matrix, the numbers of its rows and of its columns, the row and the column under the
-// mouse, a number dragged, the line of the texts under the matrix
-function sb_Draw(v, x, y, w, h) local(j, vw, e, gx, gy, cs, n, m, th, lw, lh, lt, tr, pa, pb, i, k, st, tw, th2, a, dz, xx, yy)
+// mouse, a number dragged, the line of the texts under the matrix ; (step 2) the values of the cells, the cells under the
+// brush, the brush, the surface D
+function sb_Draw(v, x, y, w, h) local(j, vw, e, gx, gy, cs, n, m, th, lw, lh, lt, tr, pa, pb, i, k, st, tw, th2, a, dz, base, play, rr, cc, L)
 (
     j = v - SB_V0; vw = ms_vw + v * MS_VS; e = vw[ms_vE];
     gx = sb_gx[j]; gy = sb_gy[j]; cs = sb_cs[j]; n = sb_nr[j]; m = sb_nc[j]; th = sb_th[j]; lw = sb_lw[j]; lh = sb_lh[j];
-    pa = sb_PermIn(e); pb = sb_PermOut(e);
-    uix_jbg_color(); lt = (0.299 * uix_jbg_r + 0.587 * uix_jbg_g + 0.114 * uix_jbg_b) > 0.5;
+    pa = sb_PermIn(e); pb = sb_PermOut(e); base = j * SB_NCELL; play = vw[ms_vMode];
+    uix_jbg_color(); ms_bgr = uix_jbg_r; ms_bgg = uix_jbg_g; ms_bgb = uix_jbg_b;
+    lt = (0.299 * ms_bgr + 0.587 * ms_bgg + 0.114 * ms_bgb) > 0.5; ms_hlt = lt;
+    ms_vx = x; ms_vy = y; ms_vrw = w; ms_vrh = h; // (the lines of the brush drawn inside the view, ms_Line)
     tr = lt ? 0.12 : 0.9; // (the texts, the lines)
     dz = sb_dz[j];
-    // the matrix : its background, the row and the column under the mouse (or the rank of a number dragged), the lines
+    // the matrix : its background, (step 2) the cells under the brush (Play), the values of the cells
     gfx_set(lt ? 0 : 1, lt ? 0 : 1, lt ? 0 : 1, 0.04); gfx_rect(gx, gy, m * cs, n * cs);
+    play ? (
+        i = 0;
+        loop(sb_fn[j],
+            k = sb_fl[base + i]; rr = k >> 7; cc = k & 127;
+            ((rr < n) && (cc < m)) ? (ms_HaloSet(v, 0.06 + 0.22 * sb_tg[base + k]); gfx_rect(gx + cc * cs, gy + rr * cs, cs, cs););
+            i += 1;
+        );
+    );
+    L = sb_lc[j] ? sb_l1 : sb_l0; // (the current list of the cells active : see sb_Step)
+    i = 0;
+    loop(sb_ln[j],
+        k = L[base + i]; rr = k >> 7; cc = k & 127; a = sb_va[base + k];
+        ((a > 0) && (rr < n) && (cc < m)) ? (sb_ValCol(lt, 0.12 + 0.83 * a); gfx_rect(gx + cc * cs, gy + rr * cs, cs, cs););
+        i += 1;
+    );
+    // the row and the column under the mouse (or the ranks of a number dragged)
     gfx_set(lt ? 0.1 : 0.95, lt ? 0.35 : 0.85, lt ? 0.75 : 0.4, 0.16);
-    ((dz === 0) && (sb_hr[j] >= 0)) ? gfx_rect(gx, gy + sb_hr[j] * cs, m * cs, cs);
-    ((dz === 0) && (sb_hc[j] >= 0)) ? gfx_rect(gx + sb_hc[j] * cs, gy, cs, n * cs);
+    ((dz === 0) && (sb_hr[j] >= 0) && !play) ? gfx_rect(gx, gy + sb_hr[j] * cs, m * cs, cs);
+    ((dz === 0) && (sb_hc[j] >= 0) && !play) ? gfx_rect(gx + sb_hc[j] * cs, gy, cs, n * cs);
     (dz === 1) ? (gfx_rect(gx - lw, gy + sb_di[j] * cs, lw + m * cs, cs); (sb_dt[j] >= 0) ? gfx_rect(gx - lw, gy + sb_dt[j] * cs, lw + m * cs, cs););
     (dz === 2) ? (gfx_rect(gx + sb_di[j] * cs, gy - lh, cs, lh + n * cs); (sb_dt[j] >= 0) ? gfx_rect(gx + sb_dt[j] * cs, gy - lh, cs, lh + n * cs););
+    // the lines
     (cs >= 4) ? (
         i = 0;
         loop(n + 1,
@@ -476,6 +1078,8 @@ function sb_Draw(v, x, y, w, h) local(j, vw, e, gx, gy, cs, n, m, th, lw, lh, lt
         );
         i += 1;
     );
+    // (step 2) the brush (Play)
+    play ? (sb_Brush(v, e, n, m); sb_DrawBrush(v, e, gx, gy, cs););
     // the line of the texts
     (dz === 1) ? (
         ((sb_dt[j] >= 0) && (sb_dt[j] !== sb_di[j])) ? sprintf(#sb_lb, "Rows %d and %d : the inputs %d and %d exchanged when released", sb_di[j] + 1, sb_dt[j] + 1, pa[sb_di[j]], pa[sb_dt[j]]) :
@@ -485,24 +1089,28 @@ function sb_Draw(v, x, y, w, h) local(j, vw, e, gx, gy, cs, n, m, th, lw, lh, lt
             sprintf(#sb_lb, "Column %d (output %d) : drop it onto another column", sb_di[j] + 1, pb[sb_di[j]]);
     ) : ((sb_hr[j] >= 0) && (sb_hc[j] >= 0)) ? (
         sprintf(#sb_lb, "Row %d, column %d : input %d -> output %d", sb_hr[j] + 1, sb_hc[j] + 1, pa[sb_hr[j]], pb[sb_hc[j]]);
+        (sb_va[base + sb_hr[j] * SB_NMAX + sb_hc[j]] > 0) ? (sprintf(#sb_t2, " : %.2f", sb_va[base + sb_hr[j] * SB_NMAX + sb_hc[j]]); strcat(#sb_lb, #sb_t2););
     ) : (sb_hr[j] >= 0) ? (
         sprintf(#sb_lb, "Row %d : input %d (drag : exchange ; right clic : the permutation A)", sb_hr[j] + 1, pa[sb_hr[j]]);
     ) : (sb_hc[j] >= 0) ? (
         sprintf(#sb_lb, "Column %d : output %d (drag : exchange ; right clic : the permutation B)", sb_hc[j] + 1, pb[sb_hc[j]]);
     ) : (
-        sprintf(#sb_lb, "%d inputs x %d outputs", n, m);
+        sprintf(#sb_lb, play ? "%d inputs x %d outputs ; clic : the brush down / up (right : at once) ; Alt + clic : held" :
+            "%d inputs x %d outputs", n, m);
     );
     gfx_set(tr, tr, tr, 0.85);
     gfx_measurestr(#sb_lb, tw, th2);
     gfx_x = max(x + 2, floor(gx + (m * cs - tw) / 2)); gfx_y = gy + n * cs + 4;
     gfx_drawstr(#sb_lb);
+    // (step 2) the surface D
+    sb_DrawD(v, e, lt, tr);
 );
 
 // The module "Sound Brush A" ... "D" (k : 0 ... 3 ; the view SB_V0 + k)
-function show_SoundBrush_Pad(blockId, k) local(v, vw, e, b, s, h1, hv, hneed, zzmi, zz, nl, x, y, w, h)
+function show_SoundBrush_Pad(blockId, k) local(v, vw, e, b, s, h1, hv, hneed, zzmi, zz, nl, x, y, w, h, i, j)
 (
     sb_Prompted();
-    v = SB_V0 + k; vw = ms_vw + v * MS_VS; e = vw[ms_vE];
+    v = SB_V0 + k; j = k; vw = ms_vw + v * MS_VS; e = vw[ms_vE];
     ((e < SB_E0) || (e >= SB_E0 + SB_NLIB)) ? (vw[ms_vE] = e = SB_E0 + k); // (a view of a Sound Brush shows a Sound Brush)
     b = ms_E(e); s = b + ms_eSet;
     nl = ui_jpad_fit(pad_SBV, ui_jpad_modw(3), SB_PSIZ); // (2026-11-30 : the pads fit the width)
@@ -539,15 +1147,31 @@ function show_SoundBrush_Pad(blockId, k) local(v, vw, e, b, s, h1, hv, hneed, zz
                 sb_PermLabel(e, 1, pad_SBV_Labs[5]);
                 sprintf(pad_SBV_Labs[6], "Projector %d", s[ms_sProj]);
                 strcpy(pad_SBV_Labs[7], "Actions");
-                pad_SBV_Colrs[0] = pad_SBV_Colrs[1] = pad_SBV_Colrs[2] = pad_SBV_Colrs[3] = Col_P1;
-                pad_SBV_Colrs[4] = pad_SBV_Colrs[5] = pad_SBV_Colrs[7] = Col_P1;
-                pad_SBV_Colrs[6] = Col_P1;
+                // (step 2) line 2 : the brush ; line 3 : the sound
+                i = 8; loop(7, sb_VFmt(i, sb_VGet(e, i), pad_SBV_Labs[i]); i += 1;);
+                strcpy(pad_SBV_Labs[15], ms_att[v] ? "Brush : mouse" : "Brush : held");
+                sb_VFmt(16, sb_VGet(e, 16), pad_SBV_Labs[16]);
+                strcpy(pad_SBV_Labs[17], sb_Cf(e, sb_cLaw) ? "Law : power" : "Law : raw");
+                sb_VFmt(18, sb_VGet(e, 18), pad_SBV_Labs[18]);
+                sb_VFmt(19, sb_VGet(e, 19), pad_SBV_Labs[19]);
+                sb_VFmt(20, sb_VGet(e, 20), pad_SBV_Labs[20]);
+                strcpy(pad_SBV_Labs[21], sb_down[j] ? (sb_busy[j] ? "Down : rising" : "Down") : (sb_busy[j] && (sb_ln[j] > 0)) ? "Up : falling" : "Up");
+                (ms_ownp[v] > 0) ? (sprintf(#sb_t3, " : P%d", ms_ownp[v]); strcat(pad_SBV_Labs[21], #sb_t3);); // (step 3)
+                strcpy(pad_SBV_Labs[22], sb_pz[j] ? "Paused : rotation" : "Pause");
+                strcpy(pad_SBV_Labs[23], "Clear");
+                i = 0; loop(SB_PSIZ, pad_SBV_Colrs[i] = Col_P1; i += 1;);
+                pad_SBV_Colrs[21] = vw[ms_vMode] ? Col_P1 : Col_Inactive; // (Edit : the brush does not paint)
                 // the roles (GUI rubric) : the Sound Brush (Navigation), the mode (Choice : Play lit), Rows, Cols (Value), A, B
-                // (Action : their menus), the projector (Choice), Actions (Action)
-                ui_jpad_roles_set(pad_SBV, 0, "ncvvaaca");
+                // (Action : their menus), the projector (Choice), Actions (Action) ; line 2 : Spread ... Angle (Value), the
+                // brush on the mouse or held (Choice) ; line 3 : Volume (Value), Law (Choice), Latency, Attack, Release (Value),
+                // the state, Pause (Choice), Clear (Action)
+                ui_jpad_roles_set(pad_SBV, 0, "ncvvaacavvvvvvvcvcvvvcca");
                 d3_Pad_Modes(pad_SBV, pad_SBV_Labs, pad_SBV_Colrs, SB_PSIZ);
                 ui_jpad_mark(pad_SBV, 1, vw[ms_vMode], 0);
                 ui_jpad_mark(pad_SBV, 6, ms_ownp[v] > 0, 0); // (the projector driven : lit, from step 3)
+                ui_jpad_mark(pad_SBV, 15, !ms_att[v], 0); // (held : lit)
+                ui_jpad_mark(pad_SBV, 21, sb_down[j], !vw[ms_vMode]); // (down : lit)
+                ui_jpad_mark(pad_SBV, 22, sb_pz[j], 0); // (paused : lit)
                 zz = control_jpad(pad_SBV, nl, ui_jfit_nc, 3);
                 (zz > 0) ? (
                     ui_GFXdoNow |= 4;
@@ -557,21 +1181,31 @@ function show_SoundBrush_Pad(blockId, k) local(v, vw, e, b, s, h1, hv, hneed, zz
             // the view
             ui_pad(2, 3, 2, 2);
             x = ui_left_retina(); y = ui_top_retina(); w = ui_width_retina(); h = ui_height_retina(); // (screen pixels)
-            sb_Mouse(v, x, y, w, h);
+            sb_Mouse(v, x, y, w, h, uix_scroll_y) ? (uix_scroll_y = 0);
+            // (step 2) values moving, a brush that turns : drawn at each run (see must_do_gfx)
+            (sb_busy[j] || (vw[ms_vMode] && (ms_S(e, ms_sRot) !== 0) && !sb_pz[j])) ? (uix_janim = 1);
             sb_Draw(v, x, y, w, h);
         ui_pop();
     );
 );
 
 // At each run of @gfx (even when the window is closed : see ms_Frame) : the permutations of the entries shown made of the
-// size of their matrix (their rows, their columns may change with the inputs and the outputs used)
-function sb_Frame() local(v, e)
+// size of their matrix (their rows, their columns may change with the inputs and the outputs used) ; (step 2) the entries
+// saved before the brush (sb_Upgrade), the values of the cells (sb_Step)
+function sb_Frame() local(v, e, p)
 (
     v = SB_V0;
     loop(SB_NV,
         e = ms_VGet(v, ms_vE);
         ((e >= SB_E0) && (e < SB_E0 + SB_NLIB)) ? (
+            sb_Upgrade(e);
             sb_PermFix(sb_PermIn(e), sb_Rows(e)); sb_PermFix(sb_PermOut(e), sb_Cols(e));
+            sb_Step(v);
+            // (step 3) the projector : released when the view leaves Play or drives another one (its configuration loaded
+            // again ; the brush up, the values emptied) ; else the matrix published
+            p = ms_ownp[v];
+            ((p > 0) && (!ms_VGet(v, ms_vMode) || (ms_S(e, ms_sProj) !== p))) ? (ms_Release(v); sb_down[v - SB_V0] = 0; p = 0;);
+            (p > 0) ? sb_Publish(v, e, p);
         );
         v += 1;
     );
