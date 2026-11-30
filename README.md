@@ -76,12 +76,13 @@ A first tutorial, a complete project with about 1 GB of samples, is available at
 
 ## Documentation
 
-The manuals are in [`CMGS-docs/`](CMGS-docs/) and are written in French (the `.fodt` files are their LibreOffice
-sources).
+The manuals are in [`CMGS-docs/`](CMGS-docs/) and are written in French, except `CMGS-Manuel-EN.pdf`, the English
+version of the general manual (the `.fodt` files are their LibreOffice sources).
 
 | File | Contents |
 |---|---|
 | `CMGS-Manuel.pdf` | General manual: what CMGS is, installation, the common user interface, the mSL language (with a programming course), the list of all the error codes |
+| `CMGS-Manuel-EN.pdf` | The general manual in English |
 | `GameMaster-Manuel.pdf` | The Game Master (what is specific to it; the rest is in the general manual) |
 | `GameMaster-Doc-1.7.8.pdf` | The former complete manual of the Game Master (version 1.7.8, 2024) |
 | `GM-Commandes.pdf` | Commands of the Game Master |
@@ -191,12 +192,13 @@ Un premier tutoriel, un projet complet avec environ 1 Go d'échantillons, est di
 
 ## Documentation
 
-Les manuels se trouvent dans [`CMGS-docs/`](CMGS-docs/) et sont écrits en français (les fichiers `.fodt` en sont les
-sources LibreOffice).
+Les manuels se trouvent dans [`CMGS-docs/`](CMGS-docs/) et sont écrits en français, sauf `CMGS-Manuel-EN.pdf`, la
+version anglaise du manuel général (les fichiers `.fodt` en sont les sources LibreOffice).
 
 | Fichier | Contenu |
 |---|---|
 | `CMGS-Manuel.pdf` | Manuel général : présentation de CMGS, installation, l'interface commune, le langage mSL (avec une initiation à la programmation), la liste de tous les codes d'erreur |
+| `CMGS-Manuel-EN.pdf` | Le manuel général en anglais |
 | `GameMaster-Manuel.pdf` | Le Game Master (ce qui lui est propre ; le reste est dans le manuel général) |
 | `GameMaster-Doc-1.7.8.pdf` | L'ancien manuel complet du Game Master (version 1.7.8, 2024) |
 | `GM-Commandes.pdf` | Les commandes du Game Master |
