@@ -1,0 +1,604 @@
+/*
+    Espaces-SoundBrush.jsfx-inc  (2026-11-30)
+
+    ====================================== The Sound Brushes ======================================
+
+    The design : CMGS-Internals, chapter "La Sound Brush d'Espaces (projet)" (its source :
+    CMGS-aux/tools/md2odt/CMGS-Internals-ch-soundbrush.md ; the drawing of J.-J. Girardot : JJG-SoundBrush.png). A Sound
+    Brush : a matrix of diffusion, N inputs (its rows) x P outputs (its columns), up to 128 x 128, painted by a brush : each
+    cell under the brush takes a value, which falls back to 0 when the brush leaves it (Attack, Release) ; the value of the
+    cell (r, c) is the gain of the input A[r] to the output B[c] (A, B : two permutations) ; the matrix becomes, as that of a
+    MetaSurface, the target of a projector.
+
+    The engine of the MetaSurfaces (Espaces-MetaSurface) : the views "Sound Brush A" ... "D" are its views SB_V0 ... (4 ...
+    7), their entries SB1 ... SB32 its entries SB_E0 ... (32 ... 63) ; the brush, the trajectories, the recording, the
+    modulators, the projector driven, the save of the entries and of the views ('msf3') are shared. An entry of a Sound
+    Brush has no configuration : its own settings are in the place of the configurations of its entry (ms_eCf + sb_c...).
+    Its permutations : sb_pa, sb_pb (SB_NMAX values for each entry : a permutation of 1 ... SB_NMAX whose first values, as
+    many as the rows or the columns, are a permutation of 1 ... n ; sb_PermFix keeps them so) ; the permutations saved
+    under a name, common to all the Sound Brushes : sb_pl (SB_NPL of them).
+
+    Step 1 (this file, 2026-11-30) : the modules "Sound Brush A" ... "D" (their library, their mode Edit / Play : no effect
+    yet), the matrix drawn (its size : the inputs and the outputs used by Espaces, channelsinp, channelsout, or fixed from 1
+    to 128 : the cells Rows, Cols), the numbers of its rows (A, at the left) and of its columns (B, at the top) ; the
+    permutations : a number dragged onto another, the two exchanged ; right clic on the numbers (or the cells A, B), their
+    menu : the identity, at random, reversed, turned by one, saved under a name, a saved one taken, a saved one removed ; the
+    line 1 of the pad (the Sound Brush shown, the mode, Rows, Cols, A, B, the projector, Actions). No brush, no sound yet.
+
+    Saved with the project : the entries and the views with those of the MetaSurfaces (ms_Serialize, 'msf3') ; the
+    permutations : sb_Serialize, record 'sbr1' (the last record of @serialize).
+    Included in @init after Espaces-MetaSurface (ms_E, ms_S, ms_Name, ms_SetName, prv_Menu, prv_MenuEnd) ; functions only,
+    except the data below.
+*/
+
+SB_V0 = MS_NVM;             // the first view of the Sound Brushes (4)
+SB_NV = MS_NV - MS_NVM;     // their views (4)
+SB_E0 = MS_NLIB;            // their first entry in the library (32 : SB1)
+SB_NLIB = MS_NE - MS_NLIB;  // their entries (32)
+SB_NMAX = 128;              // the rows, the columns at most
+// their own settings, in the place of the configurations of their entries (ms_eCf + k) : the rows and the columns (0 : the
+// inputs, the outputs used by Espaces), the law of the gains (step 3), the width and the height of the brush (step 2, in
+// cells), the kind of each permutation (for the label of its cell : 0 the identity, 1 changed, 2 at random, 3 reversed, 4
+// turned, SB_PKS + k the saved permutation k)
+sb_cRows = 0; sb_cCols = 1; sb_cLaw = 2; sb_cW = 3; sb_cH = 4; sb_cAK = 5; sb_cBK = 6;
+SB_PKS = 100;
+// the permutations of each entry (A : the inputs, the rows ; B : the outputs, the columns)
+sb_pa = make_array(SB_NLIB * SB_NMAX); sb_pb = make_array(SB_NLIB * SB_NMAX);
+// the saved permutations : [used, n, name (MS_NMLEN codes, 0 at the end), n values]
+SB_NPL = 64; SB_PLS = 2 + MS_NMLEN + SB_NMAX;
+sb_pl = make_array(SB_NPL * SB_PLS);
+sb_mk = make_array(SB_NMAX + 1); sb_tp = make_array(SB_NMAX); // (work : the values seen, a permutation built)
+sb_plm = make_array(SB_NPL); // (the menus : the saved permutations listed)
+// the sizes proposed for Rows and Cols (0 : those used by Espaces)
+SB_NSZ = 18;
+sb_szv = make_array(SB_NSZ);
+i__k = 0; loop(SB_NSZ, sb_szv[i__k] = (i__k === 0) ? 0 : (i__k === 1) ? 1 : (i__k === 2) ? 2 : (i__k === 3) ? 4 : (i__k === 4) ? 6 :
+    (i__k === 5) ? 8 : (i__k === 6) ? 10 : (i__k === 7) ? 12 : (i__k === 8) ? 16 : (i__k === 9) ? 20 : (i__k === 10) ? 24 :
+    (i__k === 11) ? 32 : (i__k === 12) ? 40 : (i__k === 13) ? 48 : (i__k === 14) ? 64 : (i__k === 15) ? 80 : (i__k === 16) ? 96 : 128;
+    i__k += 1;);
+// the matrix in each view (screen pixels : its top left corner, the size of a cell, the rows, the columns ; the room of the
+// numbers at its left and at its top, the height of a text)
+sb_gx = make_array(SB_NV); sb_gy = make_array(SB_NV); sb_cs = make_array(SB_NV); sb_nr = make_array(SB_NV);
+sb_nc = make_array(SB_NV); sb_lw = make_array(SB_NV); sb_lh = make_array(SB_NV); sb_th = make_array(SB_NV);
+// the mouse in each view : the row and the column under it (-1 : none), its zone (0 none, 1 the numbers of the rows, 2 those
+// of the columns, 3 the matrix) ; a number dragged (sb_dz : 0 none, 1 a row, 2 a column ; sb_di : its rank ; sb_dt : the
+// rank under the mouse) ; the frame where the view was drawn
+sb_hr = make_array(SB_NV); sb_hc = make_array(SB_NV); sb_hz = make_array(SB_NV);
+sb_dz = make_array(SB_NV); sb_di = make_array(SB_NV); sb_dt = make_array(SB_NV); sb_seen = make_array(SB_NV);
+sb_pend = 0; sb_pq = 0;     // a name asked (the view + 1 ; 1 the name of the Sound Brush, 2 save A, 3 save B)
+
+// The rank of the entry e among the Sound Brushes (0 ... SB_NLIB - 1) ; its permutations
+function sb_Rk(e) ( max(0, min(SB_NLIB - 1, (e|0) - SB_E0)); );
+function sb_PermIn(e) ( sb_pa + sb_Rk(e) * SB_NMAX; );
+function sb_PermOut(e) ( sb_pb + sb_Rk(e) * SB_NMAX; );
+// Its own settings (in the place of its configurations)
+function sb_Cf(e, k) local(b) ( b = ms_E(e); b[ms_eCf + k]; );
+function sb_CfSet(e, k, x) local(b) ( b = ms_E(e); b[ms_eCf + k] = x; b[ms_eUsed] = 1; ms_seq[e] += 1; );
+// Its rows (the inputs) and its columns (the outputs) : fixed, or those used by Espaces
+function sb_Rows(e) local(k) ( k = sb_Cf(e, sb_cRows); max(1, min(SB_NMAX, (k > 0) ? k : channelsinp)); );
+function sb_Cols(e) local(k) ( k = sb_Cf(e, sb_cCols); max(1, min(SB_NMAX, (k > 0) ? k : channelsout)); );
+
+// The permutation p : the identity ; its first n values made a permutation of 1 ... n (those in 1 ... n kept in their order,
+// the missing ones after them, ascending ; then n + 1 ... SB_NMAX)
+function sb_PermIdent(p) local(i) ( i = 0; loop(SB_NMAX, p[i] = i + 1; i += 1;); );
+function sb_PermFix(p, n) local(i, j, c)
+(
+    memset(sb_mk, 0, SB_NMAX + 1); j = 0; i = 0;
+    loop(n, c = p[i]|0; ((c >= 1) && (c <= n) && !sb_mk[c]) ? (sb_mk[c] = 1; sb_tp[j] = c; j += 1;); i += 1;);
+    i = n; loop(SB_NMAX - n, c = p[i]|0; ((c >= 1) && (c <= n) && !sb_mk[c]) ? (sb_mk[c] = 1; sb_tp[j] = c; j += 1;); i += 1;);
+    c = 1; loop(n, !sb_mk[c] ? (sb_tp[j] = c; j += 1;); c += 1;);
+    c = n + 1; loop(SB_NMAX - n, sb_tp[j] = c; j += 1; c += 1;);
+    i = 0; j = 0; loop(SB_NMAX, (p[i] !== sb_tp[i]) ? (j = 1); i += 1;);
+    j ? memcpy(p, sb_tp, SB_NMAX);
+    j;
+);
+function sb_IsIdent(p, n) local(i, r) ( r = 1; i = 0; loop(n, (p[i] !== i + 1) ? (r = 0); i += 1;); r; );
+// at random (Fisher - Yates), reversed, turned by one (the first one at the end) : the first n values
+function sb_PermRand(p, n) local(i, j, t) ( i = n - 1; while (i > 0) (j = floor(rand(i + 1)); t = p[i]; p[i] = p[j]; p[j] = t; i -= 1;); );
+function sb_PermRev(p, n) local(i, t) ( i = 0; loop(floor(n / 2), t = p[i]; p[i] = p[n - 1 - i]; p[n - 1 - i] = t; i += 1;); );
+function sb_PermTurn(p, n) local(t) ( (n > 1) ? (t = p[0]; memcpy(p, p + 1, n - 1); p[n - 1] = t;); );
+
+// The saved permutation k : its block, its name into s (returns s)
+function sb_PlB(k) ( sb_pl + max(0, min(SB_NPL - 1, k|0)) * SB_PLS; );
+function sb_PlName(k, s) local(b, i, c)
+(
+    strcpy(s, ""); b = sb_PlB(k) + 2; i = 0;
+    while ((i < MS_NMLEN) && ((c = b[i]) > 0)) (sprintf(#sb_ch, "%c", c); strcat(s, #sb_ch); i += 1;);
+    s;
+);
+// The first n values of p saved under the name s (a permutation of that name : replaced ; else the first free place) :
+// its number, or -1 (full)
+function sb_PlSave(p, n, s) local(k, f, b, i, l, c)
+(
+    f = -1; k = 0;
+    loop(SB_NPL,
+        b = sb_PlB(k);
+        (f < 0) ? (
+            (b[0] && (strcmp(sb_PlName(k, #sb_t1), s) === 0)) ? (f = k);
+        );
+        k += 1;
+    );
+    k = 0; while ((f < 0) && (k < SB_NPL)) (b = sb_PlB(k); !b[0] ? (f = k); k += 1;);
+    (f >= 0) ? (
+        b = sb_PlB(f); memset(b, 0, SB_PLS);
+        b[0] = 1; b[1] = n;
+        l = min(MS_NMLEN - 1, strlen(s)); i = 0;
+        loop(l, c = str_getchar(s, i, 'cu'); b[2 + i] = (c === '"') ? 39 : (c === '|') ? '/' : (c < 32) ? 32 : c; i += 1;);
+        memcpy(b + 2 + MS_NMLEN, p, n);
+    );
+    f;
+);
+// The saved permutation k into p (its values ; a matrix of another size : sb_PermFix)
+function sb_PlLoad(k, p, n) local(b, m)
+(
+    b = sb_PlB(k);
+    b[0] ? (
+        m = max(1, min(SB_NMAX, b[1]));
+        sb_PermIdent(p); memcpy(p, b + 2 + MS_NMLEN, m);
+        sb_PermFix(p, n);
+    );
+);
+
+// The settings of the entry e of a Sound Brush at their defaults : those of the engine (ms_SetDefaults), then its own ones
+// (the inputs and the outputs used, the law raw, a brush of 1 x 1 cell, the identities)
+function sb_SetDefaults(e) local(b)
+(
+    ms_SetDefaults(e);
+    b = ms_E(e) + ms_eCf;
+    memset(b, 0, 4 * MS_MAXC);
+    b[sb_cW] = 1; b[sb_cH] = 1;
+    sb_PermIdent(sb_PermIn(e)); sb_PermIdent(sb_PermOut(e));
+    ms_seq[e] += 1;
+);
+function sb_Clear(e) local(b)
+(
+    b = ms_E(e); memset(b, 0, MS_ES);
+    sb_SetDefaults(e);
+);
+function sb_Init() local(e)
+(
+    e = SB_E0; loop(SB_NLIB, sb_Clear(e); e += 1;);
+    memset(sb_pl, 0, SB_NPL * SB_PLS);
+);
+sb_Init();
+
+// "SB3", "SB3 : name" into s ; returns s
+function sb_Label(e, s)
+(
+    sprintf(s, "SB%d", e - SB_E0 + 1);
+    (strlen(ms_Name(e, #sb_nm)) > 0) ? (strcat(s, " : "); strcat(s, #sb_nm););
+    s;
+);
+// The menu of the library (the entry cur checked) : the entry chosen, or -1
+function sb_LibMenu(ttl, cur) local(e, m)
+(
+    strcpy(#sb_mnu, ttl);
+    e = SB_E0;
+    loop(SB_NLIB,
+        sb_Label(e, #sb_t2);
+        sprintf(#sb_it, "|%s%s", (e === cur) ? "!" : "", #sb_t2);
+        strcat(#sb_mnu, #sb_it);
+        e += 1;
+    );
+    gfx_x = mouse_x; gfx_y = mouse_y;
+    m = gfx_showmenu(#sb_mnu);
+    prv_MenuEnd(m > 0);
+    (m >= 2) ? SB_E0 + m - 2 : -1;
+);
+// The label of a permutation (which : 0 A, 1 B) of the entry e into s
+function sb_PermLabel(e, which, s) local(p, n, k)
+(
+    p = which ? sb_PermOut(e) : sb_PermIn(e); n = which ? sb_Cols(e) : sb_Rows(e);
+    k = sb_Cf(e, which ? sb_cBK : sb_cAK);
+    sb_IsIdent(p, n) ? strcpy(#sb_t3, "identity") :
+    (k >= SB_PKS) ? (sb_PlName(k - SB_PKS, #sb_t3); (strlen(#sb_t3) === 0) ? strcpy(#sb_t3, "changed");) :
+    (k === 2) ? strcpy(#sb_t3, "random") : (k === 3) ? strcpy(#sb_t3, "reversed") : (k === 4) ? strcpy(#sb_t3, "turned") :
+        strcpy(#sb_t3, "changed");
+    sprintf(s, "%s : %s", which ? "B" : "A", #sb_t3);
+);
+
+// A name asked by the view v (q : 1 the name of the Sound Brush, 2 the permutation A saved, 3 B) ; its answer
+function sb_Prompt(v, q)
+(
+    sb_pend = v + 1; sb_pq = q;
+    (q === 1) ? ms_Name(ms_VGet(v, ms_vE), #sb_prm) : strcpy(#sb_prm, "");
+    ui_screen_open("control.prompt");
+    ui_screen_arg(0, #sb_prm);
+    ui_screen_arg(1, (q === 1) ? "The name of the Sound Brush" : "The name of the permutation");
+);
+function sb_Prompted() local(v, e, k, w)
+(
+    ((sb_pend > 0) && !(ui_screen() == "control.prompt")) ? (
+        v = sb_pend - 1; e = ms_VGet(v, ms_vE);
+        (sb_pq === 1) ? ms_SetName(e, #sb_prm) : (strlen(#sb_prm) > 0) ? (
+            w = (sb_pq === 3);
+            k = sb_PlSave(w ? sb_PermOut(e) : sb_PermIn(e), w ? sb_Cols(e) : sb_Rows(e), #sb_prm);
+            (k >= 0) ? sb_CfSet(e, w ? sb_cBK : sb_cAK, SB_PKS + k) : (
+                sprintf(#sb_msg, "Sound Brush : %d permutations saved already, none more", SB_NPL); mSL_log(SysLogBox, #sb_msg);
+            );
+        );
+        sb_pend = 0;
+    );
+);
+
+// The menu of a permutation of the view v (which : 0 A, the inputs ; 1 B, the outputs)
+function sb_PermMenu(v, e, which) local(p, n, cnt, k, b, i, m, ks)
+(
+    p = which ? sb_PermOut(e) : sb_PermIn(e); n = which ? sb_Cols(e) : sb_Rows(e); ks = which ? sb_cBK : sb_cAK;
+    cnt = 0; k = 0; loop(SB_NPL, b = sb_PlB(k); b[0] ? (sb_plm[cnt] = k; cnt += 1;); k += 1;);
+    sprintf(#sb_mnu, "#Permutation %s (the %s : %d)|Identity (1, 2, 3 ...)|At random|Reversed|Turned by one (the first one at the end)||Save as...|>Saved permutations",
+        which ? "B" : "A", which ? "outputs, the columns" : "inputs, the rows", n);
+    (cnt === 0) ? strcat(#sb_mnu, "|<#(none)") : (
+        i = 0;
+        loop(cnt,
+            b = sb_PlB(sb_plm[i]);
+            sprintf(#sb_it, "|%s%s%s  (%d)", (i === cnt - 1) ? "<" : "", (sb_Cf(e, ks) === SB_PKS + sb_plm[i]) ? "!" : "",
+                sb_PlName(sb_plm[i], #sb_t2), b[1]);
+            strcat(#sb_mnu, #sb_it);
+            i += 1;
+        );
+    );
+    strcat(#sb_mnu, "|>Remove a saved permutation");
+    (cnt === 0) ? strcat(#sb_mnu, "|<#(none)") : (
+        i = 0;
+        loop(cnt,
+            sprintf(#sb_it, "|%s%s", (i === cnt - 1) ? "<" : "", sb_PlName(sb_plm[i], #sb_t2));
+            strcat(#sb_mnu, #sb_it);
+            i += 1;
+        );
+    );
+    gfx_x = mouse_x; gfx_y = mouse_y;
+    m = gfx_showmenu(#sb_mnu);
+    prv_MenuEnd(m > 0);
+    (m === 2) ? (sb_PermIdent(p); sb_CfSet(e, ks, 0);) :
+    (m === 3) ? (sb_PermRand(p, n); sb_CfSet(e, ks, 2);) :
+    (m === 4) ? (sb_PermRev(p, n); sb_CfSet(e, ks, 3);) :
+    (m === 5) ? (sb_PermTurn(p, n); sb_CfSet(e, ks, 4);) :
+    (m === 6) ? sb_Prompt(v, which ? 3 : 2) :
+    ((cnt > 0) && (m >= 7) && (m < 7 + cnt)) ? (sb_PlLoad(sb_plm[m - 7], p, n); sb_CfSet(e, ks, SB_PKS + sb_plm[m - 7]);) :
+    ((cnt > 0) && (m >= 7 + cnt) && (m < 7 + 2 * cnt)) ? (
+        k = sb_plm[m - 7 - cnt]; b = sb_PlB(k); memset(b, 0, SB_PLS);
+        // (the Sound Brushes that showed its name : "changed")
+        i = SB_E0; loop(SB_NLIB, (sb_Cf(i, sb_cAK) === SB_PKS + k) ? sb_CfSet(i, sb_cAK, 1); (sb_Cf(i, sb_cBK) === SB_PKS + k) ? sb_CfSet(i, sb_cBK, 1); i += 1;);
+    );
+    ui_GFXdoNow |= 4;
+);
+
+// The value of Rows or Cols (k : sb_cRows, sb_cCols) : the next one of the list (dir 1), the previous one (-1)
+function sb_SizeStep(e, k, dir) local(c, i, r)
+(
+    c = sb_Cf(e, k); r = -1;
+    (dir > 0) ? (
+        i = 0; while ((r < 0) && (i < SB_NSZ)) ((sb_szv[i] > c) ? (r = sb_szv[i]); i += 1;);
+        (r < 0) ? (r = 0);
+    ) : (
+        i = SB_NSZ - 1; while ((r < 0) && (i >= 0)) ((sb_szv[i] < c) ? (r = sb_szv[i]); i -= 1;);
+        (r < 0) ? (r = 128);
+    );
+    sb_CfSet(e, k, r);
+);
+// its menu
+function sb_SizeMenu(e, k) local(c, i, m, n)
+(
+    c = sb_Cf(e, k); n = (k === sb_cRows) ? channelsinp : channelsout;
+    sprintf(#sb_mnu, "#%s|%sAuto : the %s used (%d)", (k === sb_cRows) ? "The rows : the inputs" : "The columns : the outputs",
+        (c === 0) ? "!" : "", (k === sb_cRows) ? "inputs" : "outputs", n);
+    i = 1; loop(SB_NSZ - 1, sprintf(#sb_it, "|%s%d", (c === sb_szv[i]) ? "!" : "", sb_szv[i]); strcat(#sb_mnu, #sb_it); i += 1;);
+    gfx_x = mouse_x; gfx_y = mouse_y;
+    m = gfx_showmenu(#sb_mnu);
+    prv_MenuEnd(m > 0);
+    ((m >= 2) && (m < 2 + SB_NSZ)) ? sb_CfSet(e, k, sb_szv[m - 2]);
+);
+
+// The pad of the views (shared : its labels are set before each drawing) : line 1 the Sound Brush (step 1)
+SB_PSIZ = 8;
+pad_SBV = make_jpad(ui_jpad_ty_act | ui_jpad_mk_labs | ui_jpad_mk_colors, 1, 8, SB_PSIZ);
+ui_jpad_label(pad_SBV, "Sound Brush", 0); // (the assignments of its cells, see mSL_ui_Pads)
+pad_SBV_Labs = pad_SBV + pad_SBV[ui_jpad_labs];
+pad_SBV_Colrs = pad_SBV + pad_SBV[ui_jpad_clrs];
+i__k = 0; loop(SB_PSIZ, pad_SBV_Colrs[i__k] = Col_Inactive; pad_SBV_Labs[i__k] = ""; i__k += 1;);
+
+// A clic on the cell c of the pad of the view v
+function sb_PadCell(v, c, ev) local(vw, e, b, s, rc, sh, m, k)
+(
+    vw = ms_vw + v * MS_VS; e = vw[ms_vE]; b = ms_E(e); s = b + ms_eSet;
+    rc = ev & ui_jpad_ev_rmc; sh = mouse_cap & 8;
+    (c === 0) ? (
+        // the Sound Brush shown : left, the next one (Shift : the previous one) ; right, the menu of the library
+        rc ? (
+            ((m = sb_LibMenu("#The Sound Brush shown", e)) >= 0) ? (vw[ms_vE] = m);
+        ) : (
+            vw[ms_vE] = SB_E0 + (e - SB_E0 + (sh ? SB_NLIB - 1 : 1)) % SB_NLIB;
+        );
+    ) :
+    (c === 1) ? (
+        vw[ms_vMode] = !vw[ms_vMode];
+    ) :
+    ((c === 2) || (c === 3)) ? (
+        // the rows, the columns : left, the next size (Shift : the previous one) ; right, the menu
+        k = (c === 2) ? sb_cRows : sb_cCols;
+        rc ? sb_SizeMenu(e, k) : sb_SizeStep(e, k, sh ? -1 : 1);
+    ) :
+    ((c === 4) || (c === 5)) ? (
+        sb_PermMenu(v, e, c === 5); // (A, B : their menu, both clics)
+    ) :
+    (c === 6) ? (
+        // the projector driven (from step 3)
+        rc ? (
+            strcpy(#sb_t3, ""); k = 1; loop(projucnt, sprintf(#sb_it, (k === 1) ? "P%d" : "|P%d", k); strcat(#sb_t3, #sb_it); k += 1;);
+            ((m = prv_Menu(#sb_t3, projucnt, s[ms_sProj] - 1)) >= 0) ? (s[ms_sProj] = m + 1);
+        ) : (
+            s[ms_sProj] = (sh ? s[ms_sProj] + projucnt - 2 : s[ms_sProj]) % projucnt + 1;
+        );
+        b[ms_eUsed] = 1;
+    ) :
+    (c === 7) ? (
+        // Actions
+        sprintf(#sb_mnu, "#Actions (SB%d)|Rename...|>Duplicate into", e - SB_E0 + 1);
+        k = SB_E0;
+        loop(SB_NLIB,
+            sb_Label(k, #sb_t2);
+            sprintf(#sb_it, "|%s%s%s", (k === SB_E0 + SB_NLIB - 1) ? "<" : "", (k === e) ? "#" : "", #sb_t2);
+            strcat(#sb_mnu, #sb_it);
+            k += 1;
+        );
+        strcat(#sb_mnu, "||Clear (name, settings, permutations)");
+        gfx_x = mouse_x; gfx_y = mouse_y;
+        m = gfx_showmenu(#sb_mnu);
+        prv_MenuEnd(m > 0);
+        (m === 2) ? sb_Prompt(v, 1) :
+        ((m >= 3) && (m < 3 + SB_NLIB)) ? (
+            k = SB_E0 + m - 3;
+            (k !== e) ? (
+                memcpy(ms_E(k), ms_E(e), MS_ES); memcpy(sb_PermIn(k), sb_PermIn(e), SB_NMAX); memcpy(sb_PermOut(k), sb_PermOut(e), SB_NMAX);
+                ms_seq[k] += 1; vw[ms_vE] = k;
+            );
+        ) :
+        (m === 3 + SB_NLIB) ? sb_Clear(e);
+    );
+    ui_GFXdoNow |= 4;
+);
+
+// The matrix of the view v in the rectangle x, y, w, h (screen pixels) : its corner, the size of its cells, the room of the
+// numbers (sb_gx ... ; the cells square, as large as the room allows, the whole centred)
+function sb_Geo(v, e, x, y, w, h) local(j, n, m, tw, th, lw, lh, sh, cs)
+(
+    j = v - SB_V0;
+    n = sb_Rows(e); m = sb_Cols(e);
+    gfx_measurestr("000", tw, th);
+    lw = tw + 8; lh = th + 4; sh = th + 6; // (the numbers of the rows, of the columns ; the line of the texts under the matrix)
+    cs = max(2, floor(min((w - lw - 4) / m, (h - lh - sh - 4) / n)));
+    sb_nr[j] = n; sb_nc[j] = m; sb_cs[j] = cs; sb_lw[j] = lw; sb_lh[j] = lh; sb_th[j] = th;
+    sb_gx[j] = floor(x + (w - lw - m * cs) / 2) + lw;
+    sb_gy[j] = floor(y + (h - sh - lh - n * cs) / 2) + lh;
+);
+
+// The mouse over the view v : the row and the column under it ; a number dragged onto another (the two exchanged) ; right
+// clic on the numbers, the menu of their permutation
+function sb_Mouse(v, x, y, w, h) local(j, vw, e, mx, my, gx, gy, cs, n, m, r, c, inR, inC, inM, p, i, t)
+(
+    j = v - SB_V0; vw = ms_vw + v * MS_VS; e = vw[ms_vE];
+    sb_Geo(v, e, x, y, w, h);
+    gx = sb_gx[j]; gy = sb_gy[j]; cs = sb_cs[j]; n = sb_nr[j]; m = sb_nc[j];
+    mx = mouse_x; my = mouse_y;
+    (sb_seen[j] < gfx_executed - 1) ? (sb_dz[j] = 0); // (a view not drawn in the previous frame : no drag going on)
+    sb_seen[j] = gfx_executed;
+    r = floor((my - gy) / cs); c = floor((mx - gx) / cs);
+    inR = (mx >= gx - sb_lw[j]) && (mx < gx) && (r >= 0) && (r < n);
+    inC = (my >= gy - sb_lh[j]) && (my < gy) && (c >= 0) && (c < m);
+    inM = (mx >= gx) && (mx < gx + m * cs) && (my >= gy) && (my < gy + n * cs);
+    sb_hr[j] = (inR || inM) ? r : -1; sb_hc[j] = (inC || inM) ? c : -1;
+    sb_hz[j] = inR ? 1 : inC ? 2 : inM ? 3 : 0;
+    ((mx >= x) && (my >= y) && (mx < x + w) && (my < y + h)) ? (uix_jmove = 1); // (drawn again when the mouse moves)
+    // a press on a number : its drag
+    (uix_click1 && !(uix_mcap & 2)) ? (
+        inR ? (sb_dz[j] = 1; sb_di[j] = sb_dt[j] = r;) : inC ? (sb_dz[j] = 2; sb_di[j] = sb_dt[j] = c;) : (sb_dz[j] = 0);
+    );
+    (sb_dz[j] > 0) ? (
+        (uix_mcap & 1) ? (
+            sb_dt[j] = (sb_dz[j] === 1) ? (((r >= 0) && (r < n)) ? r : -1) : (((c >= 0) && (c < m)) ? c : -1);
+            ui_GFXdoNow |= 4;
+        ) : (
+            // released : the two numbers exchanged
+            i = sb_di[j]; t = sb_dt[j];
+            ((t >= 0) && (t !== i)) ? (
+                p = (sb_dz[j] === 1) ? sb_PermIn(e) : sb_PermOut(e);
+                r = p[i]; p[i] = p[t]; p[t] = r;
+                sb_CfSet(e, (sb_dz[j] === 1) ? sb_cAK : sb_cBK, 1);
+            );
+            sb_dz[j] = 0; ui_GFXdoNow |= 4;
+        );
+    );
+    // right clic on the numbers : the menu of their permutation (Shift + right : the Studio menu)
+    (uix_click2 && !(mouse_cap & 8)) ? (
+        inR ? sb_PermMenu(v, e, 0) : inC ? sb_PermMenu(v, e, 1);
+    );
+);
+
+// The drawing of the view v : the matrix, the numbers of its rows and of its columns, the row and the column under the
+// mouse, a number dragged, the line of the texts under the matrix
+function sb_Draw(v, x, y, w, h) local(j, vw, e, gx, gy, cs, n, m, th, lw, lh, lt, tr, pa, pb, i, k, st, tw, th2, a, dz, xx, yy)
+(
+    j = v - SB_V0; vw = ms_vw + v * MS_VS; e = vw[ms_vE];
+    gx = sb_gx[j]; gy = sb_gy[j]; cs = sb_cs[j]; n = sb_nr[j]; m = sb_nc[j]; th = sb_th[j]; lw = sb_lw[j]; lh = sb_lh[j];
+    pa = sb_PermIn(e); pb = sb_PermOut(e);
+    uix_jbg_color(); lt = (0.299 * uix_jbg_r + 0.587 * uix_jbg_g + 0.114 * uix_jbg_b) > 0.5;
+    tr = lt ? 0.12 : 0.9; // (the texts, the lines)
+    dz = sb_dz[j];
+    // the matrix : its background, the row and the column under the mouse (or the rank of a number dragged), the lines
+    gfx_set(lt ? 0 : 1, lt ? 0 : 1, lt ? 0 : 1, 0.04); gfx_rect(gx, gy, m * cs, n * cs);
+    gfx_set(lt ? 0.1 : 0.95, lt ? 0.35 : 0.85, lt ? 0.75 : 0.4, 0.16);
+    ((dz === 0) && (sb_hr[j] >= 0)) ? gfx_rect(gx, gy + sb_hr[j] * cs, m * cs, cs);
+    ((dz === 0) && (sb_hc[j] >= 0)) ? gfx_rect(gx + sb_hc[j] * cs, gy, cs, n * cs);
+    (dz === 1) ? (gfx_rect(gx - lw, gy + sb_di[j] * cs, lw + m * cs, cs); (sb_dt[j] >= 0) ? gfx_rect(gx - lw, gy + sb_dt[j] * cs, lw + m * cs, cs););
+    (dz === 2) ? (gfx_rect(gx + sb_di[j] * cs, gy - lh, cs, lh + n * cs); (sb_dt[j] >= 0) ? gfx_rect(gx + sb_dt[j] * cs, gy - lh, cs, lh + n * cs););
+    (cs >= 4) ? (
+        i = 0;
+        loop(n + 1,
+            gfx_set(tr, tr, tr, (((i % 8) === 0) || (i === n)) ? 0.45 : 0.18);
+            gfx_line(gx, gy + i * cs, gx + m * cs, gy + i * cs);
+            i += 1;
+        );
+        i = 0;
+        loop(m + 1,
+            gfx_set(tr, tr, tr, (((i % 8) === 0) || (i === m)) ? 0.45 : 0.18);
+            gfx_line(gx + i * cs, gy, gx + i * cs, gy + n * cs);
+            i += 1;
+        );
+    ) : (
+        gfx_set(tr, tr, tr, 0.45); gfx_rect(gx, gy, m * cs + 1, n * cs + 1, 0);
+    );
+    // the numbers of the rows (A : the inputs) : all of them when they have the room, else one in st (and the one under the
+    // mouse, the ones dragged)
+    st = max(1, ceil((th + 1) / cs));
+    i = 0;
+    loop(n,
+        (((i % st) === 0) || (i === sb_hr[j]) || ((dz === 1) && ((i === sb_di[j]) || (i === sb_dt[j])))) ? (
+            sprintf(#sb_lb, "%d", pa[i]); gfx_measurestr(#sb_lb, tw, th2);
+            a = ((i === sb_hr[j]) || ((dz === 1) && ((i === sb_di[j]) || (i === sb_dt[j])))) ? 1 : 0.75;
+            gfx_set(tr, tr, tr, a);
+            gfx_x = gx - 4 - tw; gfx_y = floor(gy + i * cs + (cs - th2) / 2);
+            gfx_drawstr(#sb_lb);
+        );
+        i += 1;
+    );
+    // the numbers of the columns (B : the outputs)
+    gfx_measurestr("000", tw, th2);
+    st = max(1, ceil((tw + 2) / cs));
+    i = 0;
+    loop(m,
+        (((i % st) === 0) || (i === sb_hc[j]) || ((dz === 2) && ((i === sb_di[j]) || (i === sb_dt[j])))) ? (
+            sprintf(#sb_lb, "%d", pb[i]); gfx_measurestr(#sb_lb, tw, th2);
+            a = ((i === sb_hc[j]) || ((dz === 2) && ((i === sb_di[j]) || (i === sb_dt[j])))) ? 1 : 0.75;
+            gfx_set(tr, tr, tr, a);
+            gfx_x = floor(gx + i * cs + (cs - tw) / 2); gfx_y = gy - lh + 1;
+            gfx_drawstr(#sb_lb);
+        );
+        i += 1;
+    );
+    // the line of the texts
+    (dz === 1) ? (
+        ((sb_dt[j] >= 0) && (sb_dt[j] !== sb_di[j])) ? sprintf(#sb_lb, "Rows %d and %d : the inputs %d and %d exchanged when released", sb_di[j] + 1, sb_dt[j] + 1, pa[sb_di[j]], pa[sb_dt[j]]) :
+            sprintf(#sb_lb, "Row %d (input %d) : drop it onto another row", sb_di[j] + 1, pa[sb_di[j]]);
+    ) : (dz === 2) ? (
+        ((sb_dt[j] >= 0) && (sb_dt[j] !== sb_di[j])) ? sprintf(#sb_lb, "Columns %d and %d : the outputs %d and %d exchanged when released", sb_di[j] + 1, sb_dt[j] + 1, pb[sb_di[j]], pb[sb_dt[j]]) :
+            sprintf(#sb_lb, "Column %d (output %d) : drop it onto another column", sb_di[j] + 1, pb[sb_di[j]]);
+    ) : ((sb_hr[j] >= 0) && (sb_hc[j] >= 0)) ? (
+        sprintf(#sb_lb, "Row %d, column %d : input %d -> output %d", sb_hr[j] + 1, sb_hc[j] + 1, pa[sb_hr[j]], pb[sb_hc[j]]);
+    ) : (sb_hr[j] >= 0) ? (
+        sprintf(#sb_lb, "Row %d : input %d (drag : exchange ; right clic : the permutation A)", sb_hr[j] + 1, pa[sb_hr[j]]);
+    ) : (sb_hc[j] >= 0) ? (
+        sprintf(#sb_lb, "Column %d : output %d (drag : exchange ; right clic : the permutation B)", sb_hc[j] + 1, pb[sb_hc[j]]);
+    ) : (
+        sprintf(#sb_lb, "%d inputs x %d outputs", n, m);
+    );
+    gfx_set(tr, tr, tr, 0.85);
+    gfx_measurestr(#sb_lb, tw, th2);
+    gfx_x = max(x + 2, floor(gx + (m * cs - tw) / 2)); gfx_y = gy + n * cs + 4;
+    gfx_drawstr(#sb_lb);
+);
+
+// The module "Sound Brush A" ... "D" (k : 0 ... 3 ; the view SB_V0 + k)
+function show_SoundBrush_Pad(blockId, k) local(v, vw, e, b, s, h1, hv, hneed, zzmi, zz, nl, x, y, w, h)
+(
+    sb_Prompted();
+    v = SB_V0 + k; vw = ms_vw + v * MS_VS; e = vw[ms_vE];
+    ((e < SB_E0) || (e >= SB_E0 + SB_NLIB)) ? (vw[ms_vE] = e = SB_E0 + k); // (a view of a Sound Brush shows a Sound Brush)
+    b = ms_E(e); s = b + ms_eSet;
+    nl = ui_jpad_fit(pad_SBV, ui_jpad_modw(3), SB_PSIZ); // (2026-11-30 : the pads fit the width)
+    h1 = uix_jpadHeight(nl);
+    // the height of the module : that of the user (ui_jheight), else the matrix takes the room left (160 at least, 0.62 of
+    // the width at most)
+    hv = ui_jheight(blockId, h1 + ui_jd_ctgr + 8 + max(160, min(ui_width() * 0.62, ui_height() - h1 - ui_jd_ctgr - 8)),
+        h1 + ui_jd_ctgr + 8 + 160, ui_height()) - h1 - ui_jd_ctgr - 8;
+    hneed = h1 + hv + ui_jd_ctgr + 8;
+    (ui_height() >= hneed) ? (
+        ui_split_top(hneed);
+            zzmi = ui_hover();
+            keepBlockInfos(blockId);
+            ms_mr[4 * v] = ui_left_retina(); ms_mr[4 * v + 1] = ui_top_retina();
+            ms_mr[4 * v + 2] = ui_width_retina(); ms_mr[4 * v + 3] = ui_height_retina();
+            ms_mf[v] = gfx_executed;
+            (zzmi) ? (
+                ui_push();
+                    ui_color(Col_Frame);
+                    ui_border();
+                ui_pop();
+            );
+            sprintf(#sb_ttl, "Sound Brush %c", 'A' + k);
+            control_group(#sb_ttl);
+            ui_pad(0, ui_cg_pad_top, 0, ui_cg_pad_bottom);
+            ui_split_top(h1);
+                ui_pad(1, 2, 2, 2);
+                mSL_setStrArray(pad_SBV_Labs, SB_PSIZ);
+                sb_Label(e, pad_SBV_Labs[0]);
+                strcpy(pad_SBV_Labs[1], vw[ms_vMode] ? "Play" : "Edit");
+                sb_Cf(e, sb_cRows) ? sprintf(pad_SBV_Labs[2], "Rows %d", sb_Rows(e)) : sprintf(pad_SBV_Labs[2], "Rows : auto %d", sb_Rows(e));
+                sb_Cf(e, sb_cCols) ? sprintf(pad_SBV_Labs[3], "Cols %d", sb_Cols(e)) : sprintf(pad_SBV_Labs[3], "Cols : auto %d", sb_Cols(e));
+                sb_PermLabel(e, 0, pad_SBV_Labs[4]);
+                sb_PermLabel(e, 1, pad_SBV_Labs[5]);
+                sprintf(pad_SBV_Labs[6], "Projector %d", s[ms_sProj]);
+                strcpy(pad_SBV_Labs[7], "Actions");
+                pad_SBV_Colrs[0] = pad_SBV_Colrs[1] = pad_SBV_Colrs[2] = pad_SBV_Colrs[3] = Col_P1;
+                pad_SBV_Colrs[4] = pad_SBV_Colrs[5] = pad_SBV_Colrs[7] = Col_P1;
+                pad_SBV_Colrs[6] = Col_P1;
+                // the roles (GUI rubric) : the Sound Brush (Navigation), the mode (Choice : Play lit), Rows, Cols (Value), A, B
+                // (Action : their menus), the projector (Choice), Actions (Action)
+                ui_jpad_roles_set(pad_SBV, 0, "ncvvaaca");
+                d3_Pad_Modes(pad_SBV, pad_SBV_Labs, pad_SBV_Colrs, SB_PSIZ);
+                ui_jpad_mark(pad_SBV, 1, vw[ms_vMode], 0);
+                ui_jpad_mark(pad_SBV, 6, ms_ownp[v] > 0, 0); // (the projector driven : lit, from step 3)
+                zz = control_jpad(pad_SBV, nl, ui_jfit_nc, 3);
+                (zz > 0) ? (
+                    ui_GFXdoNow |= 4;
+                    (zz & (ui_jpad_ev_lmc | ui_jpad_ev_rmc)) ? sb_PadCell(v, pad_SBV[ui_jpad_last] - 1, zz);
+                );
+            ui_pop();
+            // the view
+            ui_pad(2, 3, 2, 2);
+            x = ui_left_retina(); y = ui_top_retina(); w = ui_width_retina(); h = ui_height_retina(); // (screen pixels)
+            sb_Mouse(v, x, y, w, h);
+            sb_Draw(v, x, y, w, h);
+        ui_pop();
+    );
+);
+
+// At each run of @gfx (even when the window is closed : see ms_Frame) : the permutations of the entries shown made of the
+// size of their matrix (their rows, their columns may change with the inputs and the outputs used)
+function sb_Frame() local(v, e)
+(
+    v = SB_V0;
+    loop(SB_NV,
+        e = ms_VGet(v, ms_vE);
+        ((e >= SB_E0) && (e < SB_E0 + SB_NLIB)) ? (
+            sb_PermFix(sb_PermIn(e), sb_Rows(e)); sb_PermFix(sb_PermOut(e), sb_Cols(e));
+        );
+        v += 1;
+    );
+);
+
+// Save / load with the project : the permutations of the entries, the saved permutations (record 'sbr1' : SB_NLIB, SB_NMAX,
+// SB_NPL * SB_PLS ; the entries and the views : ms_Serialize, 'msf3')
+function sb_Serialize()
+(
+    (file_avail(0) >= 0) ? (
+        // ===LOAD===
+        (file_avail(0) > 0) ? (
+            memset(ser_hdr, 0, 4);
+            load_mem(0, ser_hdr, 4);
+            ((ser_hdr[0] === 'sbr1') && (ser_hdr[1] === SB_NLIB) && (ser_hdr[2] === SB_NMAX) && (ser_hdr[3] === SB_NPL * SB_PLS)) ? (
+                load_mem(0, sb_pa, SB_NLIB * SB_NMAX);
+                load_mem(0, sb_pb, SB_NLIB * SB_NMAX);
+                load_mem(0, sb_pl, SB_NPL * SB_PLS);
+                mSL_log(SysLogBox, "Sound Brushes : loaded");
+            );
+        );
+    ) : (
+        // ===SAVE===
+        ser_hdr[0] = 'sbr1'; ser_hdr[1] = SB_NLIB; ser_hdr[2] = SB_NMAX; ser_hdr[3] = SB_NPL * SB_PLS;
+        save_mem(0, ser_hdr, 4);
+        save_mem(0, sb_pa, SB_NLIB * SB_NMAX);
+        save_mem(0, sb_pb, SB_NLIB * SB_NMAX);
+        save_mem(0, sb_pl, SB_NPL * SB_PLS);
+    );
+);
