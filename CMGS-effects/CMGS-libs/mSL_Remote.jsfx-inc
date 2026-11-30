@@ -22,6 +22,11 @@ function rmt_Idle() ( (mSL_act + mSL_wait + mSL_plck === 0) && (uuuMslFn === 0);
 // (dest, the value expected, the new value) returns the old value : 0, the request was free and is now ours)
 function rmt_Poll() local(s, c, r, f)
 (
+    // (2026-11-30) the folder of the project, read by @serialize (rmt_PrjLoad)
+    rmt_PrjLog ? (
+        rmt_PrjLog = 0;
+        sprintf(#rmt_M, "Project folder (saved with the project) : %s", #rmt_PrjDir); mSL_log(SysLogBox, #rmt_M);
+    );
     ((s = gmem[rmtSeq]) !== rmt_Last) ? (
         rmt_Last = s;
         mSL_g6unpackArray(#rmt_N, rmtName, 0);
@@ -44,5 +49,75 @@ function rmt_Poll() local(s, c, r, f)
             gmem[rmtRes] = r;
             gmem[rmtAck] = s; // (last)
         );
+    );
+);
+
+/*
+    (2026-11-30) The folder of the project (the session), common to the 5 applications : the .RPP of the session dropped on
+    the application (anywhere in its window) situates it. rmt_PrjDrop(pth, full) : 1 if "pth" is a .RPP (in any case), its
+    folder is then in #rmt_PrjDir (without the final separator ; rmt_PrjSt = 2) ; full = 1 : also the paths used by
+    GM_file_open (#D_GM_Project_Path, with the final separator ; #D_GM_Project_Name), and the folder logged (the GamePlayer :
+    0, SetNewProjectPath does it). Interstys also asks CMGS-auxiliary.eel (its_PrjDir_Poll) : the folder dropped replaces it.
+*/
+rmt_PrjSt = 0; #rmt_PrjDir = "";
+function rmt_PrjDrop(pth, full) local(l, i, c, s)
+(
+    s = -1;
+    matchi("*.rpp", pth) ? (
+        l = strlen(pth);
+        i = 0; loop(l, c = str_getchar(pth, i, 'cu'); ((c === '/') || (c === '\\')) ? (s = i); i += 1;);
+    );
+    (s > 0) ? (
+        strncpy(#rmt_PrjDir, pth, s); rmt_PrjSt = 2;
+        full ? (
+            strcpy(#D_GM_Project_Name, pth);
+            strncpy(#D_GM_Project_Path, pth, s + 1);
+            sprintf(#rmt_M, "Project folder : %s", #rmt_PrjDir); mSL_log(SysLogBox, #rmt_M);
+        );
+        1;
+    ) : 0;
+);
+
+/*
+    (2026-11-30) The folder of the project saved with it (@serialize) : a record ['prj1', 1, 0, 0], then the folder
+    (file_string) ; the last record of the host (older projects end before it ; Interstys : a record of its loop). On load,
+    it is adopted only if no folder is known yet (rmt_PrjSt 0 : the opening of the project ; not a preset loaded later, it may
+    come from another project) : rmt_PrjSt 1, logged by rmt_Poll. A project copied or moved keeps the old folder : drop its
+    .RPP again (Interstys : CMGS-auxiliary.eel, when it answers, replaces it).
+        rmt_PrjSave(dir)    writes the record (after its header : rmt_PrjLoad)
+        rmt_PrjLoad()       reads the folder (the header already read) ; 1 if it is adopted
+        rmt_PrjSerialize()  the whole record, load or save (the hosts that end with it)
+*/
+rmt_PrjLog = 0; #rmt_PrjSv = "";
+function rmt_PrjSave(dir)
+(
+    ser_hdr[0] = 'prj1'; ser_hdr[1] = 1; ser_hdr[2] = ser_hdr[3] = 0;
+    save_mem(0, ser_hdr, 4);
+    file_string(0, dir);
+);
+function rmt_PrjLoad()
+(
+    strcpy(#rmt_PrjSv, "");
+    file_string(0, #rmt_PrjSv);
+    ((rmt_PrjSt === 0) && (strlen(#rmt_PrjSv) > 0)) ? (
+        strcpy(#rmt_PrjDir, #rmt_PrjSv); rmt_PrjSt = 1;
+        strcpy(#D_GM_Project_Path, #rmt_PrjDir);
+        strcat(#D_GM_Project_Path, (str_getchar(#rmt_PrjDir, 1, 'cu') === ':') ? "\\" : "/");
+        rmt_PrjLog = 1;
+        1;
+    ) : 0;
+);
+function rmt_PrjSerialize()
+(
+    (file_avail(0) >= 0) ? (
+        // ===LOAD===
+        (file_avail(0) > 0) ? (
+            memset(ser_hdr, 0, 4);
+            load_mem(0, ser_hdr, 4);
+            (ser_hdr[0] === 'prj1') ? rmt_PrjLoad();
+        );
+    ) : (
+        // ===SAVE=== (a folder known)
+        ((rmt_PrjSt > 0) && (strlen(#rmt_PrjDir) > 0)) ? rmt_PrjSave(#rmt_PrjDir);
     );
 );
