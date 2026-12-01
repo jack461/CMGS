@@ -123,6 +123,7 @@ HANDLERS = {
     ('Espaces-Edit.jsfx-inc', 'show_Edit_Pad'): ('module', 'Edit A ... D (éditeurs de points)'),
     ('Espaces-ConfEditor.jsfx-inc', 'show_ConfEditor_Pad'): ('module', 'Conf Editor (éditeur de configurations)'),
     ('Espaces-MetaSurface.jsfx-inc', 'show_MetaSurface_Pad'): ('module', 'MetaSurface A ... D'),
+    ('Espaces-SoundBrush.jsfx-inc', 'show_SoundBrush_Pad'): ('module', 'Sound Brush A ... D'),
     ('mSL_Curves.jsfx-inc', 'crv_Editor'): ('module', 'Curves (éditeurs de courbes : A ... D, Interstys A ... H)'),
     ('mSL_Dbg_Memory.jsfx-inc', 'show_Memory'): ('module', 'mémoire (débogueur)'),
     ('mSL_Panes.jsfx-inc', 'genericItemsPos'): ('pane', 'largeur des colonnes'),
