@@ -180,7 +180,8 @@ projet). Les MetaSurfaces ont les mêmes panneaux, en option : leur carré règl
 Le mouvement du pinceau est celui des MetaSurfaces (voir « Les trajectoires » dans « Les MetaSurfaces ») : Brush :
 path (cellule 24, ou la touche b) met le pinceau sur un chemin fait de quatre trajectoires, placé sur la matrice. Le
 chemin garde sa forme quelle que soit la taille de la matrice. Sur un chemin qui se termine (Once), le pinceau se lève
-à la fin. Record (cellule 37, ou la touche e) enregistre le geste de la souris dans la bibliothèque des trajectoires.
+à la fin. Record (cellule 37, ou la touche e) enregistre le geste de la souris dans la bibliothèque des trajectoires. Le curseur du chemin, sous la vue, montre et règle la place
+de la croix (voir « Les trajectoires » dans « Les MetaSurfaces »).
 
 Les Sound Brushes ont sept modulateurs : les trois des MetaSurfaces (Rot, Speed, Mix ; ligne 7), et quatre autres (ligne
 8) :
