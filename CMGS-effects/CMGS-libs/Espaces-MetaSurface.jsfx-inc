@@ -1222,7 +1222,18 @@ function ms_ArcOf(v, s, bp) local(o, n, f, i, t)
     );
 );
 // The motion started (from the start of the path ; Loop reverse : from its end) if it is not running
-function ms_MoveStart(v) ( !ms_mv[v] ? (ms_mv[v] = 1; ms_mx[v] = 0; ms_mlt[v] = time_precise(); ms_mlp[v] = -1; memset(ms_mph + MS_NMOD * v, 0, MS_NMOD);); );
+// (2026-12-01) The progress ms_mx of the motion of the view v that gives the place s (0 ... 1, the time on the path) in its
+// mode (ms_sLoop of the entry it shows : Once, Loop, Loop reverse ; Back and forth : in its direction now, ms_mdr)
+function ms_XofS(v, s) local(lp)
+(
+    lp = ms_S(ms_VGet(v, ms_vE), ms_sLoop); s = max(0, min(1, s));
+    (lp === 0) ? min(0.999999, s) : (lp === 1) ? min(0.999999, s) : (lp === 3) ? min(0.999999, 1 - s) :
+        ((ms_mdr[v] >= 0) ? s : 2 - s);
+);
+// (2026-12-01) from the place chosen by the slider of the path while the brush did not move (ms_pss : 0 ... 1 ; -1 : none,
+// the start ; see ms_PosSet)
+function ms_MoveStart(v) ( !ms_mv[v] ? (ms_mv[v] = 1; ms_mx[v] = (ms_pss[v] > 0) ? ms_XofS(v, ms_pss[v]) : 0; ms_pss[v] = -1;
+    ms_mlt[v] = time_precise(); ms_mlp[v] = -1; memset(ms_mph + MS_NMOD * v, 0, MS_NMOD);); );
 // (2026-11-23) The place s (0 ... 1, the part of the duration) on the path for the progress x (in durations) of the motion
 // lp (0 Once, 1 Loop, 2 Back and forth, 3 Loop reverse) ; its direction : ms_dir (1 forward, -1 backward)
 function ms_SOf(lp, x) local(y)
@@ -1754,6 +1765,7 @@ ms_cgd = make_array(MS_CGK + 1);
 // (2026-11-24, step 3) the modulators : the place of the brush on the path (the part of its length), the phases of the
 // modulators of each view (3 each : their cycles in seconds), the time of their last step
 ms_marc = make_array(MS_NV); ms_mph = make_array(MS_NMOD * MS_NV); ms_mpt = make_array(MS_NV);
+ms_pss = make_array(MS_NV); i__k = 0; loop(MS_NV, ms_pss[i__k] = -1; i__k += 1;); // (2026-12-01 : the slider of the path, ms_PosSet)
 MS_IMGE = 76;               // MS_IMGE ... MS_IMGE + 3 : the backdrops of Edit A ... D
 i__k = 0; loop(4, ui_reserve_image(MS_IMGE + i__k); i__k += 1;);
 ms_edT = make_array(4); // (2026-11-24 : the trajectory A ... D that is the editor)
@@ -3252,7 +3264,7 @@ function ms_PadCell(v, c, ev) local(vw, e, b, s, rc, sh, m, k, i, p)
     ) :
     (c === 38) ? (
         // (2026-11-24) the motion from the start of the path (both clics ; Loop reverse : from its end)
-        ms_mx[v] = 0; ms_mlp[v] = -1; memset(ms_mph + MS_NMOD * v, 0, MS_NMOD); // (2026-11-24 : the phases of the modulators too)
+        ms_pss[v] = -1; ms_mx[v] = 0; ms_mlp[v] = -1; memset(ms_mph + MS_NMOD * v, 0, MS_NMOD); // (2026-11-24 : the phases of the modulators too)
     ) :
     ((c === 48) || (c === 50) || (c === 52)) ? (
         // (2026-11-24, step 3) the curve and the cycle of a modulator (Rot, Speed, Mix)
@@ -3598,6 +3610,68 @@ function ms_PanDraw(v, e) local(x, y, s, py, ph, P, i, u, f, qx, qy, W, H, sp, s
         );
     );
 );
+// (2026-12-01, the user) The slider of the path : a band under the view of v (MetaSurface or Sound Brush) while its brush is
+// on the path (Brush : path) ; it shows the place of the cross on the path (the time, 0 ... 1 : ms_mpr) and sets it : a
+// left drag, absolute (Shift + drag : fine, 1/10, relative) ; the wheel, 1/1000 of the path (Shift : 1/100). The brush moving
+// (down, simulated) : the motion goes on from there (ms_SetPlace) ; paused : it stays there (to adjust it before a Freeze) ;
+// not moving : the cross placed there, and the next start of the motion begins there (ms_pss ; Restart, the key j : from
+// the start). Play only (Edit : shown, dim)
+ms_psd = make_array(MS_NV); ms_psx0 = ms_pss0 = 0;
+function ms_SetPlace(v, e, s)
+(
+    ms_PathLoad(v, e);
+    (ms_pn[v] > 0) ? (
+        s = max(0, min(1, s));
+        ms_mv[v] ? (ms_mx[v] = ms_XofS(v, s); ms_mlp[v] = ms_S(e, ms_sLoop); ms_mlt[v] = time_precise();) : (ms_pss[v] = s);
+        ms_mpr[v] = s;
+        ms_PathAt(v, sp_Ease(ms_S(e, ms_sCurve), ms_S(e, ms_sDMode), s), ms_S(e, ms_sSpeedM));
+        ms_bx[v] = ms_cu; ms_by[v] = ms_cv;
+    );
+);
+function ms_PosGet(v) ( ms_mv[v] ? ms_mpr[v] : (ms_pss[v] >= 0) ? ms_pss[v] : 0; );
+function ms_PosH(v, e) local(tw, th) ( ms_S(e, ms_sPath) ? (gfx_measurestr("Ag", tw, th); th + 12) : 0; );
+function ms_PosDo(v, e, x, y, w, h) local(vw, lt, tr, tw, th, lw, x0, x1, ym, s, mx, my, inb, play, rs, k, d, cr, cg, cb)
+(
+    (h > 0) ? (
+        vw = ms_vw + v * MS_VS; play = vw[ms_vMode];
+        rs = uix_drawconfig_current[9];
+        gfx_measurestr("000.0 / 000.0 s >", tw, th); lw = tw + 10;
+        x0 = x + lw; x1 = x + w - 10; ym = floor(y + h / 2);
+        mx = mouse_x; my = mouse_y;
+        inb = (mx >= x) && (mx < x + w) && (my >= y) && (my < y + h);
+        (ms_seen[v] < gfx_executed - 1) ? (ms_psd[v] = 0);
+        play ? (
+            ui_cursor_zone(x0 - 8, y, x1 - x0 + 16, h, 5, 5);
+            (uix_click1 && inb && (mx >= x0 - 8) && !(uix_mcap & 2)) ? (
+                ms_psd[v] = (mouse_cap & 8) ? 2 : 1; ms_psx0 = mx; ms_pss0 = ms_PosGet(v);
+            );
+            (ms_psd[v] > 0) ? (
+                (uix_mcap & 1) ? (
+                    s = (ms_psd[v] === 1) ? (mx - x0) / max(1, x1 - x0) : ms_pss0 + 0.1 * (mx - ms_psx0) / max(1, x1 - x0);
+                    ms_SetPlace(v, e, s); ui_cursor_drag(5); ui_GFXdoNow |= 4;
+                ) : (
+                    ms_psd[v] = 0;
+                );
+            );
+            (inb && (uix_scroll_y != 0)) ? (
+                ms_SetPlace(v, e, ms_PosGet(v) + uix_scroll_y / 120 * ((mouse_cap & 8) ? 0.01 : 0.001));
+                uix_scroll_y = 0; ui_GFXdoNow |= 4;
+            );
+        );
+        // the drawing : the track, the quarters, the place (the color of the brush), the time and the direction
+        uix_jbg_color(); lt = (0.299 * uix_jbg_r + 0.587 * uix_jbg_g + 0.114 * uix_jbg_b) > 0.5; tr = lt ? 0.12 : 0.9;
+        gfx_set(lt ? 0 : 1, lt ? 0 : 1, lt ? 0 : 1, 0.04); gfx_rect(x, y + 1, w, h - 2);
+        gfx_set(tr, tr, tr, play ? 0.45 : 0.2);
+        gfx_rect(x0, ym - 1, x1 - x0, max(2, floor(rs + 0.5)));
+        k = 0; loop(5, d = x0 + (x1 - x0) * k / 4; gfx_line(d, ym - 4 * rs, d, ym + 4 * rs); k += 1;);
+        s = ms_PosGet(v); d = x0 + (x1 - x0) * s;
+        play ? ms_HaloSet(v, 1) : gfx_set(tr, tr, tr, 0.35);
+        gfx_circle(d, ym, 5 * rs, 1, 1);
+        gfx_set(ms_bgr, ms_bgg, ms_bgb, 0.8); gfx_circle(d, ym, 5 * rs, 0, 1);
+        sprintf(#ms_lb, (ms_mv[v] && (ms_mdr[v] < 0)) ? "%.1f / %.1f s <" : "%.1f / %.1f s >", s * ms_S(e, ms_sDur), ms_S(e, ms_sDur));
+        gfx_set(tr, tr, tr, play ? 0.85 : 0.4); gfx_x = x + 4; gfx_y = floor(y + (h - th) / 2); gfx_drawstr(#ms_lb);
+    );
+);
 // (2026-12-01, the user) The alert of the view v : its text into str ; the height of its band (0 : none) ; the band at x, y, w,
 // h (screen pixels, under the view) : a clic on it hides it, else it is drawn (a visible color, on light or dark backgrounds)
 function ms_AlertText(v, str)
@@ -3646,13 +3720,13 @@ function ms_OnOff(v, e, fade) local(vw)
         sprintf(#ms_msg, "%s : the key j (on / off) needs Play", ms_VName(v, #ms_id)); mSL_log(SysLogBox, #ms_msg);
     ) : (
         (((ms_st[v] === 0) || (ms_st[v] === 3)) && ms_S(e, ms_sPath)) ? (
-            ms_mx[v] = 0; ms_mlp[v] = -1; memset(ms_mph + MS_NMOD * v, 0, MS_NMOD);
+            ms_mx[v] = 0; ms_mlp[v] = -1; memset(ms_mph + MS_NMOD * v, 0, MS_NMOD); ms_pss[v] = -1;
         );
         ms_Toggle(v, e, fade); // (2026-12-01 : fade 0, at once : the key x)
     );
     ui_GFXdoNow |= 4;
 );
-function show_MetaSurface_Pad(blockId, v) local(h1, hv, hneed, zzmi, zz, c, dr, x, y, w, h, vw, e, b, s, i, n)
+function show_MetaSurface_Pad(blockId, v) local(h1, hv, hneed, zzmi, zz, c, dr, x, y, w, h, vw, e, b, s, i, n, pb)
 (
     ms_Prompted();
     vw = ms_vw + v * MS_VS; e = vw[ms_vE]; b = ms_E(e); s = b + ms_eSet; n = b[ms_eN];
@@ -3773,6 +3847,7 @@ function show_MetaSurface_Pad(blockId, v) local(h1, hv, hneed, zzmi, zz, c, dr, 
             ui_pad(2, 3, 2, 2);
             x = ui_left_retina(); y = ui_top_retina(); w = ui_width_retina(); h = ui_height_retina(); // (screen pixels)
             i = ms_AlertH(v); h -= i; // (2026-12-01 : the alert, a band under the view)
+            pb = ms_PosH(v, e); h -= pb; // (2026-12-01 : the slider of the path, a band under the view)
             w -= ms_PanGeo(v, x, y, w, h); // (2026-12-01 : the panels Power and Brush, an option, at the right)
             ms_PanMouse(v, e);
             ms_Mouse(v, x, y, w, h, uix_scroll_y) ? uix_scroll_y = 0;
@@ -3781,7 +3856,8 @@ function show_MetaSurface_Pad(blockId, v) local(h1, hv, hneed, zzmi, zz, c, dr, 
             (ms_turn[v] || (ms_st[v] === 1) || (ms_st[v] === 3) || ms_mv[v] || ms_rec[v] || ms_glOn[v]) ? uix_janim = 1;
             ms_Draw(v, x, y, w, h);
             ms_PanDraw(v, e);
-            ms_AlertDo(v, x, y + h, ui_width_retina(), i);
+            ms_PosDo(v, e, x, y + h, ui_width_retina(), pb);
+            ms_AlertDo(v, x, y + h + pb, ui_width_retina(), i);
         ui_pop();
     );
 );

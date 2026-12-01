@@ -614,7 +614,7 @@ function sb_OnOff(v, e, fade) local(j)
     !ms_VGet(v, ms_vMode) ? (
         sprintf(#sb_msg, "Sound Brush %c : the key j (on / off) needs Play", 'A' + j); mSL_log(SysLogBox, #sb_msg);
     ) : (
-        (!sb_down[j] && ms_S(e, ms_sPath)) ? ( ms_mx[v] = 0; ms_mlp[v] = -1; memset(ms_mph + MS_NMOD * v, 0, MS_NMOD); );
+        (!sb_down[j] && ms_S(e, ms_sPath)) ? ( ms_mx[v] = 0; ms_mlp[v] = -1; memset(ms_mph + MS_NMOD * v, 0, MS_NMOD); ms_pss[v] = -1; );
         sb_Toggle(v, fade); // (2026-12-01 : fade 0, at once : the key x)
     );
     ui_GFXdoNow |= 4;
@@ -793,6 +793,50 @@ function sb_Publish(v, e, p) local(j, base, L, n, m, pa, pb, ind, oud, law, vol,
         sb_pT[j] = min(10, tt);
         sb_pSq[j] += 1; // (written last : @block reads the buffer of this sequence)
     );
+);
+// (2026-12-01, the user) Freeze : the matrix of the view v (the entry e) as it sounds now, a new configuration of the library
+// (made by the Conf Editor : ce_Adopt, a matrix of gains [input x 128 + output], then saved at once : ce_SaveCur ; it is the
+// current one of its ring). The gains : those of sb_Publish (the values of the cells, the law, the volume, modulated), from
+// the input A[r] to the output B[c], WITHOUT the diffusions of the inputs and of the outputs of the projector (a projector
+// that loads the configuration applies its own) ; its name : "SB3 name" (or "SB3 frozen")
+sb_fz = make_array(SB_NMAX * SB_NMAX);
+function sb_Freeze(v, e) local(j, base, L, n, m, pa, pb, law, vol, i, k, r, c, a, cnt)
+(
+    j = v - SB_V0; base = j * SB_NCELL;
+    n = sb_Rows(e); m = sb_Cols(e); pa = sb_PermIn(e); pb = sb_PermOut(e);
+    L = sb_lc[j] ? sb_l1 : sb_l0;
+    law = sb_Cf(e, sb_cLaw); vol = 10 ^ (ms_S(e, ms_sVol) / 20) * max(0, 1 + ms_ModV(v, e, 5));
+    law ? (
+        memset(sb_rq, 0, SB_NMAX); memset(sb_rx, 0, SB_NMAX);
+        i = 0;
+        loop(sb_ln[j],
+            k = L[base + i]; r = k >> 7; a = sb_va[base + k];
+            ((a > 0) && (r < n) && ((k & 127) < m)) ? (sb_rq[r] += a * a; sb_rx[r] = max(sb_rx[r], a););
+            i += 1;
+        );
+    );
+    memset(sb_fz, 0, SB_NMAX * SB_NMAX); cnt = 0;
+    i = 0;
+    loop(sb_ln[j],
+        k = L[base + i]; r = k >> 7; c = k & 127; a = sb_va[base + k];
+        ((a > 0) && (r < n) && (c < m) && (vol > 0)) ? (
+            sb_fz[(pa[r] - 1) * SB_NMAX + pb[c] - 1] = vol * a * (law ? sb_rx[r] / sqrt(max(0.000000001, sb_rq[r])) : 1);
+            cnt += 1;
+        );
+        i += 1;
+    );
+    sprintf(#sb_fzn, "SB%d", e - SB_E0 + 1);
+    (strlen(ms_Name(e, #sb_nm)) > 0) ? (strcat(#sb_fzn, " "); strcat(#sb_fzn, #sb_nm);) : strcat(#sb_fzn, " frozen");
+    (cnt === 0) ? (
+        sprintf(#sb_msg, "Sound Brush %c : Freeze : no cell is sounding (paint the matrix first)", 'A' + j); mSL_log(SysLogBox, #sb_msg);
+    ) : (
+        ((k = ce_Adopt(sb_fz, #sb_fzn)) > 0) ? (
+            ce_SaveCur();
+            sprintf(#sb_msg, "Sound Brush %c : the matrix frozen as the configuration %d \"%s\" (%d cells)", 'A' + j, k, #sb_fzn, cnt);
+            mSL_log(SysLogBox, #sb_msg);
+        );
+    );
+    ui_GFXdoNow |= 4;
 );
 // @block, in the loop of the projectors (after ms_BlockHook, which keeps the loads of a configuration away from the
 // projectors driven, and loads it again when they are released) : the matrix of a projector driven by a view of a Sound
@@ -990,6 +1034,8 @@ function sb_PadCell(v, c, ev) local(vw, e, b, s, rc, sh, m, k)
             k += 1;
         );
         strcat(#sb_mnu, "||Clear (name, settings, permutations)");
+        // (2026-12-01, the user) Freeze : the matrix as it sounds, a new configuration of the library (Conf Editor)
+        strcat(#sb_mnu, "||Freeze : the matrix as a new configuration");
         // (step 5) the exports (mSL settings : blocks SoundBrush, with the curves, the trajectories, the paths they use)
         sprintf(#sb_it, "||Export : SB%d (mSL settings, with its curves and its trajectories)|Export : all the Sound Brushes used (mSL settings)", e - SB_E0 + 1);
         strcat(#sb_mnu, #sb_it);
@@ -1007,9 +1053,10 @@ function sb_PadCell(v, c, ev) local(vw, e, b, s, rc, sh, m, k)
             );
         ) :
         (m === 3 + SB_NLIB) ? (sb_Clear(e); sb_ClearV(v);) :
-        (m === 4 + SB_NLIB) ? ms_ExportK(e, 1) :
-        (m === 5 + SB_NLIB) ? ms_ExportK(-1, 1) :
-        (m === 6 + SB_NLIB) ? (vw[ms_vPanH] = !vw[ms_vPanH]);
+        (m === 4 + SB_NLIB) ? sb_Freeze(v, e) :
+        (m === 5 + SB_NLIB) ? ms_ExportK(e, 1) :
+        (m === 6 + SB_NLIB) ? ms_ExportK(-1, 1) :
+        (m === 7 + SB_NLIB) ? (vw[ms_vPanH] = !vw[ms_vPanH]);
     ) :
     // (step 2) the cells of values : left, the next value (Shift : the previous one) ; right, their menu ; (2026-12-01, the
     // rule "Std") Cmd + Shift + left, the default ; Cmd + right, a value typed (asked at the press : sb_Drag) ; Cmd + left,
@@ -1300,7 +1347,7 @@ function sb_Draw(v, x, y, w, h) local(j, vw, e, gx, gy, cs, n, m, th, lw, lh, lt
 );
 
 // The module "Sound Brush A" ... "D" (k : 0 ... 3 ; the view SB_V0 + k)
-function show_SoundBrush_Pad(blockId, k) local(v, vw, e, b, s, h1, hv, hneed, zzmi, zz, nl, x, y, w, h, i, j, c, dr)
+function show_SoundBrush_Pad(blockId, k) local(v, vw, e, b, s, h1, hv, hneed, zzmi, zz, nl, x, y, w, h, i, j, c, dr, pb)
 (
     sb_Prompted();
     v = SB_V0 + k; j = k; vw = ms_vw + v * MS_VS; e = vw[ms_vE];
@@ -1413,11 +1460,13 @@ function show_SoundBrush_Pad(blockId, k) local(v, vw, e, b, s, h1, hv, hneed, zz
             ui_pad(2, 3, 2, 2);
             x = ui_left_retina(); y = ui_top_retina(); w = ui_width_retina(); h = ui_height_retina(); // (screen pixels)
             i = ms_AlertH(v); h -= i; // (2026-12-01 : the alert, a band under the view)
+            pb = ms_PosH(v, e); h -= pb; // (2026-12-01 : the slider of the path, a band under the view)
             sb_Mouse(v, x, y, w, h, uix_scroll_y) ? (uix_scroll_y = 0);
             // (step 2) values moving, a brush that turns : drawn at each run (see must_do_gfx)
             (sb_busy[j] || (vw[ms_vMode] && (ms_S(e, ms_sRot) !== 0) && !ms_pzr[v]) || ms_mv[v] || ms_rec[v] || ms_glOn[v]) ? (uix_janim = 1);
             sb_Draw(v, x, y, w, h);
-            ms_AlertDo(v, x, y + h, w, i);
+            ms_PosDo(v, e, x, y + h, w, pb);
+            ms_AlertDo(v, x, y + h + pb, w, i);
         ui_pop();
     );
 );

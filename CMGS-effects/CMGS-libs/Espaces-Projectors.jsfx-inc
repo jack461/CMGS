@@ -65,7 +65,8 @@ prv_glsv = make_array(16);
 prv_glOld = 0;
 
 prv_StatNames = "Off|Active|Mute|Solo";
-prv_ModeNames = "Off|Manual|Random 1|Random 2|Random 4|Random 8|Random 16|Hyper Slider";
+prv_ModeNames = "Manual|Manual|Random 1|Random 2|Random 4|Random 8|Random 16|Hyper Slider"; // (2026-12-01 : 0, Off, shown as Manual)
+prv_ModeMenu = "Manual|Random 1|Random 2|Random 4|Random 8|Random 16|Hyper Slider"; // (the menu : the modes 1 ... 7)
 prv_ModeShort = "Off|Man.|Rnd 1|Rnd 2|Rnd 4|Rnd 8|Rnd 16|Hyper"; // (the cells of the module "Projectors")
 prv_N16 = "1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16";
 // "Projector 1|Projector 2|...", projucnt items
@@ -427,8 +428,10 @@ local(rc, m, v)
         (m >= 0) ? prv_Request(prv_rStat, p, m);
     ) :
     (c === 2) ? (
-        m = prv_Menu(prv_ModeNames, 8, prv_Get(p, prx_savopmod, sldopmod));
-        (m >= 0) ? prv_Request(prv_rMode, p, m);
+        // (2026-12-01, the user) the mode Off is not proposed : a projector switched off takes it (updpstatus), it works as
+        // Manual and is shown as Manual
+        m = prv_Menu(prv_ModeMenu, 7, max(0, prv_Get(p, prx_savopmod, sldopmod) - 1));
+        (m >= 0) ? prv_Request(prv_rMode, p, m + 1);
     ) :
     ((c >= 3) && (c <= 5)) ? (
         // scene, group, item : right = a menu, left = the next one, Shift + left = the previous one
@@ -513,6 +516,17 @@ local(k, m)
     prv_Cell1(n, p, (c > 8) ? c - 1 : c, ev);
 );
 
+// (2026-12-01, the user) Who drives the projector p, into str : a view of a MetaSurface or of a Sound Brush (ms_own, see
+// Espaces-MetaSurface, included after this part : variables only), or the source of a spatial projector (Space) ; returns
+// 1 (a view), 2 (Space), 0 (nobody : str empty)
+function prv_Driver(p, str) local(o, v)
+(
+    strcpy(str, "");
+    o = ((ms_own > 0) && (p >= 1) && (p <= MS_NPRJ)) ? ms_own[p] - 1 : -1;
+    v = ((p >= 1) && (p <= akousmax)) ? 0|serialBlock[Pr7_PrjSpace + p - 1] : 0;
+    (o >= 0) ? (sprintf(str, (o < MS_NVM) ? "By MetaSurface %c" : "By Sound Brush %c", 'A' + ((o < MS_NVM) ? o : o - MS_NVM)); 1) :
+    ((v > 0) && (v < SP_NSRC) && (sp_srcN[v] > 0)) ? (sprintf(str, "By Space %d", v); 2) : 0;
+);
 // The label of the source of the projector p (spatial : Espaces-Spatial), in str ; its color
 function prv_SpaceLab(str, p)
 local(v)
@@ -564,6 +578,7 @@ local(h1, hneed, zz, zzmi, p, v, cur, c, dr)
             sx_Nth(prv_StatNames, max(0, min(3, v)), pad_PRV_Labs[1]);
             v = prv_Get(p, prx_savopmod, sldopmod);
             sx_Nth(prv_ModeNames, max(0, min(7, v)), pad_PRV_Labs[2]);
+            prv_drv = prv_Driver(p, #prv_drs); prv_drv ? strcpy(pad_PRV_Labs[2], #prv_drs); // (2026-12-01 : who drives it)
             sprintf(pad_PRV_Labs[3], "Scene %d", prv_Get(p, prx_svscene, sldconfscn));
             sprintf(pad_PRV_Labs[4], "Group %d", prv_Get(p, prx_svgroup, sldconfgrp));
             sprintf(pad_PRV_Labs[5], "Item %d", prv_Get(p, prx_savitem, sldconfitm));
@@ -589,7 +604,7 @@ local(h1, hneed, zz, zzmi, p, v, cur, c, dr)
             pad_PRV_Colrs[0] = cur ? Color_Limegreen : Col_P1;
             pad_PRV_Colrs[1] = prv_StatCol(prv_Get(p, prx_savprjst, slprjstat));
             v = prv_Get(p, prx_savopmod, sldopmod);
-            pad_PRV_Colrs[2] = (v === 0) ? Col_Inactive : (v === 1) ? Col_P1 : Col_P2;
+            pad_PRV_Colrs[2] = prv_drv ? Col_InfoA : (v <= 1) ? Col_P1 : Col_P2; // (2026-12-01 : Off shown as Manual)
             pad_PRV_Colrs[3] = pad_PRV_Colrs[4] = pad_PRV_Colrs[5] = Col_P1;
             pad_PRV_Colrs[6] = Col_InfoA;
             pad_PRV_Colrs[7] = cur ? Color_Limegreen : Col_InfoA;
@@ -606,6 +621,7 @@ local(h1, hneed, zz, zzmi, p, v, cur, c, dr)
             ui_jpad_roles_set(pad_PRV, 0, "ncccccaacvvvvvcvcc");
             d3_Pad_Modes(pad_PRV, pad_PRV_Labs, pad_PRV_Colrs, pad_PRV_Siz);
             ui_jpad_mark(pad_PRV, 2, v >= 2, 0);
+            prv_drv ? ui_jpad_role(pad_PRV, 2, ui_jpad_rl_info); // (2026-12-01 : driven by a view or by Space)
             v = prv_Get(p, prx_savprjst, slprjstat);
             ui_jpad_mark(pad_PRV, 1, (v === 1) || (v === 3), 0);
             (v >= 2) ? ui_jpad_role(pad_PRV, 1, ui_jpad_rl_alert);
@@ -913,6 +929,7 @@ local(pp, v)
     sx_Nth(prv_StatNames, max(0, min(3, prv_Get(p, prx_savprjst, slprjstat))), #prs_t2);
     sprintf(#prs_txt, (p === slprjcur) ? "Projector %d (current) : %s, " : "Projector %d : %s, ", p, #prs_t2);
     sx_Nth(prv_ModeNames, max(0, min(7, prv_Get(p, prx_savopmod, sldopmod))), #prs_t2);
+    prv_Driver(p, #prv_drs) ? strcpy(#prs_t2, #prv_drs); // (2026-12-01 : who drives it)
     strcat(#prs_txt, #prs_t2);
     sprintf(#prs_t2, ", scene %d, group %d, item %d", prv_Get(p, prx_svscene, sldconfscn), prv_Get(p, prx_svgroup, sldconfgrp),
         prv_Get(p, prx_savitem, sldconfitm));
@@ -1091,8 +1108,21 @@ local(i, k, s0, r)
 // Apply a request (@block) : first the change of the current projector, then the variable of the setting, then
 // sliderevent (until 2026-11-20 : as a move of the native slider)
 function prv_Apply(k, p, v)
-local(pos)
+local(pos, pp)
 (
+  // (2026-12-01, the user : the cell of the status changed its label, the projector stayed active) the status : as the
+  // AKAI APCmini does it, updpstatus on the projector itself (its current projector not changed ; the current one : its
+  // variable slprjstat too) ; until then through the current projector and sliderevent, where the status was read back
+  (k === prv_rStat) ? (
+    ((p >= 1) && (p <= projucnt)) ? (
+        pp = projectors + (p - 1) * projsize;
+        updpstatus(pp, v, 0);
+        (pp === currentpro) ? (slprjstat = v);
+        zzrefreshUI |= refresh_all; // (the leds : the status of the projectors)
+        sx_Nth(prv_StatNames, max(0, min(3, pp[prx_savprjst])), #prv_ls2);
+        sprintf(#prv_lsm, "Projector %d : %s", p, #prv_ls2); mSL_log(SysLogBox, #prv_lsm);
+    );
+  ) : (
     ((p > 0) && (p != slprjcur)) ? (
         slprjcurD = p - 1;
         sliderevent(1);
@@ -1140,6 +1170,7 @@ local(pos)
         zzrefreshUI |= refresh_04;
     ) :
     ((k !== prv_rCurrent) && (k !== prv_rFreeze) && (k !== prv_rCtl)) ? sliderevent(1);
+  );
 );
 
 // The volumes of the projectors (@block) : serialBlock[Pr7_PrjVol + p - 1] (dB, written by @gfx, saved with the project)
