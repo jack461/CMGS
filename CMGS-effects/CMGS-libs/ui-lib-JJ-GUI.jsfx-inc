@@ -212,6 +212,8 @@ local (ii, std)
         uix_jG_menuscr[ii+=1] = -1;
         uix_jtheme_ctlsiz = make_array(16); // up to 16 themes
         uix_cz = make_array(UIX_CZS * UIX_CZMAX); // (2026-11-21) the cursor zones (see ui_cursor_zone, mSL_ui_LibJJ)
+        // (2026-12-01) the widths of the labels of the sliders of each module (see uix_jsl_width)
+        uix_jslP = make_array(1024); uix_jslC = make_array(1024); uix_jslF = make_array(1024);
         // (2026-11-24) the heights of the modules chosen by the user (see ui_jheight, ui_jmh_lines)
         uix_jmhH = make_array(UIX_JMHN); uix_jmhR = make_array(UIX_JMHN);
         uix_jmhLo = make_array(UIX_JMHN); uix_jmhHi = make_array(UIX_JMHN);
@@ -310,8 +312,52 @@ local (r)
     r;
 );
 
+/*
+    (2026-12-01, the user) The labels of the sliders : the explanations between brackets (" (...)", more than 8 characters
+    inside, without "%") are left out of the label shown (uix_jsl_short : into #uix_jsl_lab ; "Rate (the mean of the ticks ;
+    0 : the triggers only): %.3f Hz" shows "Rate: 0.800 Hz") ; the whole label is the tip of the slider (Alt and the mouse
+    on it, see uix_jtip). The width of the labels of a module : that of its longest label (measured in the previous frame),
+    at least the usual one (ui_js_slValSize, ui_jg_fwidth), at most 60 % of the module, the same for all its sliders
+    (uix_jsl_width ; uix_jsl_mod : the module being drawn, set by keepBlockInfos ; gfx_executed : the frames drawn)
+*/
+uix_jsl_mod = 0;
+function uix_jsl_short(label) local(n, i, j, k, c, d, keep, cut)
+(
+    strcpy(#uix_jsl_lab, ""); n = strlen(label); i = j = 0; cut = 0;
+    while (i < n) (
+        c = str_getchar(label, i);
+        ((c === '(') && (i > 0) && (str_getchar(label, i - 1) === ' ')) ? (
+            k = i + 1; d = 1; keep = 0;
+            while ((k < n) && (d > 0)) (
+                c = str_getchar(label, k);
+                (c === '(') ? (d += 1) : (c === ')') ? (d -= 1) : (c === '%') ? (keep = 1);
+                k += 1;
+            );
+            ((d === 0) && (k - i - 2 > 8) && !keep) ? (
+                strcpy_substr(#uix_jsl_t, label, j, i - 1 - j); strcat(#uix_jsl_lab, #uix_jsl_t);
+                i = j = k; cut = 1;
+            ) : (i += 1);
+        ) : (i += 1);
+    );
+    strcpy_substr(#uix_jsl_t, label, j, n - j); strcat(#uix_jsl_lab, #uix_jsl_t);
+    cut;
+);
+function uix_jsl_width(k) local(m)
+(
+    m = uix_jsl_mod & 1023;
+    (uix_jslF[m] !== gfx_executed) ? (uix_jslP[m] = uix_jslC[m]; uix_jslC[m] = 0; uix_jslF[m] = gfx_executed;);
+    max(k, min(max(uix_jslP[m], uix_jslC[m]), floor(ui_width() * 0.6)));
+);
+// the width that the label "s" (formatted) needs, in the font of the label (after ui_fontsize ...) : kept for the module
+function uix_jsl_need(s) local(m, w, h)
+(
+    m = uix_jsl_mod & 1023;
+    gfx_measurestr(s, w, h);
+    uix_jslC[m] = max(uix_jslC[m], ceil(w / max(0.1, uix_drawconfig_current[9])) + 10);
+);
+
 function slider_ctl(label, var, mini, maxi, slope, def, rnd)
-local (r, w, k, ssv, ssx, ssvd)
+local (r, w, k, ssv, ssx, ssvd, cut)
 (
     ui_split_top(ui_jd_slidh);
         ui_pad(5,0,5,0);
@@ -320,18 +366,24 @@ local (r, w, k, ssv, ssx, ssvd)
         // value edited in the prompt ?
         slider_ctl_edited(label, var, mini, maxi, def) ? ssv = uix_jsl_ed_val;
         r = 0;
+        // (2026-12-01) the label shown : without its long explanations ; the whole label : the tip (Alt)
+        cut = uix_jsl_short(label);
+        ssvd = ssv + ((ssv>0)?(rnd/100):(ssv<0)?(-rnd/100):0);
         ui_hover() ? (
             ui_click(2) ? r |= 8;
+            (cut && (mouse_cap & 16)) ? (uix_jtip = 1; sprintf(#uix_jtip_s, label, ssvd););
         );
-        // (2026-11-21) the label : its width, the size of its text (rubric GUI : ui_jg_fwidth, ui_jg_ftext)
+        // (2026-11-21) the label : its width, the size of its text (rubric GUI : ui_jg_fwidth, ui_jg_ftext) ; (2026-12-01) the
+        // width of the module (its longest label)
         k = (ui_jg_fwidth !== 100) ? max(20, min(floor(ui_js_slValSize * ui_jg_fwidth / 100), ui_width() - 40)) : ui_js_slValSize;
+        k = uix_jsl_width(k);
         ui_split_left(k);
             (ui_jg_ftext !== 100) ? ui_fontsize(ui_fontsize(0) * ui_jg_ftext / 100);
             ui_jg_fbold ? ui_fontbold(1);
             ui_align(0, 0.5); //
-            // compute the "display value"
-            ssvd = ssv + ((ssv>0)?(rnd/100):(ssv<0)?(-rnd/100):0);
-            ui_textnumber(ssvd, label);
+            // the "display value" (computed above), the short label ; the width it needs (the next frame)
+            sprintf(#uix_jsl_f, #uix_jsl_lab, ssvd); uix_jsl_need(#uix_jsl_f);
+            ui_text(#uix_jsl_f);
             // did we clicked inside the label ?
             ui_hover() ? (
                 ui_click(1) ? (
@@ -356,7 +408,7 @@ local (r, w, k, ssv, ssx, ssvd)
 );
 
 function slider_ctl_led(label, var, mini, maxi, slope, def, rnd, led1, led2)
-local (r, z, w, k, ssv, ssx, ssvd)
+local (r, z, w, k, ssv, ssx, ssvd, cut)
 (
     ui_split_top(ui_jd_slidh);
         ui_pad(5,0,5,0);
@@ -365,11 +417,17 @@ local (r, z, w, k, ssv, ssx, ssvd)
         // value edited in the prompt ?
         slider_ctl_edited(label, var, mini, maxi, def) ? ssv = uix_jsl_ed_val;
         r = 0;
+        // (2026-12-01) the label shown : without its long explanations ; the whole label : the tip (Alt)
+        cut = uix_jsl_short(label);
+        ssvd = ssv + ((ssv>0)?(rnd/100):(ssv<0)?(-rnd/100):0);
         ui_hover() ? (
             ui_click(2) ? r |= 8;
+            (cut && (mouse_cap & 16)) ? (uix_jtip = 1; sprintf(#uix_jtip_s, label, ssvd););
         );
-        // (2026-11-21) the label : its width, the size of its text (rubric GUI : ui_jg_fwidth, ui_jg_ftext)
+        // (2026-11-21) the label : its width, the size of its text (rubric GUI : ui_jg_fwidth, ui_jg_ftext) ; (2026-12-01) the
+        // width of the module (its longest label)
         k = (ui_jg_fwidth !== 100) ? max(20, min(floor(ui_js_slValSize * ui_jg_fwidth / 100), ui_width() - 40)) : ui_js_slValSize;
+        k = uix_jsl_width(k);
         ui_split_left(k);
             (ui_jg_ftext !== 100) ? ui_fontsize(ui_fontsize(0) * ui_jg_ftext / 100);
             ui_jg_fbold ? ui_fontbold(1);
@@ -381,9 +439,9 @@ local (r, z, w, k, ssv, ssx, ssvd)
                     r |= (show_jled(led1, led1[ui_jled_status], -1)) << 4 ;
                 ui_pop();
             );
-            // compute the "display value"
-            ssvd = ssv + ((ssv>0)?(rnd/100):(ssv<0)?(-rnd/100):0);
-            ui_textnumber(ssvd, label);
+            // the "display value" (computed above), the short label ; the width it needs (the next frame)
+            sprintf(#uix_jsl_f, #uix_jsl_lab, ssvd); uix_jsl_need(#uix_jsl_f);
+            ui_text(#uix_jsl_f);
             // did we clicked inside the label ?
             ui_hover() ? (
                 ui_click(1) ? (
