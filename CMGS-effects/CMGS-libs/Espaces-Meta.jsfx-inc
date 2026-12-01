@@ -1,0 +1,514 @@
+/*
+    Espaces-Meta.jsfx-inc  (2026-12-01)
+
+    The blocks of modulation of Espaces (step 2 of the design "Modulations, méta-algorithmes et réverbération", see
+    CMGS-Internals) : a pool of MB_N blocks (B1 ... B64), each one a LFO, a Random or a Math (the engines of mSL_Modulators,
+    shared with Interstys), computed once per audio block in @block (mb_Block) ; their outputs (mb_out) are sources of
+    modulation : the modulators of the MetaSurfaces and of the Sound Brushes take them (ms_ModV : a source 101 ... 164),
+    the inputs of the blocks too (the connections between blocks). The modules "Meta A" ... "Meta H" (the user's name) show
+    a block each (mb_vB), its settings, its inputs, its output (and on demand, Actions, the graph of its output).
+
+    A block (MB_BS words in mb_lib) : 0 its type (0 none, 1 LFO, 2 Random, 3 Math) ; its settings (the indices mb_k... ;
+    those of the other types are kept) ; 32 ... its MB_NI inputs, 4 words each : the setting modulated (0 : none), the source
+    (a block + 1 ; 0 : none), the depth, the law (the flags of mod_Law : its action, 0 the default one of the setting). Its
+    state (mb_st, MB_SS words : LFO the phase ; Random the channel of mod_RnChan ; Math the state of mod_MathOp) is not saved.
+    Saved with the project : the blocks and the views (mb_Serialize, record 'mbk1', the last one).
+*/
+
+MB_N = 64; MB_BS = 64; MB_SS = 16; MB_NV = 8; MB_NI = 4; MB_IN0 = 32;
+mb_TyNone = 0; mb_TyLFO = 1; mb_TyRandom = 2; mb_TyMath = 3; mb_TyCnt = 4;
+// the settings of a block (indices in its words)
+mb_kType = 0;
+mb_kShape = 2; mb_kCurve = 3; mb_kRate = 4; mb_kPhase = 5;                                   // LFO
+mb_kMode = 6; mb_kLaw = 7; mb_kRCurve = 8; mb_kRRate = 9; mb_kJitter = 10; mb_kGlide = 11;   // Random
+mb_kSteps = 12; mb_kWalk = 13; mb_kTrig = 14; mb_kThresh = 15; mb_kDetect = 16;
+mb_kOp = 17; mb_kA = 18; mb_kB = 19; mb_kValue = 20; mb_kAttack = 21; mb_kRelease = 22;      // Math
+mb_kAmp = 23; mb_kOffset = 24;                                                               // all
+mb_lib = make_array(MB_N * MB_BS); mb_st = make_array(MB_N * MB_SS);
+mb_out = make_array(MB_N); mb_ini = make_array(MB_N);
+// the views : the block shown, its graph shown (Actions), the history of its output (the graph : sampled at each frame drawn)
+MB_HN = 240;
+mb_vB = make_array(MB_NV); mb_vG = make_array(MB_NV); mb_hist = make_array(MB_NV * MB_HN); mb_hpos = make_array(MB_NV);
+i__k = 0; loop(MB_NV, mb_vB[i__k] = i__k; i__k += 1;);
+
+function mb_B(i) ( mb_lib + max(0, min(MB_N - 1, i|0)) * MB_BS; );
+function mb_Get(i, k) local(b) ( b = mb_B(i); b[k]; );
+function mb_Set(i, k, x) local(b) ( b = mb_B(i); b[k] = x; );
+function mb_TyName(t) ( (t === mb_TyLFO) ? "LFO" : (t === mb_TyRandom) ? "Random" : (t === mb_TyMath) ? "Math" : "-"; );
+
+// The settings of a type at their defaults (the type set ; the inputs kept)
+function mb_Defaults(i, t) local(b)
+(
+    b = mb_B(i); b[mb_kType] = t;
+    b[mb_kAmp] = 1; b[mb_kOffset] = 0;
+    (t === mb_TyLFO) ? ( b[mb_kShape] = mod_LfoSine; b[mb_kCurve] = 0; b[mb_kRate] = 1; b[mb_kPhase] = 0; ) :
+    (t === mb_TyRandom) ? (
+        b[mb_kMode] = mod_RnStep; b[mb_kLaw] = mod_RnUnif; b[mb_kRCurve] = 0; b[mb_kRRate] = 2; b[mb_kJitter] = 0;
+        b[mb_kGlide] = 0; b[mb_kSteps] = 0; b[mb_kWalk] = 0.2; b[mb_kTrig] = 0; b[mb_kThresh] = 0.5; b[mb_kDetect] = mod_RnDtWave;
+    ) :
+    (t === mb_TyMath) ? ( b[mb_kOp] = mod_MtScale; b[mb_kA] = 0; b[mb_kB] = 0; b[mb_kValue] = 0; b[mb_kAttack] = 10; b[mb_kRelease] = 100; );
+    mb_ini[i] = 0;
+);
+function mb_Clear(i) ( memset(mb_B(i), 0, MB_BS); mb_ini[i] = 0; mb_out[i] = 0; );
+
+/*
+    The settings that a cell of value or an input may hold : their range (mb_lo, mb_hi), their kind (mb_fl : 1 logarithmic,
+    2 integers), their default (mb_def), the pixels of the whole range for a drag (mb_px), the default action of an input
+    on them (mb_da : mod_ModA_...) ; mb_SName : their name ; mb_SFmt : their label (into s)
+*/
+mb_lo = mb_hi = mb_fl = mb_def = mb_px = mb_da = 0;
+function mb_SDesc(k) local(r)
+(
+    r = 1; mb_fl = 0; mb_px = 300; mb_da = mod_ModA_Add;
+    ((k === mb_kRate) || (k === mb_kRRate)) ? (mb_lo = 0.001; mb_hi = 20; mb_fl = 1; mb_def = (k === mb_kRate) ? 1 : 2; mb_da = mod_ModA_Oct;) :
+    (k === mb_kPhase) ? (mb_lo = 0; mb_hi = 1; mb_def = 0;) :
+    (k === mb_kJitter) ? (mb_lo = 0; mb_hi = 1; mb_def = 0;) :
+    (k === mb_kGlide) ? (mb_lo = 0; mb_hi = 30; mb_def = 0;) :
+    (k === mb_kSteps) ? (mb_lo = 0; mb_hi = 32; mb_fl = 2; mb_def = 0;) :
+    (k === mb_kWalk) ? (mb_lo = 0; mb_hi = 2; mb_def = 0.2;) :
+    (k === mb_kThresh) ? (mb_lo = 0; mb_hi = 1; mb_def = 0.5;) :
+    (k === mb_kValue) ? (mb_lo = -1000; mb_hi = 1000; mb_def = 0; mb_px = 3000;) :
+    ((k === mb_kAttack) || (k === mb_kRelease)) ? (mb_lo = 1; mb_hi = 10000; mb_fl = 1; mb_def = (k === mb_kAttack) ? 10 : 100;) :
+    (k === mb_kAmp) ? (mb_lo = -1000; mb_hi = 1000; mb_def = 1; mb_px = 3000;) :
+    (k === mb_kOffset) ? (mb_lo = -1000; mb_hi = 1000; mb_def = 0; mb_px = 3000;) :
+    (r = 0);
+    r;
+);
+// the default action of an input on the setting k (no global : called by @block while @gfx may call mb_SDesc)
+function mb_DA(k) ( ((k === mb_kRate) || (k === mb_kRRate)) ? mod_ModA_Oct : mod_ModA_Add; );
+// the values proposed by the menu of the setting k (sep. "|")
+function mb_VList(k)
+(
+    ((k === mb_kRate) || (k === mb_kRRate)) ? "0.01|0.05|0.1|0.25|0.5|1|2|5|10|20" :
+    (k === mb_kPhase) ? "0|0.125|0.25|0.5|0.75" : (k === mb_kJitter) ? "0|0.25|0.5|0.75|1" :
+    (k === mb_kGlide) ? "0|0.05|0.1|0.5|1|2|5|10" : (k === mb_kSteps) ? "0|2|3|4|5|8|12|16" :
+    (k === mb_kWalk) ? "0.05|0.1|0.2|0.5|1|2" : (k === mb_kThresh) ? "0.05|0.1|0.25|0.5|0.75" :
+    (k === mb_kValue) ? "-1|-0.5|0|0.5|1" : ((k === mb_kAttack) || (k === mb_kRelease)) ? "1|5|10|50|100|500|1000|5000" :
+    (k === mb_kAmp) ? "-1|-0.5|0.1|0.25|0.5|1|2|10|100" : (k === mb_kOffset) ? "-1|-0.5|0|0.5|1|10|100" : "";
+);
+function mb_SName(k)
+(
+    ((k === mb_kRate) || (k === mb_kRRate)) ? "Rate" : (k === mb_kPhase) ? "Phase" : (k === mb_kJitter) ? "Jitter" :
+    (k === mb_kGlide) ? "Glide" : (k === mb_kSteps) ? "Steps" : (k === mb_kWalk) ? "Walk" : (k === mb_kThresh) ? "Threshold" :
+    (k === mb_kValue) ? "Value" : (k === mb_kAttack) ? "Attack" : (k === mb_kRelease) ? "Release" : (k === mb_kAmp) ? "Amp" :
+    (k === mb_kOffset) ? "Offset" : "-";
+);
+function mb_SFmt(k, x, s)
+(
+    ((k === mb_kRate) || (k === mb_kRRate)) ? sprintf(s, "Rate %.3g Hz", x) :
+    (k === mb_kPhase) ? sprintf(s, "Phase %.2f", x) :
+    (k === mb_kJitter) ? sprintf(s, "Jitter %.2f", x) :
+    (k === mb_kGlide) ? ((x <= 0) ? strcpy(s, "Glide : off") : sprintf(s, "Glide %.2f s", x)) :
+    (k === mb_kSteps) ? ((x < 2) ? strcpy(s, "Steps : off") : sprintf(s, "Steps %d", x)) :
+    (k === mb_kWalk) ? sprintf(s, "Walk %.2f", x) :
+    (k === mb_kThresh) ? sprintf(s, "Thresh %.2f", x) :
+    (k === mb_kValue) ? sprintf(s, "Value %.3g", x) :
+    (k === mb_kAttack) ? sprintf(s, "Attack %.0f ms", x) :
+    (k === mb_kRelease) ? sprintf(s, "Release %.0f ms", x) :
+    (k === mb_kAmp) ? sprintf(s, "Amp %.3g", x) :
+    (k === mb_kOffset) ? sprintf(s, "Offset %.3g", x) : strcpy(s, "");
+    s;
+);
+// the settings of a type that hold values (the cells 8 ... 15) ; the settings that its inputs may modulate (the same)
+function mb_ValK(t, c)
+(
+    (t === mb_TyLFO) ? ((c === 8) ? mb_kRate : (c === 9) ? mb_kPhase : (c === 10) ? mb_kAmp : (c === 11) ? mb_kOffset : -1) :
+    (t === mb_TyRandom) ? ((c === 8) ? mb_kRRate : (c === 9) ? mb_kJitter : (c === 10) ? mb_kGlide : (c === 11) ? mb_kSteps :
+        (c === 12) ? mb_kWalk : (c === 13) ? mb_kThresh : (c === 14) ? mb_kAmp : (c === 15) ? mb_kOffset : -1) :
+    (t === mb_TyMath) ? ((c === 8) ? mb_kValue : (c === 9) ? mb_kAttack : (c === 10) ? mb_kRelease : (c === 11) ? mb_kAmp :
+        (c === 12) ? mb_kOffset : -1) : -1;
+);
+
+// The value of the setting k of the block i (b its words) modulated by its inputs that target it (the sources : the outputs
+// of the blocks, those computed in this run or else in the previous one)
+function mb_Mod(i, b, k) local(v, j, p, src, da)
+(
+    v = b[k]; da = mb_DA(k);
+    j = 0;
+    loop(MB_NI,
+        p = b + MB_IN0 + 4 * j;
+        ((p[0] === k) && ((src = p[1]) >= 1) && (src <= MB_N)) ? (
+            v = mod_Law(mb_out[src - 1], v, p[3] << 2, 1, p[2], da, 1);
+        );
+        j += 1;
+    );
+    v;
+);
+
+// @block : the blocks computed, in their order (dt : the time of an audio block)
+function mb_Block() local(dt, i, b, t, q, x, y, rt, ct, a, bb, ka, kr, up, dn, g, src)
+(
+    dt = samplesblock / srate;
+    i = 0;
+    loop(MB_N,
+        b = mb_lib + i * MB_BS; t = b[mb_kType]; q = mb_st + i * MB_SS;
+        (t > 0) ? (
+            (mb_ini[i] !== t) ? (
+                // a new type, a project loaded : its state from the start (the clock of the Random at a random phase)
+                memset(q, 0, MB_SS);
+                (t === mb_TyRandom) ? (
+                    ct = crv_tab + max(0, min(CRV_MX - 1, 0|b[mb_kRCurve])) * CRV_TS + CRV_TG;
+                    q[0] = rand(1); q[1] = 1; q[2] = q[3] = q[4] = q[5] = mod_RnDraw(b[mb_kLaw], ct); q[6] = 0.5 * q[3];
+                    q[9] = 1; q[10] = 1;
+                );
+                mb_ini[i] = t;
+            );
+            (t === mb_TyLFO) ? (
+                ct = crv_tab + max(0, min(CRV_MX - 1, 0|b[mb_kCurve])) * CRV_TS + CRV_TG;
+                q[0] += max(0, mb_Mod(i, b, mb_kRate)) * dt; q[0] -= floor(q[0]);
+                x = q[0] + mb_Mod(i, b, mb_kPhase); x -= floor(x);
+                y = mod_LfoWave(b[mb_kShape], x, ct);
+            ) :
+            (t === mb_TyRandom) ? (
+                ct = crv_tab + max(0, min(CRV_MX - 1, 0|b[mb_kRCurve])) * CRV_TS + CRV_TG;
+                rt = min(1, max(0, mb_Mod(i, b, mb_kRRate)) * dt);
+                src = b[mb_kTrig];
+                g = ((src >= 1) && (src <= MB_N)) ?
+                    mod_RnTrig(q, mb_out[src - 1], mb_Mod(i, b, mb_kThresh), b[mb_kDetect], exp(-dt / 0.1), 1 - exp(-dt / 0.5)) : 0;
+                x = mod_RnTick(q, rt, max(0, min(1, mb_Mod(i, b, mb_kJitter))), g);
+                a = mb_Mod(i, b, mb_kGlide);
+                y = mod_RnChan(q, x, b[mb_kMode], b[mb_kLaw], ct, 0, 0, 0, max(0, min(2, mb_Mod(i, b, mb_kWalk))), floor(b[mb_kSteps]),
+                    (a <= 0) ? 1 : 1 - exp(-dt / a), q[10]);
+            ) :
+            (t === mb_TyMath) ? (
+                src = b[mb_kA]; a = ((src >= 1) && (src <= MB_N)) ? mb_out[src - 1] : 0;
+                src = b[mb_kB]; bb = ((src >= 1) && (src <= MB_N)) ? mb_out[src - 1] : mb_Mod(i, b, mb_kValue);
+                x = max(1, mb_Mod(i, b, mb_kAttack)); ka = 1 - exp(-1000 * dt / x); up = 1000 * dt / x;
+                x = max(1, mb_Mod(i, b, mb_kRelease)); kr = 1 - exp(-1000 * dt / x); dn = 1000 * dt / x;
+                y = mod_MathOp(b[mb_kOp], a, bb, q, ka, kr, up, dn);
+            ) : (y = 0);
+            y = mb_Mod(i, b, mb_kOffset) + mb_Mod(i, b, mb_kAmp) * y;
+            !(abs(y) < 10^30) ? ( y = 0; mb_ini[i] = 0; );
+            mb_out[i] = y;
+        ) : (
+            mb_out[i] = 0;
+        );
+        i += 1;
+    );
+);
+
+// The menu of the blocks (title, the current one cur checked ; none : an item "None" first when none is 1) : the block chosen
+// (0 ...), -2 None, or -1
+function mb_BlockMenu(ttl, cur, none) local(i, m)
+(
+    strcpy(#mb_mnu, ttl);
+    none ? strcat(#mb_mnu, (cur < 0) ? "|!None" : "|None");
+    i = 0;
+    loop(MB_N,
+        ((i % 16) === 0) ? (sprintf(#mb_it, "|>B%d ... B%d", i + 1, i + 16); strcat(#mb_mnu, #mb_it););
+        sprintf(#mb_it, "|%s%sB%d  %s", ((i % 16) === 15) ? "<" : "", (i === cur) ? "!" : "", i + 1, mb_TyName(mb_Get(i, mb_kType)));
+        strcat(#mb_mnu, #mb_it);
+        i += 1;
+    );
+    gfx_x = mouse_x; gfx_y = mouse_y;
+    m = gfx_showmenu(#mb_mnu); uix_menu_end(m > 0);
+    (none && (m === 2)) ? -2 : ((m >= (none ? 3 : 2)) && (m < (none ? 3 : 2) + MB_N)) ? m - (none ? 3 : 2) : -1;
+);
+// The label of a source of an input, of a trigger, of A or B (a block + 1 ; 0 : none) into s
+function mb_SrcLab(src, s)
+(
+    ((src >= 1) && (src <= MB_N)) ? sprintf(s, "B%d %s", src, mb_TyName(mb_Get(src - 1, mb_kType))) : strcpy(s, "none");
+    s;
+);
+
+// The pad of the modules "Meta A" ... "H" (shared ; its labels set before each drawing) : 3 lines of 8
+MB_PSIZ = 24;
+pad_MBV = make_jpad(ui_jpad_ty_act | ui_jpad_mk_labs | ui_jpad_mk_colors, 3, 8, MB_PSIZ);
+ui_jpad_label(pad_MBV, "Meta", 0);
+pad_MBV_Labs = pad_MBV + pad_MBV[ui_jpad_labs];
+pad_MBV_Colrs = pad_MBV + pad_MBV[ui_jpad_clrs];
+i__k = 0; loop(MB_PSIZ, pad_MBV_Colrs[i__k] = Col_Inactive; pad_MBV_Labs[i__k] = ""; i__k += 1;);
+mb_v = 0; // (the view of the pad being handled)
+
+// The menu of the curves (a LFO, the law Curve of a Random) : the curve chosen, or -1
+function mb_CurveMenu(cur) local(m)
+(
+    strcpy(#mb_mnu, "#The curve");
+    crv_MenuAdd(#mb_mnu, "Curves", cur, 0);
+    gfx_x = mouse_x; gfx_y = mouse_y;
+    m = gfx_showmenu(#mb_mnu); uix_menu_end(m > 0);
+    ((m >= 2) && (m < 2 + CRV_MX)) ? m - 2 : -1;
+);
+// A list of words (sep. "|") : the next one (d 1 ; -1 : the previous one), or its menu (rc)
+function mb_Words(rc, ttl, list, n, cur, d) local(m)
+(
+    rc ? (
+        m = prv_Menu(list, n, cur);
+        (m >= 0) ? m : cur;
+    ) : (cur + d + n) % n;
+);
+
+// The menu of an input j of the block i : its target (the settings of the type), its source, its law
+function mb_InMenu(i, j) local(b, p, t, c, k, n, m, base, src0)
+(
+    b = mb_B(i); p = b + MB_IN0 + 4 * j; t = b[mb_kType];
+    sprintf(#mb_mnu, "#Input %d of B%d|>Target|%sNone", j + 1, i + 1, (p[0] === 0) ? "!" : "");
+    n = 0; c = 8; loop(8, (mb_ValK(t, c) >= 0) ? (n += 1); c += 1;);
+    base = 0; c = 8;
+    loop(8,
+        ((k = mb_ValK(t, c)) >= 0) ? (
+            base += 1;
+            sprintf(#mb_it, "|%s%s%s", (base === n) ? "<" : "", (p[0] === k) ? "!" : "", mb_SName(k)); strcat(#mb_mnu, #mb_it);
+        );
+        c += 1;
+    );
+    (n === 0) ? strcat(#mb_mnu, "|<#(no setting)");
+    strcat(#mb_mnu, "|>Source");
+    sprintf(#mb_it, "|%sNone", (p[1] === 0) ? "!" : ""); strcat(#mb_mnu, #mb_it);
+    k = 0; loop(MB_N, sprintf(#mb_it, "|%s%s%sB%d  %s", (k === MB_N - 1) ? "<" : "", (k === i) ? "#" : "", (p[1] === k + 1) ? "!" : "", k + 1,
+        mb_TyName(mb_Get(k, mb_kType))); strcat(#mb_mnu, #mb_it); k += 1;);
+    sprintf(#mb_it, "|>Law|%sDefault|%sAdd|%sScale|%sOctaves|<%sDecibels", (p[3] === 0) ? "!" : "", (p[3] === 1) ? "!" : "",
+        (p[3] === 2) ? "!" : "", (p[3] === 3) ? "!" : "", (p[3] === 4) ? "!" : "");
+    strcat(#mb_mnu, #mb_it);
+    gfx_x = mouse_x; gfx_y = mouse_y;
+    m = gfx_showmenu(#mb_mnu); uix_menu_end(m > 0);
+    // (the items : 2 None, then the n targets ; then None, the blocks ; then the 5 laws)
+    (m === 2) ? (p[0] = 0) :
+    ((m >= 3) && (m < 3 + n)) ? (
+        k = m - 3; c = 8; base = -1;
+        while ((base < 0) && (c < 16)) ( (mb_ValK(t, c) >= 0) ? ((k === 0) ? (base = mb_ValK(t, c)) : (k -= 1)); c += 1; );
+        (base >= 0) ? (p[0] = base; (p[2] === 0) ? (p[2] = 1););
+    ) :
+    (m === 3 + n) ? (p[1] = 0) :
+    ((m >= 4 + n) && (m < 4 + n + MB_N)) ? (src0 = m - 4 - n; (src0 !== i) ? (p[1] = src0 + 1; (p[2] === 0) ? (p[2] = 1););) :
+    ((m >= 4 + n + MB_N) && (m < 9 + n + MB_N)) ? (p[3] = m - 4 - n - MB_N);
+);
+
+// A clic on the cell c of the pad of the view v (ev : the event of the pad)
+function mb_PadCell(v, c, ev) local(i, b, t, rc, sh, m, k, x, p)
+(
+    i = mb_vB[v]; b = mb_B(i); t = b[mb_kType];
+    rc = ev & ui_jpad_ev_rmc; sh = mouse_cap & 8;
+    (c === 0) ? (
+        rc ? ( ((m = mb_BlockMenu("#The block shown", i, 0)) >= 0) ? (mb_vB[v] = m); ) :
+            (mb_vB[v] = (i + (sh ? MB_N - 1 : 1)) % MB_N);
+    ) :
+    (c === 1) ? (
+        // the type : left, the next one (Shift : the previous one) ; right, its menu ; a new type : its defaults
+        m = rc ? prv_Menu("None|LFO|Random|Math", mb_TyCnt, t) : (t + (sh ? mb_TyCnt - 1 : 1)) % mb_TyCnt;
+        ((m >= 0) && (m !== t)) ? ((m === 0) ? (b[mb_kType] = 0; mb_ini[i] = 0;) : mb_Defaults(i, m));
+    ) :
+    (c === 7) ? (
+        // Actions
+        sprintf(#mb_mnu, "#Actions (B%d)|%sGraph of the output|Restart (the phase, the clock, the states)|>Duplicate into", i + 1,
+            mb_vG[v] ? "!" : "");
+        k = 0; loop(MB_N, sprintf(#mb_it, "|%s%sB%d  %s", (k === MB_N - 1) ? "<" : "", (k === i) ? "#" : "", k + 1, mb_TyName(mb_Get(k, mb_kType)));
+            strcat(#mb_mnu, #mb_it); k += 1;);
+        strcat(#mb_mnu, "||Clear the block");
+        gfx_x = mouse_x; gfx_y = mouse_y;
+        m = gfx_showmenu(#mb_mnu); uix_menu_end(m > 0);
+        (m === 2) ? (mb_vG[v] = !mb_vG[v]) :
+        (m === 3) ? (mb_ini[i] = 0) :
+        ((m >= 4) && (m < 4 + MB_N)) ? ( ((k = m - 4) !== i) ? (memcpy(mb_B(k), b, MB_BS); mb_ini[k] = 0;); ) :
+        (m === 4 + MB_N) ? mb_Clear(i);
+    ) :
+    // the choices of the type (line 1)
+    (t === mb_TyLFO) ? (
+        (c === 2) ? (b[mb_kShape] = mb_Words(rc, "", "Sine|Triangle|Saw up|Saw down|Square|Curve", mod_LfoCnt, b[mb_kShape], sh ? -1 : 1)) :
+        (c === 3) ? (rc ? (((m = mb_CurveMenu(b[mb_kCurve])) >= 0) ? (b[mb_kCurve] = m)) : (b[mb_kCurve] = (b[mb_kCurve] + (sh ? CRV_MX - 1 : 1)) % CRV_MX));
+    ) :
+    (t === mb_TyRandom) ? (
+        (c === 2) ? (b[mb_kMode] = mb_Words(rc, "", "Step|Smooth|Walk", mod_RnModeCnt, b[mb_kMode], sh ? -1 : 1)) :
+        (c === 3) ? (b[mb_kLaw] = mb_Words(rc, "", "Uniform|Gauss|Binary|Curve", mod_RnLawCnt, b[mb_kLaw], sh ? -1 : 1)) :
+        (c === 4) ? (rc ? (((m = mb_CurveMenu(b[mb_kRCurve])) >= 0) ? (b[mb_kRCurve] = m)) : (b[mb_kRCurve] = (b[mb_kRCurve] + (sh ? CRV_MX - 1 : 1)) % CRV_MX)) :
+        (c === 5) ? ( ((m = mb_BlockMenu("#The trigger : a block", b[mb_kTrig] - 1, 1)) !== -1) ? (b[mb_kTrig] = (m === -2) ? 0 : (m !== i) ? m + 1 : b[mb_kTrig]); ) :
+        (c === 6) ? (b[mb_kDetect] = !b[mb_kDetect]);
+    ) :
+    (t === mb_TyMath) ? (
+        (c === 2) ? (b[mb_kOp] = mb_Words(rc, "", "Scale|Mul|Add|Sub|Min|Max|Abs|Env|Gate|Slew|Log|Exp", mod_MtCnt, b[mb_kOp], sh ? -1 : 1)) :
+        ((c === 3) || (c === 4)) ? (
+            k = (c === 3) ? mb_kA : mb_kB;
+            ((m = mb_BlockMenu((c === 3) ? "#A : a block" : "#B : a block (none : the value)", b[k] - 1, 1)) !== -1) ? (b[k] = (m === -2) ? 0 : (m !== i) ? m + 1 : b[k]);
+        );
+    );
+    // the cells of values (line 2 ; the rule Std, see mb_Drag) ; the inputs (line 3 : the input, its depth)
+    ((c >= 8) && (c <= 15) && ((k = mb_ValK(t, c)) >= 0)) ? (
+        mb_SDesc(k);
+        (rc && ui_jtype_recent()) ? 0 :
+        ui_jreset_std(ev) ? (b[k] = mb_def) :
+        rc ? (
+            !(mouse_cap & 4) ? (
+                // the menu : the default, then the values of mb_VList
+                sprintf(#mb_mnu, "#%s|Default (%.3g)|", mb_SName(k), mb_def);
+                strcpy(#mb_vl, mb_VList(k)); strcat(#mb_mnu, #mb_vl);
+                gfx_x = mouse_x; gfx_y = mouse_y;
+                m = gfx_showmenu(#mb_mnu); uix_menu_end(m > 0);
+                (m === 2) ? (b[k] = mb_def) :
+                (m >= 3) ? ( sx_Nth(#mb_vl, m - 3, #mb_t2); b[k] = max(mb_lo, min(mb_hi, ui_parsenumber(#mb_t2, b[k]))); );
+            );
+        ) :
+        !(mouse_cap & 4) ? (
+            // left : a step (logarithmic : x 1.5 ; integers : 1 ; else a tenth of the range ... a hundredth near 0)
+            x = b[k];
+            x = (mb_fl & 1) ? x * (sh ? 1 / 1.5 : 1.5) : (mb_fl & 2) ? x + (sh ? -1 : 1) : x + (sh ? -1 : 1) * 0.1 * min(1, mb_hi - mb_lo);
+            b[k] = max(mb_lo, min(mb_hi, x));
+        );
+    ) :
+    ((c >= 16) && (c <= 23)) ? (
+        p = b + MB_IN0 + 4 * floor((c - 16) / 2);
+        ((c & 1) === 0) ? mb_InMenu(i, floor((c - 16) / 2)) : (
+            (rc && ui_jtype_recent()) ? 0 :
+            ui_jreset_std(ev) ? (p[2] = 1) :
+            rc ? 0 : !(mouse_cap & 4) ? (p[2] = max(-100, min(100, floor(100 * (p[2] + (sh ? -0.25 : 0.25)) + 0.5) / 100)));
+        );
+    );
+    ui_GFXdoNow |= 4;
+);
+
+function mb_SetCell(i, c, x) local(b, k, p)
+(
+    b = mb_B(i);
+    ((c >= 8) && (c <= 15) && ((k = mb_ValK(b[mb_kType], c)) >= 0)) ? (
+        mb_SDesc(k); b[k] = max(mb_lo, min(mb_hi, (mb_fl & 2) ? floor(x + 0.5) : x));
+    ) :
+    ((c >= 16) && (c <= 23) && (c & 1)) ? (
+        p = b + MB_IN0 + 4 * floor((c - 16) / 2); p[2] = max(-100, min(100, floor(100 * x + 0.5) / 100));
+    );
+);
+// The drags of the pad (the rule Std : a left drag or Cmd + drag, a potentiometer ; Cmd + right : a value typed) : the cells
+// of values (line 2) and the depths of the inputs (line 3) ; returns the flags of ui_jdrag
+function mb_Drag(blockId, v, c) local(i, b, k, d, o, p)
+(
+    i = mb_vB[v]; b = mb_B(i); o = blockId + 0.5;
+    ((c >= 8) && (c <= 15) && ((k = mb_ValK(b[mb_kType], c)) >= 0) && mb_SDesc(k)) ? (
+        ui_jdrag_can_start() ? ui_jdrag_start(o, c, b[k], mb_lo, mb_hi, mb_px, mb_fl);
+        ui_jtype_can_start_std() ? ui_jtype_start(o, c, b[k], mb_lo, mb_hi, mb_SName(k));
+    ) :
+    ((c >= 16) && (c <= 23) && (c & 1)) ? (
+        p = b + MB_IN0 + 4 * floor((c - 16) / 2);
+        ui_jdrag_can_start() ? ui_jdrag_start(o, c, p[2], -100, 100, 4000, 0);
+        ui_jtype_can_start_std() ? ui_jtype_start(o, c, p[2], -100, 100, "Depth");
+    );
+    d = ui_jdrag(o);
+    (d & 1) ? mb_SetCell(i, ui_jdrag_cell, ui_jdrag_v);
+    ui_jtype(o) ? mb_SetCell(i, ui_jtype_cell, ui_jtype_v);
+    d;
+);
+
+// The graph of the output of the view v (its history, sampled at each frame drawn) in x, y, w, h (screen pixels)
+function mb_Graph(v, x, y, w, h) local(lt, tr, lo, hi, i, k, px, py, z, rs)
+(
+    rs = uix_drawconfig_current[9];
+    uix_jbg_color(); lt = (0.299 * uix_jbg_r + 0.587 * uix_jbg_g + 0.114 * uix_jbg_b) > 0.5; tr = lt ? 0.12 : 0.9;
+    gfx_set(lt ? 0 : 1, lt ? 0 : 1, lt ? 0 : 1, 0.04); gfx_rect(x, y, w, h);
+    gfx_set(tr, tr, tr, 0.3); gfx_rect(x, y, w, h, 0);
+    lo = 10^30; hi = -(10^30);
+    i = 0; loop(MB_HN, z = mb_hist[v * MB_HN + i]; lo = min(lo, z); hi = max(hi, z); i += 1;);
+    (hi - lo < 0.000001) ? (lo -= 0.5; hi += 0.5;);
+    // the zero line
+    ((lo < 0) && (hi > 0)) ? ( gfx_set(tr, tr, tr, 0.2); py = y + h - 2 - (0 - lo) / (hi - lo) * (h - 4); gfx_line(x, py, x + w, py); );
+    lt ? gfx_set(0.85, 0.33, 0, 0.9) : gfx_set(1, 0.6, 0.15, 0.9);
+    i = 0;
+    loop(MB_HN,
+        k = (mb_hpos[v] + i) % MB_HN; z = mb_hist[v * MB_HN + k];
+        px = x + 2 + (w - 4) * i / (MB_HN - 1); py = y + h - 2 - (z - lo) / (hi - lo) * (h - 4);
+        (i === 0) ? (gfx_x = px; gfx_y = py;) : gfx_lineto(px, py, 1);
+        i += 1;
+    );
+    sprintf(#mb_lb, "%.3g ... %.3g", lo, hi); gfx_set(tr, tr, tr, 0.7); gfx_x = x + 4; gfx_y = y + 2; gfx_drawstr(#mb_lb);
+);
+
+// The module "Meta A" ... "H" (k : 0 ... 7)
+function show_Meta_Pad(blockId, k) local(v, i, b, t, h1, hg, hneed, zzmi, zz, nl, c, dr, x, y, w, h, j, p, th, tw, s)
+(
+    v = k; i = mb_vB[v] = max(0, min(MB_N - 1, mb_vB[v]|0)); b = mb_B(i); t = b[mb_kType];
+    nl = ui_jpad_fit(pad_MBV, ui_jpad_modw(3), MB_PSIZ);
+    h1 = uix_jpadHeight(nl);
+    ui_font(); gfx_measurestr("Ag", tw, th); th /= max(0.1, uix_drawconfig_current[9]);
+    hg = mb_vG[v] ? ui_jheight(blockId, h1 + ui_jd_ctgr + 8 + th + 8 + 90, h1 + ui_jd_ctgr + 8 + th + 8 + 40, ui_height()) - h1 - ui_jd_ctgr - 8 - th - 8 : 0;
+    hneed = h1 + ui_jd_ctgr + 8 + th + 8 + hg;
+    (ui_height() >= hneed) ? (
+        ui_split_top(hneed);
+            zzmi = ui_hover();
+            keepBlockInfos(blockId);
+            zzmi ? (ui_push(); ui_color(Col_Frame); ui_border(); ui_pop(););
+            sprintf(#mb_ttl, "Meta %c", 'A' + k);
+            control_group(#mb_ttl);
+            ui_pad(0, ui_cg_pad_top, 0, ui_cg_pad_bottom);
+            ui_split_top(h1);
+                ui_pad(1, 2, 2, 2);
+                mSL_setStrArray(pad_MBV_Labs, MB_PSIZ);
+                sprintf(pad_MBV_Labs[0], "B%d", i + 1);
+                strcpy(pad_MBV_Labs[1], (t === 0) ? "No type" : mb_TyName(t)); // (2026-12-01 : short)
+                strcpy(pad_MBV_Labs[7], "Actions");
+                (t === mb_TyLFO) ? (
+                    sx_Nth("Sine|Triangle|Saw up|Saw down|Square|Curve", max(0, min(5, b[mb_kShape])), #mb_t1); sprintf(pad_MBV_Labs[2], "Shape : %s", #mb_t1);
+                    (b[mb_kShape] === mod_LfoCurve) ? (crv_Name(#mb_t1, b[mb_kCurve]); sprintf(pad_MBV_Labs[3], "Curve %s", #mb_t1););
+                ) :
+                (t === mb_TyRandom) ? (
+                    sx_Nth("Step|Smooth|Walk", max(0, min(2, b[mb_kMode])), #mb_t1); sprintf(pad_MBV_Labs[2], "Mode : %s", #mb_t1);
+                    sx_Nth("Uniform|Gauss|Binary|Curve", max(0, min(3, b[mb_kLaw])), #mb_t1); sprintf(pad_MBV_Labs[3], "Law : %s", #mb_t1);
+                    (b[mb_kLaw] === mod_RnCurve) ? (crv_Name(#mb_t1, b[mb_kRCurve]); sprintf(pad_MBV_Labs[4], "Curve %s", #mb_t1););
+                    mb_SrcLab(b[mb_kTrig], #mb_t1); sprintf(pad_MBV_Labs[5], "Trig : %s", #mb_t1);
+                    strcpy(pad_MBV_Labs[6], b[mb_kDetect] ? "Detect : env" : "Detect : wave");
+                ) :
+                (t === mb_TyMath) ? (
+                    sx_Nth("Scale|Mul|Add|Sub|Min|Max|Abs|Env|Gate|Slew|Log|Exp", max(0, min(11, b[mb_kOp])), #mb_t1); sprintf(pad_MBV_Labs[2], "Op : %s", #mb_t1);
+                    mb_SrcLab(b[mb_kA], #mb_t1); sprintf(pad_MBV_Labs[3], "A : %s", #mb_t1);
+                    (b[mb_kB] > 0) ? (mb_SrcLab(b[mb_kB], #mb_t1); sprintf(pad_MBV_Labs[4], "B : %s", #mb_t1);) : strcpy(pad_MBV_Labs[4], "B : the value");
+                );
+                c = 8; loop(8, ((j = mb_ValK(t, c)) >= 0) ? mb_SFmt(j, b[j], pad_MBV_Labs[c]); c += 1;);
+                j = 0;
+                loop(MB_NI,
+                    p = b + MB_IN0 + 4 * j;
+                    (t === 0) ? 0 : ((p[0] > 0) && (p[1] > 0)) ? (
+                        mb_SrcLab(p[1], #mb_t1); sprintf(pad_MBV_Labs[16 + 2 * j], "%s ~ %s", mb_SName(p[0]), #mb_t1);
+                        sprintf(pad_MBV_Labs[17 + 2 * j], (p[2] > 0) ? "Depth +%.2f" : "Depth %.2f", p[2]);
+                    ) : (
+                        sprintf(pad_MBV_Labs[16 + 2 * j], "Input %d : none", j + 1);
+                    );
+                    j += 1;
+                );
+                c = 0; loop(MB_PSIZ, pad_MBV_Colrs[c] = (strlen(pad_MBV_Labs[c]) > 0) ? Col_P1 : Col_Inactive; c += 1;);
+                // the roles : the block (Navigation), the type (Choice), the choices of the type, Actions ; the values ;
+                // the inputs (Choice) and their depths (Value)
+                ui_jpad_roles_set(pad_MBV, 0, "ncccccca");
+                ui_jpad_roles_set(pad_MBV, 8, "vvvvvvvv");
+                ui_jpad_roles_set(pad_MBV, 16, "cvcvcvcv");
+                d3_Pad_Modes(pad_MBV, pad_MBV_Labs, pad_MBV_Colrs, MB_PSIZ);
+                j = 0; loop(MB_NI, p = b + MB_IN0 + 4 * j; ui_jpad_mark(pad_MBV, 16 + 2 * j, (p[0] > 0) && (p[1] > 0), 0); j += 1;);
+                zz = control_jpad(pad_MBV, nl, ui_jfit_nc, 3);
+                c = ui_jpad_cell_at();
+                dr = mb_Drag(blockId, v, c);
+                (zz > 0) ? (
+                    ui_GFXdoNow |= 4;
+                    ((zz & (ui_jpad_ev_lmc | ui_jpad_ev_rmc)) && !((zz & ui_jpad_ev_lmc) && (dr & 2))) ? mb_PadCell(v, pad_MBV[ui_jpad_last] - 1, zz);
+                );
+            ui_pop();
+            // the output : its value, and on demand (Actions) its graph
+            ui_pad(2, 3, 2, 2);
+            x = ui_left_retina(); y = ui_top_retina(); w = ui_width_retina(); h = ui_height_retina();
+            mb_hist[v * MB_HN + mb_hpos[v]] = mb_out[i]; mb_hpos[v] = (mb_hpos[v] + 1) % MB_HN;
+            ui_font(); // (2026-12-01, the user : the font of the module, not the small one left by the pad)
+            uix_jbg_color(); s = (0.299 * uix_jbg_r + 0.587 * uix_jbg_g + 0.114 * uix_jbg_b) > 0.5;
+            gfx_set(s ? 0.12 : 0.9, s ? 0.12 : 0.9, s ? 0.12 : 0.9, 0.85);
+            sprintf(#mb_lb, (t === 0) ? "B%d : no type (the cell Type)" : "B%d : out %.4g", i + 1, mb_out[i]);
+            gfx_x = x + 4; gfx_y = y + 2; gfx_drawstr(#mb_lb);
+            gfx_measurestr("Ag", tw, th);
+            (mb_vG[v] && (h - th - 8 > 20)) ? mb_Graph(v, x, y + th + 6, w, h - th - 8);
+            (t > 0) ? (uix_janim = 1); // (the value moves : drawn at each run)
+        ui_pop();
+    );
+);
+
+// Save / load with the project : the blocks, the views (record 'mbk1', the last one : older projects end before it)
+function mb_Serialize()
+(
+    (file_avail(0) >= 0) ? (
+        (file_avail(0) > 0) ? (
+            memset(ser_hdr, 0, 4);
+            load_mem(0, ser_hdr, 4);
+            ((ser_hdr[0] === 'mbk1') && (ser_hdr[1] === MB_N) && (ser_hdr[2] === MB_BS) && (ser_hdr[3] === MB_NV)) ? (
+                load_mem(0, mb_lib, MB_N * MB_BS);
+                load_mem(0, mb_vB, MB_NV); load_mem(0, mb_vG, MB_NV);
+                memset(mb_ini, 0, MB_N);
+                mSL_log(SysLogBox, "Meta : the blocks of modulation loaded");
+            );
+        );
+    ) : (
+        ser_hdr[0] = 'mbk1'; ser_hdr[1] = MB_N; ser_hdr[2] = MB_BS; ser_hdr[3] = MB_NV;
+        save_mem(0, ser_hdr, 4);
+        save_mem(0, mb_lib, MB_N * MB_BS);
+        save_mem(0, mb_vB, MB_NV); save_mem(0, mb_vG, MB_NV);
+    );
+);
