@@ -16,6 +16,7 @@ fragment.fodt the new chapters, made by the same chain (pandoc --toc, layout.py,
               its text, is INSERTED before the heading (of any level) whose text is T ; nothing is replaced. The
               fragment starts with the headings of its context (a chapter "# ...", a section "## ..." for
               subsections), which are not taken.
+              (2026-12-01) "T@k" : the k-th heading whose text is T (1 ...), when several have it.
 prefix        added to the names of the automatic styles of the fragment (default "x2_"), to keep them apart.
 
 The named styles and fonts used by the fragment must exist in the target (reported if not). Update the table of
@@ -96,8 +97,15 @@ tbody = tgt[ta:tb]
 if part.startswith('sub:'):
     # ---- insert sections (or subsections) before a heading of any level
     title = ' '.join(part.split(':', 2)[2].split())
+    nth = 0
+    mm = re.match(r'(.*)@(\d+)$', title)
+    if mm:
+        title, nth = mm.group(1).strip(), int(mm.group(2))
     heads = [mm for mm in re.finditer(r'<text:h\b[^>]*>(.*?)</text:h>', tbody, re.S)
              if ' '.join(re.sub(r'<[^>]+>', '', mm.group(1)).split()) == title]
+    if nth:
+        assert len(heads) >= nth, 'heading not found %d times: %s' % (nth, title)
+        heads = [heads[nth - 1]]
     assert len(heads) == 1, 'heading not found (or found twice): ' + title
     start = end = heads[0].start()
 elif part.startswith('before:'):
