@@ -100,7 +100,7 @@ Le pad a huit lignes. Les cellules de valeurs suivent la règle « Std » (voir 
 | 3 | Cols : le nombre de colonnes, « auto » : celui des sorties utilisées | comme Rows |
 | 4, 5 | A, B : les permutations des lignes et des colonnes | les deux clics : leur menu |
 | 6 | Projector n : le projecteur piloté | gauche : le suivant ; Shift + gauche : le précédent ; droit : menu |
-| 7 | Actions | les deux clics : Rename…, Duplicate into (une autre Sound Brush, remplacée), Clear (nom, réglages, permutations), Export : SBn, Export : all the Sound Brushes used, Panels Power and Brush |
+| 7 | Actions | les deux clics : Rename…, Duplicate into (une autre Sound Brush, remplacée), Clear (nom, réglages, permutations), Freeze (voir « Le jeu »), Export : SBn, Export : all the Sound Brushes used, Panels Power and Brush |
 | 8 | Spread : l'étalement, un facteur de la largeur et de la hauteur (0,1 à 10 ; 1) ; « ~ » : modulé | Std |
 | 9 | Power : le profil d'énergie, de −1 (presque uniforme) à 1 (concentré près du centre) ; 0 : un cône | Std |
 | 10 | Shape : le contour, du cercle (0) au carré (1) et à la croix (2) | Std |
@@ -150,6 +150,14 @@ Un projecteur ne peut être piloté que par une vue à la fois. Si une autre vue
 pilote déjà, le pinceau reste levé et une bande, en bas du module, l'annonce en couleur vive : « Sound Brush A : the
 projector 1 is driven by MetaSurface A ». Elle disparaît d'un clic sur elle, par la cellule Play / Edit, par la touche
 x, ou dès que la vue obtient le projecteur. Les MetaSurfaces ont la même bande.
+
+Figer la matrice. « Actions › Freeze : the matrix as a new configuration » met la matrice telle qu'elle sonne à cet
+instant (les valeurs des cases, la loi, le volume et sa modulation, les permutations) dans une configuration nouvelle de
+la bibliothèque : le Conf Editor la crée (le plus grand numéro libre au-dessous de « copy », 4094 ; le nom « SB3 nom » ou « SB3 frozen ») et
+l'enregistre aussitôt ; elle devient la configuration courante de son anneau. Les diffusions d'entrée et de sortie du
+projecteur n'y sont pas : un projecteur qui charge la configuration applique les siennes. Rien ne sonne (aucune case
+active) : rien n'est créé, le journal le dit. On garde ainsi un état trouvé au pinceau, pour le rappeler par une scène,
+le placer sur une MetaSurface ou le retoucher dans le Conf Editor.
 
 ## Les panneaux Power et Brush
 
