@@ -1,0 +1,228 @@
+/*
+    mSL_Modulators.jsfx-inc  (2026-12-01)
+
+    The engines of the modulations, common to the CMGS applications (see CMGS-Internals, "Modulations, méta-algorithmes et
+    réverbération") : taken out of Interstys (its LFO, Random and Math effects, the laws of its modulation inputs), without
+    its blocks of effects : functions on a small state and on settings given as arguments. Interstys calls them for each
+    channel at each sample ; Espaces (step 2) once per audio block for each of its blocks of modulation.
+
+    The values (the same as those of Interstys : its_Lfo..., its_Rn..., its_Mt..., its_ModA..., its_ModS..., its_ModF...) :
+        LFO shapes      mod_LfoSine 0, mod_LfoTri 1, mod_LfoSawUp 2, mod_LfoSawDown 3, mod_LfoSquare 4, mod_LfoCurve 5
+        Random modes    mod_RnStep 0, mod_RnSmooth 1, mod_RnWalk 2 ; laws mod_RnUnif 0, mod_RnGauss 1, mod_RnBin 2,
+                        mod_RnCurve 3 ; detection of the trigger mod_RnDtWave 0, mod_RnDtEnv 1
+        Math            mod_MtScale 0, Mul 1, Add 2, Sub 3, Min 4, Max 5, Abs 6, Env 7, Gate 8, Slew 9, Log 10, Exp 11
+        Laws            actions mod_ModA_Add 1, Scale 2, Oct 3, dB 4 ; shapes mod_ModS_Lin 0, Exp 1, Log 2, Crv 3 ;
+                        flags (the word of the law) : bit 1 the bypass (mod_ModF_Byp 2), bits 2 ... 4 the action (0 : the
+                        default), bits 5 ... 6 the shape, bit 7 unipolar (mod_ModF_Uni 128), bits 8 ... 13 the curve
+    The curves : those of mSL_Curves (crv_tab, crv_tbE, crv_tbc ; CRV_TN, CRV_TS, CRV_TG) : included after it.
+
+    Functions :
+        mod_Cyc(ct, x)                      the table ct of a curve (crv_tab + k CRV_TS + CRV_TG) at x in [0, 1[ (a cycle,
+                                            cubic interpolation)
+        mod_Xfer(u, k, uni)                 the transfer function of the curve k (see its comment)
+        mod_Law(x, b, f, att, dep, da, k)   the law of a modulation input : x its value, b the value of the setting, f its
+                                            flags, att its attenuverter, dep its depth, da the default action, k the unit
+        mod_LfoWave(sh, x, ct)              the shape sh at the phase x (ct : the table of the curve of mod_LfoCurve)
+        mod_RnDraw(lw, ct), mod_RnIvl(jt), mod_RnClock(q, rt, jt), mod_RnEdge(q, x, th),
+        mod_RnTrig(q, x, th, dt, kr, ks), mod_RnTick(q, rt, jt, g)     the Random : a draw, its clock, its trigger
+        mod_RnChan(p, tk, md, lw, ct, cr, qv, qw, wl, n, gk, s)        one channel of the Random at a sample : its new value
+        mod_MathOp(op, a, b, p, ka, kr, up, dn)                        an operation of the Math (p : its state)
+*/
+
+mod_LfoSine = 0; mod_LfoTri = 1; mod_LfoSawUp = 2; mod_LfoSawDown = 3; mod_LfoSquare = 4; mod_LfoCurve = 5; mod_LfoCnt = 6;
+mod_RnStep = 0; mod_RnSmooth = 1; mod_RnWalk = 2; mod_RnModeCnt = 3;
+mod_RnUnif = 0; mod_RnGauss = 1; mod_RnBin = 2; mod_RnCurve = 3; mod_RnLawCnt = 4;
+mod_RnDtWave = 0; mod_RnDtEnv = 1;
+mod_RnHyst = 0.01;  // the hysteresis of a trigger : an edge above the threshold + mod_RnHyst, again armed at the threshold
+mod_RnJump = 2; mod_RnReArm = 1.25; // (detect Env : an attack, then armed again, see mod_RnTrig)
+mod_RnCW = 14;      // the words of the state of a channel of the Random (see mod_RnChan)
+mod_MtScale = 0; mod_MtMul = 1; mod_MtAdd = 2; mod_MtSub = 3; mod_MtMin = 4; mod_MtMax = 5; mod_MtAbs = 6; mod_MtEnv = 7;
+mod_MtGate = 8; mod_MtSlew = 9; mod_MtLog = 10; mod_MtExp = 11; mod_MtCnt = 12;
+mod_ModF_Byp = 2; mod_ModF_Uni = 128;
+mod_ModA_Add = 1; mod_ModA_Scale = 2; mod_ModA_Oct = 3; mod_ModA_dB = 4;
+mod_ModS_Lin = 0; mod_ModS_Exp = 1; mod_ModS_Log = 2; mod_ModS_Crv = 3;
+
+// The table "ct" of a curve at x in [0, 1[, a cycle (cubic interpolation : the table has a guard before and after)
+function mod_Cyc(ct, x)
+local (u, k, p)
+(
+    u = x * CRV_TN; k = floor(u); u -= k; p = ct + k;
+    p[0] + 0.5 * u * (p[1] - p[-1] + u * (2 * p[-1] - 5 * p[0] + 4 * p[1] - p[2] + u * (3 * (p[0] - p[1]) + p[2] - p[-1])));
+);
+
+/*
+    the transfer function of the curve "k" (its table : crv_tab) : bipolar (uni 0), u in [-1, 1] covers the part edited :
+    Env, HEnv, Wave : F((u + 1) / 2), u held in [-1, 1], Env and HEnv : 2 F - 1 ; QWave : F(u / 4), HWave : F(u / 2), the
+    curve edited for u in [0, 1], odd (-u gives -y) ; beyond, the cycle of the form ; unipolar (uni not 0), u in [0, 1] :
+    Env, HEnv, Wave : F(u) ; QWave, HWave : as bipolar ; cubic interpolation (Catmull-Rom), linear in the first and the last
+    intervals of Env, HEnv, Wave (not a cycle) ; a curve that does not exist : 0
+*/
+function mod_Xfer(u, k, uni) local(ty, t, x, j, p)
+(
+    crv_tbE[k] ? (
+        ty = crv_tbc[k * CRV_BS + crv_fT];
+        t = crv_tab + k * CRV_TS + CRV_TG;
+        ((ty === CRV_QWAVE) || (ty === CRV_HWAVE)) ? (
+            x = u * ((ty === CRV_QWAVE) ? 0.25 : 0.5);
+            x = (x - floor(x)) * CRV_TN;
+            j = floor(x); x -= j; p = t + j;
+            p[0] + 0.5 * x * (p[1] - p[-1] + x * (2 * p[-1] - 5 * p[0] + 4 * p[1] - p[2] + x * (3 * (p[0] - p[1]) + p[2] - p[-1])));
+        ) : (
+            x = (uni ? max(0, min(1, u)) : 0.5 * (max(-1, min(1, u)) + 1)) * (CRV_TN - 1);
+            j = min(CRV_TN - 2, floor(x)); x -= j; p = t + j;
+            x = ((j === 0) || (j === CRV_TN - 2)) ? p[0] + x * (p[1] - p[0]) :
+                p[0] + 0.5 * x * (p[1] - p[-1] + x * (2 * p[-1] - 5 * p[0] + 4 * p[1] - p[2] + x * (3 * (p[0] - p[1]) + p[2] - p[-1])));
+            ((ty === CRV_WAVE) || uni) ? x : 2 * x - 1;
+        );
+    ) : 0;
+);
+
+/*
+    the law of a modulation input : x its value, b the value of the setting it modulates, f its flags, att its attenuverter,
+    dep its depth, da its action when its law is the default one (mod_ModA_...), k the unit of its depth in the unit of b
+    (action Add) ; u = x * att ; unipolar : (u + 1) / 2 ; the shape : Lin u, Exp u |u|, Log sign(u) sqrt(|u|), Curve mod_Xfer ;
+    then the action with the depth d : Add b + k d u, Scale b (1 + d u), Oct b 2^(d u), dB b 10^(d u / 20) ; bypass : b
+    (no source : the caller gives b)
+*/
+function mod_Law(x, b, f, att, dep, da, k)
+local (a, s)
+(
+    (f & mod_ModF_Byp) ? b : (
+        x *= att;
+        (f & mod_ModF_Uni) ? (x = 0.5 * (x + 1));
+        s = (f >> 5) & 3;
+        (s === mod_ModS_Exp) ? (x *= abs(x)) :
+        (s === mod_ModS_Log) ? (x = (x < 0) ? -sqrt(-x) : sqrt(x)) :
+        (s === mod_ModS_Crv) ? (x = mod_Xfer(x, (f >> 8) & 63, f & mod_ModF_Uni));
+        x *= dep;
+        ((a = (f >> 2) & 7) === 0) ? (a = da);
+        (a === mod_ModA_Add) ? b + k * x :
+        (a === mod_ModA_Scale) ? b * (1 + x) :
+        (a === mod_ModA_Oct) ? b * (2 ^ max(-30, min(30, x))) :
+        b * (10 ^ (max(-600, min(600, x)) / 20));
+    );
+);
+
+// LFO : the shape "sh" at the phase x in [0, 1[ (ct : the table of the curve of the shape Curve), in [-1, 1]
+function mod_LfoWave(sh, x, ct)
+(
+    (sh === mod_LfoCurve) ? mod_Cyc(ct, x) :
+    (sh === mod_LfoSine) ? sin(2 * $pi * x) :
+    (sh === mod_LfoTri) ? ((x < 0.5) ? 4 * x - 1 : 3 - 4 * x) :
+    (sh === mod_LfoSawUp) ? 2 * x - 1 :
+    (sh === mod_LfoSawDown) ? 1 - 2 * x :
+    ((x < 0.5) ? 1 : -1);
+);
+
+// Random : a draw of the law "lw" (ct : the table of the curve of the law Curve)
+function mod_RnDraw(lw, ct)
+(
+    // Gauss : the sum of 4 uniforms in [0, 1] (sigma sqrt(4 / 12)), brought to sigma 1/3 : (sum - 2) x 0.5774
+    (lw === mod_RnGauss) ? max(-1, min(1, (rand(1) + rand(1) + rand(1) + rand(1) - 2) * 0.5774)) :
+    (lw === mod_RnBin) ? ((rand(1) < 0.5) ? -1 : 1) :
+    (lw === mod_RnCurve) ? mod_Cyc(ct, rand(1)) :
+    rand(2) - 1;
+);
+
+// Random : the inverse of the length of the next interval of a clock (relative to the rate) : 1 - jt + jt x an exponential
+// draw of mean 1 (regular at 0, Poisson at 1)
+function mod_RnIvl(jt) ( 1 / max(0.001, 1 - jt - jt * log(max(0.000001, 1 - rand(1)))); );
+
+// Random : the clock at "q" (q[0] its phase, q[1] the inverse of the length of the current interval) moves by "rt" (ticks
+// per sample, or per call) : 1 at a tick
+function mod_RnClock(q, rt, jt)
+(
+    ((q[0] += rt * q[1]) >= 1) ? (
+        q[0] -= floor(q[0]);
+        q[1] = mod_RnIvl(jt);
+        1;
+    ) : 0;
+);
+
+// Random : a rising edge of the trigger "x" (above the threshold "th" + mod_RnHyst, after having been at or below "th") ;
+// q[9] : its state (1 : above)
+function mod_RnEdge(q, x, th)
+(
+    q[9] ? ( (x <= th) ? (q[9] = 0); 0; ) : (x > th + mod_RnHyst) ? ( q[9] = 1; 1; ) : 0;
+);
+
+// Random : a rising edge of the trigger "x", detected on its wave ("dt" 0, mod_RnEdge) or on its envelope ("dt" 1 : an
+// attack) : q[11] the envelope (an instant attack, then the release "kr"), q[12] its recent level (a one pole, "ks") ; an
+// attack : the envelope above the threshold "th" (at least 0.001) and mod_RnJump times its recent level ; again armed when
+// it is back to mod_RnReArm times this level, or under half the threshold
+function mod_RnTrig(q, x, th, dt, kr, ks)
+(
+    dt ? (
+        x = abs(x);
+        q[11] = (x > q[11] * kr) ? x : q[11] * kr;
+        th = max(0.001, th);
+        x = q[9] ? ( ((q[11] <= mod_RnReArm * q[12]) || (q[11] <= 0.5 * th)) ? (q[9] = 0); 0; ) :
+            ((q[11] > th) && (q[11] > mod_RnJump * q[12])) ? ( q[9] = 1; 1; ) : 0;
+        q[12] += ks * (q[11] - q[12]);
+        x;
+    ) : mod_RnEdge(q, x, th);
+);
+
+// Random : the clock at "q" and the trigger "g" (1 : a rising edge) : 1 at a tick ; a trigger restarts the clock ; rate 0 :
+// the triggers only ; q[10] the phase of the mode Smooth (q[7] the steps since the last trigger, q[8] the inverse of that
+// interval : 0 when no trigger came for two of these intervals)
+function mod_RnTick(q, rt, jt, g) local(t)
+(
+    q[7] += 1;
+    (q[7] * q[8] > 2) ? (q[8] = 0); // (the triggers stopped : the speed of the clock)
+    t = g ? (
+        q[8] = 1 / q[7]; q[7] = 0;
+        q[0] = 0; q[1] = mod_RnIvl(jt);
+        1;
+    ) : (rt > 0) ? mod_RnClock(q, rt, jt) : 0;
+    q[10] = t ? 0 : min(1, q[10] + max(rt * q[1], q[8]));
+    t;
+);
+
+/*
+    Random : the channel at "p" (mod_RnCW words : 2 the value at the start of the interval, 3 the new value, 4 the value
+    before the steps, 5 the value after the glide, 6 the value of the mode Walk ; the others : its clock, see mod_RnTick) ;
+    "tk" 1 at its tick ; md the mode, lw the law (ct the table of its curve), cr the probability to take the common value
+    "qv" (or, Walk, the common step "qw"), wl the step of the walk, n the levels (n >= 2), gk the glide (one pole), s the
+    phase of the mode Smooth (that of its clock, or of the common clock) : returns its value after the glide (p[5])
+*/
+function mod_RnChan(p, tk, md, lw, ct, cr, qv, qw, wl, n, gk, s) local(x, v)
+(
+    tk ? (
+        (md === mod_RnWalk) ? (
+            x = p[6] + ((rand(1) < cr) ? qw : wl * mod_RnDraw(lw, ct));
+            x = (x > 1) ? 2 - x : (x < -1) ? -2 - x : x;
+            p[6] = max(-1, min(1, x));
+        ) : (
+            p[2] = p[4]; // (from where it is : a trigger may come before the end of the interval)
+            p[3] = (rand(1) < cr) ? qv : mod_RnDraw(lw, ct);
+        );
+    );
+    v = (md === mod_RnWalk) ? p[6] : (md === mod_RnStep) ? p[3] : (
+        s = s * s * (3 - 2 * s);
+        p[2] + (p[3] - p[2]) * s;
+    );
+    p[4] = v;
+    (n >= 2) ? ( v = 2 * floor(0.5 * (v + 1) * (n - 1) + 0.5) / (n - 1) - 1; );
+    p[5] += gk * (v - p[5]);
+);
+
+/*
+    Math : the operation "op" on a and b ; p[0] the state of Env (the envelope), Gate (1 : open), Slew (the value) ; ka, kr
+    the coefficients of the attack and of the release (Env), up, dn the steps of Slew (a unit in "attack", "release")
+*/
+function mod_MathOp(op, a, b, p, ka, kr, up, dn) local(x)
+(
+    (op === mod_MtMul) ? a * b :
+    (op === mod_MtAdd) ? a + b :
+    (op === mod_MtSub) ? a - b :
+    (op === mod_MtMin) ? min(a, b) :
+    (op === mod_MtMax) ? max(a, b) :
+    (op === mod_MtAbs) ? abs(a) :
+    (op === mod_MtEnv) ? ( x = abs(a); p[0] += ((x > p[0]) ? ka : kr) * (x - p[0]); ) :
+    (op === mod_MtGate) ? ( p[0] ? ( (a <= b) ? (p[0] = 0); ) : ( (a > b + mod_RnHyst) ? (p[0] = 1); ); p[0]; ) :
+    (op === mod_MtSlew) ? ( p[0] += max(-dn, min(up, a - p[0])); ) :
+    (op === mod_MtLog) ? 20 * log10(max(abs(a), 0.000001)) :
+    (op === mod_MtExp) ? 10 ^ (min(a, 120) / 20) :
+    a;
+);
