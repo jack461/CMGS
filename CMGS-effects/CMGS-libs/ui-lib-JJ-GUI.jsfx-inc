@@ -351,11 +351,15 @@ function uix_jsl_short(label) local(n, i, j, k, c, d, keep, cut)
     strcpy_substr(#uix_jsl_t, label, j, n - j); strcat(#uix_jsl_lab, #uix_jsl_t);
     cut;
 );
-function uix_jsl_width(k) local(m)
+// (2026-12-02, the user) the width set in the menu of a slider (Labels : wider / narrower, steps of 4 units from the auto
+// width ; bits 16-22 of uix_jdlM, see UIX_JDLF_LAB)
+function uix_jsl_width(k) local(m, a, lw)
 (
     m = uix_jsl_mod & 1023;
     (uix_jslF[m] !== gfx_executed) ? (uix_jslP[m] = uix_jslC[m]; uix_jslC[m] = 0; uix_jslF[m] = gfx_executed;);
-    max(k, min(max(uix_jslP[m], uix_jslC[m]), floor(ui_width() * 0.6)));
+    a = max(k, min(max(uix_jslP[m], uix_jslC[m]), floor(ui_width() * 0.6)));
+    lw = ((uix_jdlM > 0) && (uix_jsl_mod >= 0) && (uix_jsl_mod < UIX_JMHN)) ? (abs(uix_jdlM[uix_jsl_mod|0]) >> 16) & 127 : 0;
+    lw ? max(20, min(a + 4 * (lw - 64), ui_width() - 40)) : a;
 );
 // the width that the label "s" (formatted) needs, in the font of the label (after ui_fontsize ...) : kept for the module
 function uix_jsl_need(s) local(m, w, h)
@@ -1644,7 +1648,9 @@ function ui_jdials_can(m) ( (uix_jdlR > 0) && (m >= 0) && (m < UIX_JMHN) && (gfx
 // presentation of the module is its own (set by the user) ; UIX_JDLF_FOL it follows the default of its family (uix_jfd_...)
 // (2026-12-02 : the space was bits 5-9, 8 units a step, the flags 1024 and 2048 : the values of the first tests are
 // converted at the load, uix_jdl_conv)
-UIX_JDLF_SET = 16383; UIX_JDLF_OWN = 16384; UIX_JDLF_FOL = 32768;
+// (2026-12-02, the user) bits 16-22 : the width of the labels of the sliders of the module (0 auto : its longest label ; lw :
+// lw - 64 steps of 4 units more or less, see uix_jsl_width ; kept with the dials : UIX_JDLF_LAB)
+UIX_JDLF_LAB = 127 * 65536; UIX_JDLF_SET = 16383 + UIX_JDLF_LAB; UIX_JDLF_OWN = 16384; UIX_JDLF_FOL = 32768;
 function uix_jdl_val(sz, ak, f, ps) ( 1 + 2 * sz + 8 * ak + 32 * max(0, min(127, f)) + 4096 * ps; );
 function uix_jdl_conv(v) local(a, f)
 (
@@ -1665,7 +1671,7 @@ function ui_jdials_toggle(m) local(x, y)
 (
     ((uix_jdlM > 0) && (m >= 0) && (m < UIX_JMHN)) ? (
         x = uix_jdlM[m|0]; y = abs(x) & UIX_JDLF_SET;
-        ui_jdials_set(m, (x > 0) ? -max(1, y) : (y & 1) ? y : 3);
+        ui_jdials_set(m, (x > 0) ? -max(1, y) : (y & 1) ? y : (y + 3)); // (never dials : medium, the labels kept)
     );
 );
 function uix_jdl_dia(sz) ( (sz === 0) ? 26 : (sz === 2) ? 50 : (sz === 3) ? 70 : 36; );
@@ -2047,12 +2053,13 @@ function ui_jdials_end()
 
 // The menu of a control (the module m, the name and the value shown ; dial : 1 a dial) : 2 a value typed, 3 the reset ; else 0
 // (the size, the arc, the space of the dials ; the controls shown, their order ; dials or sliders : done here)
-function uix_jca_menu(m, nm, vs, dial) local(x, sz, ak, f, ps, c, r, i, j, q, e, p, nv, act, h, fd, st)
+function uix_jca_menu(m, nm, vs, dial) local(x, sz, ak, f, ps, lb, lw, c, r, i, j, q, e, p, nv, act, h, fd, st)
 (
     r = 0;
     sprintf(#uix_jdl_mnu, "#%s : %s|Type a value...  (Cmd + right clic)|Reset  (Cmd + Shift + clic)", nm, vs);
     uix_jca_map[1] = 0; uix_jca_map[2] = 2; uix_jca_map[3] = 3; i = 4;
     x = uix_jdlM[m]; sz = (x >> 1) & 3; ak = (x >> 3) & 3; f = (x >> 5) & 127; ps = (x >> 12) & 3;
+    lb = abs(x) & UIX_JDLF_LAB; lw = lb >> 16; // (the width of the labels of the sliders : kept with the dials)
     dial ? (
         sprintf(#uix_jdl_it, "||>Size of the dials|%sSmall|%sMedium|%sLarge|<%sVery large", (sz === 0) ? "!" : "", (sz === 1) ? "!" : "",
             (sz === 2) ? "!" : "", (sz === 3) ? "!" : "");
@@ -2067,14 +2074,20 @@ function uix_jca_menu(m, nm, vs, dial) local(x, sz, ak, f, ps, c, r, i, j, q, e,
         strcat(#uix_jdl_mnu, #uix_jdl_it); uix_jca_map[i] = 0; i += 1;
         strcat(#uix_jdl_mnu, "|>More space|+1|+2|+5|+10|<+20|>Less space|-1|-2|-5|-10|<-20");
         j = 0; loop(10, uix_jca_map[i] = 70 + j; i += 1; j += 1;);
-        strcat(#uix_jdl_mnu, f ? "|Spread over the width (auto)" : "|!Spread over the width (auto)");
-        uix_jca_map[i] = 80; i += 1;
-        // (the position of the grid : with cells of a fixed width only)
-        f ? (
-            sprintf(#uix_jdl_it, "|>Position of the dials|%sLeft|%sCentre|<%sRight", (ps === 1) ? "!" : "", (ps === 0) ? "!" : "", (ps === 2) ? "!" : "");
-            strcat(#uix_jdl_mnu, #uix_jdl_it);
-            uix_jca_map[i] = 81; i += 1; uix_jca_map[i] = 82; i += 1; uix_jca_map[i] = 83; i += 1;
-        );
+        // (2026-12-02, the user) the position : spread over the width (f 0), or the grid of fixed cells placed left, centred or
+        // right (from "spread" : the usual width of the cells, f 64)
+        sprintf(#uix_jdl_it, "|>Position of the dials|%sSpread over the width|%sLeft|%sCentre|<%sRight", f ? "" : "!",
+            (f && (ps === 1)) ? "!" : "", (f && (ps === 0)) ? "!" : "", (f && (ps === 2)) ? "!" : "");
+        strcat(#uix_jdl_mnu, #uix_jdl_it);
+        uix_jca_map[i] = 80; i += 1; uix_jca_map[i] = 81; i += 1; uix_jca_map[i] = 82; i += 1; uix_jca_map[i] = 83; i += 1;
+    ) : (
+        // (2026-12-02, the user) the width of the labels of the sliders of the module : quick steps ; auto
+        lw ? sprintf(#uix_jdl_it, "||#Width of the labels : %+d", lw - 64) : strcpy(#uix_jdl_it, "||#Width of the labels : auto (the longest label)");
+        strcat(#uix_jdl_mnu, #uix_jdl_it); uix_jca_map[i] = 0; i += 1;
+        strcat(#uix_jdl_mnu, "|>Wider labels|+1|+2|+5|+10|<+20|>Narrower labels|-1|-2|-5|-10|<-20");
+        j = 0; loop(10, uix_jca_map[i] = 85 + j; i += 1; j += 1;);
+        strcat(#uix_jdl_mnu, lw ? "|Width of the labels : auto" : "|!Width of the labels : auto");
+        uix_jca_map[i] = 95; i += 1;
     );
     // the controls of this part of the module (the last frame where the mouse was there) : shown or not ; their order
     (!uix_jdl_hmenu && (uix_jhm === m) && (uix_jhn > 0)) ? (
@@ -2107,15 +2120,22 @@ function uix_jca_menu(m, nm, vs, dial) local(x, sz, ak, f, ps, c, r, i, j, q, e,
     uix_menu_end(c > 0);
     act = ((c >= 1) && (c < i)) ? uix_jca_map[c] : 0;
     ((act === 2) || (act === 3)) ? (r = act) :
-    ((act >= 10) && (act <= 13)) ? ui_jdials_set(m, uix_jdl_val(act - 10, ak, f, ps)) :
-    ((act >= 20) && (act <= 23)) ? ui_jdials_set(m, uix_jdl_val(sz, act - 20, f, ps)) :
+    ((act >= 10) && (act <= 13)) ? ui_jdials_set(m, uix_jdl_val(act - 10, ak, f, ps) + lb) :
+    ((act >= 20) && (act <= 23)) ? ui_jdials_set(m, uix_jdl_val(sz, act - 20, f, ps) + lb) :
     ((act >= 70) && (act <= 79)) ? (
         // (from "spread" : from the usual width)
         j = act - 70; st = ((j % 5) === 0) ? 1 : ((j % 5) === 1) ? 2 : ((j % 5) === 2) ? 5 : ((j % 5) === 3) ? 10 : 20;
-        ui_jdials_set(m, uix_jdl_val(sz, ak, max(1, min(127, (f ? f : 64) + ((j < 5) ? st : -st))), ps));
+        ui_jdials_set(m, uix_jdl_val(sz, ak, max(1, min(127, (f ? f : 64) + ((j < 5) ? st : -st))), ps) + lb);
     ) :
-    (act === 80) ? ui_jdials_set(m, uix_jdl_val(sz, ak, 0, ps)) :
-    ((act >= 81) && (act <= 83)) ? ui_jdials_set(m, uix_jdl_val(sz, ak, f, (act === 81) ? 1 : (act === 82) ? 0 : 2)) :
+    (act === 80) ? ui_jdials_set(m, uix_jdl_val(sz, ak, 0, ps) + lb) :
+    ((act >= 81) && (act <= 83)) ? ui_jdials_set(m, uix_jdl_val(sz, ak, f ? f : 64, (act === 81) ? 1 : (act === 82) ? 0 : 2) + lb) :
+    (((act >= 85) && (act <= 95)) && (x <= 0)) ? (
+        // (the labels of the sliders : from auto, from the width of the longest label ; the sliders stay sliders)
+        j = act - 85; st = ((j % 5) === 0) ? 1 : ((j % 5) === 1) ? 2 : ((j % 5) === 2) ? 5 : ((j % 5) === 3) ? 10 : 20;
+        lw = (act === 95) ? 0 : max(1, min(127, (lw ? lw : 64) + ((j < 5) ? st : -st)));
+        // (the other settings kept, bits 0-13 ; nothing else : 0, sliders)
+        st = (abs(x) & 16383) + lw * 65536; ui_jdials_set(m, st ? -st : 0);
+    ) :
     (act === 50) ? ui_jdials_toggle(m) :
     (act === 60) ? ( uix_jfd_save(m, h); ui_GFXdoNow |= 1; ) :
     (act === 61) ? ( ((fd = uix_jfd_save(m, h)) >= 0) ? uix_jfd_all(fd, h, m); ) :

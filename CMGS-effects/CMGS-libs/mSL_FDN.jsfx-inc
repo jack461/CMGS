@@ -1,0 +1,679 @@
+/*
+    mSL_FDN.jsfx-inc  (2026-12-02)
+
+    The engine of the feedback delay networks (step 6 of the design "Modulations, méta-algorithmes et réverbération", see
+    CMGS-Internals) : the Matrix, the Shimmer and the Reverb of Interstys (taken out of it : exec_matrix and its functions,
+    its_Mx_..., its_Rv_..., the same code), for Interstys and Espaces (its Reverb A ... D, step 7).
+    The settings : two arrays of the host, laid out as those of Interstys (fdP : its_Efx_Par1 ..., fdX : its_Efx_MxX ...) :
+      fdP : 0 decay (T60, s), 1 the matrix (FDN_House, FDN_Hadam, FDN_Ring, FDN_Mesh), 2 damping (Hz), 3 mix, 4 dmin (ms),
+            5 dmax (ms), 6 diffusion, 7 the loop (FDN_LpDecay, FDN_LpFreeze, FDN_LpGrow), 8 the seed, 9 the spread of the
+            delays (FDN_Sp...), 10 high pass (Hz), 11 the input (FDN_InDirect, FDN_InSpread, FDN_InFold) ;
+      fdX : 0 wow (ms), 1 its rate (Hz), 2 its spread, 3 glide (s), 4 Shimmer : its share ; Reverb : the tail (FDN_RvTl...),
+            5 Shimmer : shift (semitones) ; Reverb : the time of the tail (ms), 6 shift2 ; the threshold of the tail (dB),
+            7 the grain of the Shimmer (ms), 8 the lines at least, 9 predelay (ms), 10 size, 11 diffuse, 12 stages,
+            13 density, 14 early, 15 bass ;
+    fdK : the kind (FDN_KMat, FDN_KShim, FDN_KRev) ; fdC : the channels. The host computes the modulated values and the
+    source of each sample in a context (fdCx : FDN_CxSrc the address of its input channels, FDN_CxG their gain, FDN_CxT60,
+    FDN_CxDamp, FDN_CxSize (Reverb), FDN_CxDiff the modulated decay, damping, size, diffusion ; FDN_CxKn the nearest lines of
+    the mode Mesh ; FDN_CxLayP, FDN_CxLayN, FDN_CxLaySer : the speakers, x y z each, their count, their serial).
+    The work area : fdn_WorkSize(fdP, fdX, fdK, fdC) words from hd (after the header of the host), and a word of its mode
+    (fdM : 1 in use ; else : silence and a new start). fdn_Exec(fdP, fdX, fdK, fdC, fdCx, hd, fdM, out) adds the output of
+    each channel into out[c] ; returns 1 when a value was not finite (the state reset).
+    Prefix fdn_ (functions), FDN_ (constants). Included after mSL_Modulators.
+*/
+
+FDN_KMat = 0; FDN_KShim = 1; FDN_KRev = 2;
+FDN_CxSrc = 0; FDN_CxG = 1; FDN_CxT60 = 2; FDN_CxDamp = 3; FDN_CxSize = 4; FDN_CxDiff = 5; FDN_CxKn = 6; FDN_CxLayP = 7;
+FDN_CxLayN = 8; FDN_CxLaySer = 9; FDN_CxN = 12;
+FDN_FinMax = 10^30; // above (or NaN) : a value is not finite, the state that produced it is reset
+// Matrix : its matrices (P[1]), the work area (see fdn_Exec)
+FDN_House = 0; // Householder : I - d (2 / n) 1 1^T (d the diffusion ; 1 : lossless)
+FDN_Hadam = 1; // Hadamard : the fast transform / sqrt(n), on a power of 2 lines (the extra ones inside)
+FDN_Ring = 2; // Ring : rotations between the neighbouring lines (c, c + 1, the last one with the first), the angle d pi / 4
+FDN_Mesh = 3; // Mesh (2026-11-18) : rotations between each line and its nearest lines in space (see fdn_MeshPairs), the same angle
+FDN_TypeCnt = 4;
+// the loop (P[7]) : Decay (-60 dB after T60), Freeze (no loss, no input), Grow (+60 dB per T60, the loop saturates)
+FDN_LpDecay = 0; FDN_LpFreeze = 1; FDN_LpGrow = 2; FDN_LpCnt = 3;
+// the spread of the delays (P[9]) : geometric, linear, harmonic (multiples of the shortest one : pitched,
+// metallic), equal (all the shortest one : one comb, the most metallic), random (geometric)
+FDN_SpGeom = 0; FDN_SpLin = 1; FDN_SpHarm = 2; FDN_SpEqual = 3; FDN_SpRand = 4; FDN_SpCnt = 5;
+// the input (P[11]) : Direct (the channel c into the line c), Spread (the channel 0 into all the lines, signs alternated),
+// Fold (the channel c into the lines c, c + n, c + 2 n ... (n channels), signs alternated from a fold to the next ; the output
+// c : the mean of these lines, the same signs)
+FDN_InDirect = 0; FDN_InSpread = 1; FDN_InFold = 2; FDN_InCnt = 3;
+FDN_MaxL = 128; // lines at most
+FDN_MaxB = 1048576; // samples of a line at most (a power of 2)
+FDN_MaxW = 16777216; // samples of all the lines at most (fewer lines : longer delays ; Reverb : with its allpass, half a line each)
+FDN_H = 40; // words of its header (after the one of the work area)
+FDN_LW = 14; // words per line
+// Mesh : the area of the pairs (in the work area, after the vector of the matrix ; only in the mode Mesh) : 0 the count of
+// pairs, 1 the count of matchings, then the pairs grouped by matching (FDN_MePr : 2 words each), the pairs before their
+// grouping (FDN_MeTp), the nearest of each line (FDN_MeKn : FDN_MeshK each), the matchings used at each line
+// (FDN_MeUs : FDN_MeshM each), the matching of each pair (FDN_MeCl, also the distances while the nearest are sought)
+FDN_MeshK = 8; // nearest lines at most (the key nearest : the context of the host, FDN_CxKn ; 0 : 3)
+FDN_MeshM = 48; // matchings at most (a pair beyond is left out)
+FDN_MeshE = FDN_MaxL * FDN_MeshK; // pairs at most
+FDN_MePr = 2; FDN_MeTp = FDN_MePr + 2 * FDN_MeshE; FDN_MeKn = FDN_MeTp + 2 * FDN_MeshE;
+FDN_MeUs = FDN_MeKn + FDN_MaxL * FDN_MeshK; FDN_MeCl = FDN_MeUs + FDN_MaxL * FDN_MeshM;
+FDN_MeshW = FDN_MeCl + FDN_MeshE;
+// Reverb : the Matrix with, in front of its lines, a predelay, early reflections and diffusers (allpass in series), and an
+// allpass in each line (see fdn_Exec, fdn_RvInput) ; its settings : X[9] ... X[15]
+FDN_RvMaxS = 8; // stages of diffusion at most (allpass in series, per channel)
+FDN_RvTaps = 8; // early reflections per channel (taps of the predelay lines)
+FDN_RvErMs = 80; // their span (ms, times the size ; the first one from 5 ms)
+FDN_RvDfMs = 11; // the longest delay of a diffuser (ms, times the size ; the shortest one : 1.3 ms)
+FDN_RvMaxB = 2097152; // samples of a predelay line, of a diffuser at most (a power of 2)
+FDN_RvMaxP = 8388608; // samples of all the predelay lines at most (more channels : a shorter predelay)
+FDN_RvMaxD = 8388608; // samples of all the diffusers at most
+FDN_RvCW = 28; // words per channel : 0 ... 7 the delays of its diffusers, 8 ... 15 the times of its early reflections
+               // (samples, size 1), 16 ... 23 their gains, 24 its diffused input, 25 its early reflections (this sample)
+FDN_RvBassHz = 250; // the decay of the lows (bass) : below this frequency (a one pole low pass in each line)
+FDN_RvBassK = 1 - exp(-2 * $pi * FDN_RvBassHz / srate);
+// the tail (2026-11-18, MxX + 4 ; its time MxX + 5, ms ; its threshold MxX + 6, dB) : Normal, Gate (the wet signal open while
+// the input is above the threshold, and the time after), Swell (from an onset, the wet signal rises over the time, then it is
+// cut) ; the envelope of the input : its peak, a release of 50 ms ; the wet signal opens in 1 ms, closes in 15 ms
+FDN_RvTlNormal = 0; FDN_RvTlGate = 1; FDN_RvTlSwell = 2; FDN_RvTlCnt = 3;
+FDN_RvEnvK = exp(-1 / (0.05 * srate));
+FDN_RvOpenK = 1 - exp(-1 / (0.001 * srate)); FDN_RvCloseK = 1 - exp(-1 / (0.015 * srate));
+
+// Matrix : its count of lines : its channels, or the minimum count of lines (MxX + 8) ; Hadamard : the power of 2 above ; the
+// extra lines inside, without input nor output
+function fdn_Lines(fdP, fdX, fdK, fdC)
+local (n, k)
+(
+    n = max(1, min(FDN_MaxL, max(floor(fdC), floor(fdX[8]))));
+    (fdP[1] === FDN_Hadam) ? ( k = 1; while (k < n) (k *= 2); min(FDN_MaxL, k); ) : n;
+);
+
+// Reverb : its size (the factor of all its delays, MxX + 10, without its modulation) ; the Matrix, the Shimmer : 1
+function fdn_RvSize(fdP, fdX, fdK, fdC) ( (fdK === FDN_KRev) ? max(0.01, min(100, fdX[10])) : 1; );
+
+// Reverb : its stages of diffusion (MxX + 12 : allpass in series, per channel)
+function fdn_RvStages(fdP, fdX, fdK, fdC) ( max(0, min(FDN_RvMaxS, floor(fdX[12]))); );
+
+// Reverb : the size of a predelay line, a power of 2 above the predelay and the span of the early reflections (FDN_RvErMs x
+// the size), at most FDN_RvMaxB, and FDN_RvMaxP for all the channels (the delays are then shorter)
+function fdn_RvPreSize(fdP, fdX, fdK, fdC)
+local (d, b, n)
+(
+    d = (max(0, min(2000, fdX[9])) + FDN_RvErMs * fdn_RvSize(fdP, fdX, fdK, fdC)) * srate / 1000 + 4;
+    b = 64; while ((b < d) && (b < FDN_RvMaxB)) (b *= 2);
+    n = max(1, min(128, floor(fdC)));
+    while ((b > 64) && (b * n > FDN_RvMaxP)) (b /= 2);
+    b;
+);
+
+// Reverb : the longest predelay possible (ms), see fdn_RvPreSize
+function fdn_RvMaxPre(fdP, fdX, fdK, fdC) ( max(0, (fdn_RvPreSize(fdP, fdX, fdK, fdC) - 4) * 1000 / srate - FDN_RvErMs * fdn_RvSize(fdP, fdX, fdK, fdC)); );
+
+// Reverb : the size of the line of a diffuser, a power of 2 above the longest one (FDN_RvDfMs + 15 %, x the size), at most
+// FDN_RvMaxB, and FDN_RvMaxD for all the channels and all the stages (the delays are then shorter)
+function fdn_RvDifSize(fdP, fdX, fdK, fdC)
+local (d, b, n)
+(
+    d = FDN_RvDfMs * 1.15 * fdn_RvSize(fdP, fdX, fdK, fdC) * srate / 1000 + 4;
+    b = 16; while ((b < d) && (b < FDN_RvMaxB)) (b *= 2);
+    n = max(1, min(128, floor(fdC))) * max(1, fdn_RvStages(fdP, fdX, fdK, fdC));
+    while ((b > 16) && (b * n > FDN_RvMaxD)) (b /= 2);
+    b;
+);
+
+// Matrix : the room of a line beyond its delay (the delays all different ; Shimmer : the window of the pitch shifter)
+function fdn_Room(fdP, fdX, fdK, fdC)
+(
+    2 * FDN_MaxL + 4 + ((fdK === FDN_KShim) ? max(10, min(1000, fdX[7])) * srate / 1000 + 2 : 0);
+);
+
+// Matrix : the size of a line, a power of 2 above the longest delay (and the room to make the delays all different), at
+// most FDN_MaxB, and FDN_MaxW for all the lines (the delays are then shorter)
+function fdn_BufSize(fdP, fdX, fdK, fdC)
+local (d, b, n)
+(
+    d = (max(fdP[4], fdP[5]) * fdn_RvSize(fdP, fdX, fdK, fdC) + max(0, fdX[0])) * srate / 1000 + fdn_Room(fdP, fdX, fdK, fdC);
+    b = 64; while ((b < d) && (b < FDN_MaxB)) (b *= 2);
+    n = fdn_Lines(fdP, fdX, fdK, fdC) * ((fdK === FDN_KRev) ? 1.5 : 1); // (Reverb : the allpass of its lines, half a line each)
+    while ((b > 64) && (b * n > FDN_MaxW)) (b /= 2);
+    b;
+);
+
+// Reverb : the size of its work area beyond the one of the Matrix (np lines of bs samples) : the allpass of the lines (half a
+// line each), the words of the channels, the predelay lines, the diffusers (see fdn_Exec)
+function fdn_RvExtra(fdP, fdX, fdK, fdC, np, bs)
+local (n)
+(
+    n = max(1, min(128, floor(fdC)));
+    np * bs / 2 + n * (FDN_RvCW + fdn_RvPreSize(fdP, fdX, fdK, fdC) + fdn_RvStages(fdP, fdX, fdK, fdC) * fdn_RvDifSize(fdP, fdX, fdK, fdC));
+);
+
+// Matrix : the longest delay possible (s), see fdn_BufSize
+function fdn_MaxDelay(fdP, fdX, fdK, fdC) ( (fdn_BufSize(fdP, fdX, fdK, fdC) - fdn_Room(fdP, fdX, fdK, fdC)) / srate; );
+
+// Matrix : the loop can grow (Grow, or a Householder diffusion out of [0, 1]) : it saturates (fdn_Sat)
+function fdn_Grows(fdP, fdX, fdK, fdC, df)
+(
+    (fdP[7] === FDN_LpGrow) || ((fdP[1] === FDN_House) && ((df < 0) || (df > 1)));
+);
+
+// The size of the work area (words from hd, after the header of the host)
+function fdn_WorkSize(fdP, fdX, fdK, fdC) local(ns, bs)
+(
+    ns = fdn_Lines(fdP, fdX, fdK, fdC); bs = fdn_BufSize(fdP, fdX, fdK, fdC);
+    FDN_H + (FDN_LW + 2) * ns + ((fdP[1] === FDN_Mesh) ? FDN_MeshW : 0) + ns * bs + ((fdK === FDN_KRev) ? fdn_RvExtra(fdP, fdX, fdK, fdC, ns, bs) : 0);
+);
+
+
+/*
+    Matrix : the delays of the "np" lines (samples, below bs) from dmin to dmax (Par5, Par6, ms), in a low-discrepancy order
+    (the golden ratio : the neighbouring lines differ) shifted by the seed (Par9), according to the spread (Par10) :
+    geometric, linear, harmonic (the multiples of dmin up to dmax), random (geometric, a hash of the line and the seed) :
+    odd and all different (a line already there : 2 samples more) ; equal : all dmin, exactly (one comb) ;
+    for each line, the log of its gain for a decay of 1 s (-60 dB after T60 s : the gain exp(L / T60), see fdn_Exec) ;
+    Reverb : the delays for a size 1 (the lines read them times the size, fdn_RvSize here : the longest ones fit in the
+    lines), and the delay of the allpass of each line (a part of its delay, 15 to 35 %, in a low-discrepancy order), its
+    delay counted in the loop for the gain
+*/
+function fdn_Delays(fdP, fdX, fdK, fdC, ln, np, bs)
+local (d0, d1, c, u, d, q, dup, sp, k, sz, rv)
+(
+    rv = (fdK === FDN_KRev);
+    sz = fdn_RvSize(fdP, fdX, fdK, fdC);
+    d0 = max(1, min(fdP[4], fdP[5]) * srate / 1000);
+    d1 = min((bs - fdn_Room(fdP, fdX, fdK, fdC)) / sz, max(d0, max(fdP[4], fdP[5]) * srate / 1000));
+    d0 = min(d0, d1);
+    sp = fdP[9];
+    c = 0;
+    loop(np,
+        u = (c + 0.5) * 0.6180339887 + 0.1 * fdP[8];
+        (sp === FDN_SpRand) ? (u = sin(12.9898 * (c + 1) + 78.233 * (fdP[8] + 1)) * 43758.5453);
+        u -= floor(u);
+        (sp === FDN_SpEqual) ? (
+            d = floor(d0 + 0.5);
+        ) : (
+            (sp === FDN_SpLin) ? ( d = d0 + (d1 - d0) * u; ) :
+            (sp === FDN_SpHarm) ? ( k = max(1, floor(d1 / d0)); d = d0 * min(k, 1 + floor(u * k)); ) :
+            ( d = d0 * (d1 / d0) ^ u; );
+            d = floor(d) | 1;
+            dup = 1;
+            while (dup) (
+                dup = 0; q = ln; loop(c, (q[0] === d) ? (dup = 1); q += FDN_LW;);
+                dup ? (d += 2);
+            );
+        );
+        q = ln + c * FDN_LW;
+        q[0] = max(1, min((bs - 1) / sz, d));
+        rv ? (
+            u = (c + 0.5) * 0.7548776662 + 0.1 * fdP[8]; u -= floor(u);
+            q[11] = max(1, floor(q[0] * (0.15 + 0.2 * u)));
+        ) : (q[11] = 0);
+        q[1] = -3 * log(10) * (q[0] + q[11]) / srate;
+        (q[5] <= 0) ? (q[5] = q[0] * sz); // (the current delay : glides toward q[0] x the size, see fdn_Exec)
+        c += 1;
+    );
+);
+
+// Matrix : the saturation of the loop when it can grow (a rational tanh, as the Saturation, see its_Sat_Shape)
+function fdn_Sat(u)
+local (a)
+(
+    (u >= 4.97) ? 1 : (u <= -4.97) ? -1 :
+    ( a = u * u; u * (135135 + a * (17325 + a * (378 + a))) / (135135 + a * (62370 + a * (3150 + 28 * a))); );
+);
+
+// Reverb : a value in [0, 1[ from two integers and the seed (a hash, as the spread Random of the Matrix)
+function fdn_RvHash(a, b, sd)
+local (u)
+(
+    u = sin(12.9898 * (a + 1) + 78.233 * (b + 1) + 37.719 * (sd + 1)) * 43758.5453;
+    u - floor(u);
+);
+
+/*
+    Reverb : the tables of the "n" channels (FDN_RvCW words each from "cw"), for "ns" stages of diffusion : the delays of the
+    diffusers (samples, size 1 : from 1.3 ms to FDN_RvDfMs, geometric, each one moved by -15 to +15 %, a hash of the channel,
+    the stage and the seed), the times of the early reflections (one in each eighth of 5 ... FDN_RvErMs ms) and their gains
+    (falling, their signs random, the sum of their squares 1)
+*/
+function fdn_RvTables(fdP, fdX, fdK, fdC, cw, n, ns)
+local (c, cp, i, u, h, sd, t, a, s2)
+(
+    sd = fdP[8];
+    c = 0; cp = cw;
+    loop(n,
+        i = 0;
+        loop(ns,
+            u = (ns > 1) ? i / (ns - 1) : 0.5;
+            h = fdn_RvHash(c, i, sd);
+            cp[i] = max(1, 1.3 * (FDN_RvDfMs / 1.3) ^ u * (0.85 + 0.3 * h) * srate / 1000);
+            i += 1;
+        );
+        t = 0; s2 = 0;
+        loop(FDN_RvTaps,
+            h = fdn_RvHash(c, 16 + t, sd);
+            cp[8 + t] = (5 + (FDN_RvErMs - 5) * (t + h) / FDN_RvTaps) * srate / 1000;
+            a = exp(-1.5 * (t + h) / FDN_RvTaps);
+            cp[16 + t] = (fdn_RvHash(c, 32 + t, sd) < 0.5) ? -a : a;
+            s2 += a * a;
+            t += 1;
+        );
+        s2 = 1 / sqrt(s2);
+        t = 0; loop(FDN_RvTaps, cp[16 + t] *= s2; t += 1;);
+        c += 1; cp += FDN_RvCW;
+    );
+);
+
+/*
+    Reverb, the input of its lines (each sample, before them) : the channel c of the source (times the gain g) written in its
+    predelay line (pl + c pbs) ; read at the predelay (MxX + 9, gliding : gk) ; the early reflections : FDN_RvTaps taps of the
+    predelay lines after the predelay, their times times the size "sz" (the even taps : the channel, the odd ones : the next
+    channel), times the level early (MxX + 14 ; none in Freeze : fz) ; then the diffusers : "ns" allpass in series (w = y + gd
+    v, y = v - gd w, v : w delayed), the coefficient gd = diffuse (MxX + 11), their delays times the size ; for each channel
+    (FDN_RvCW words from cw) : 24 its diffused input, 25 its early reflections ; all the reads are interpolated (linear)
+    in the header (hd) : 23 the current predelay (samples ; -1 : to set), 24 the write position of the predelay lines, 25
+    the samples written since the start (up to pbs : an older sample is read as silence), 26 27 the same for the diffusers
+*/
+function fdn_RvInput(fdP, fdX, fdK, fdC, hd, cw, pl, pbs, dl, dbs, ns, n, src, g, sz, gk, fz)
+local (pm, dm, pw, pc, dw, dc, pd, er, gd, c, cp, q, q2, x, y, i, k, t, d, v, e, qd, w2)
+(
+    pm = pbs - 1; dm = dbs - 1;
+    pw = hd[24]; pc = hd[25]; dw = hd[26]; dc = hd[27];
+    d = max(0, min(pbs - 4, fdX[9] * srate / 1000));
+    (hd[23] < 0) ? (hd[23] = d) : (hd[23] += gk * (d - hd[23]));
+    pd = hd[23];
+    er = fz ? 0 : max(0, min(1, fdX[14]));
+    gd = max(-0.99, min(0.99, fdX[11]));
+    c = 0; cp = cw; q = pl;
+    loop(n,
+        x = g * src[c];
+        q[pw] = x;
+        // the predelay
+        (pd <= pc) ? ( v = pw - pd; i = floor(v); v -= i; y = q[i & pm]; y += v * (q[(i + 1) & pm] - y); ) : (y = 0);
+        // the early reflections
+        e = 0;
+        (er > 0) ? (
+            q2 = (c + 1 < n) ? q + pbs : pl; // (the next channel)
+            t = 0;
+            loop(FDN_RvTaps,
+                d = min(pbs - 2, pd + cp[8 + t] * sz);
+                (d <= pc) ? (
+                    v = pw - d; i = floor(v); v -= i;
+                    (t & 1) ? ( x = q2[i & pm]; x += v * (q2[(i + 1) & pm] - x); ) : ( x = q[i & pm]; x += v * (q[(i + 1) & pm] - x); );
+                    e += cp[16 + t] * x;
+                );
+                t += 1;
+            );
+        );
+        cp[25] = er * e;
+        // the diffusers
+        qd = dl + c * ns * dbs; k = 0;
+        loop(ns,
+            d = max(1, min(dbs - 2, cp[k] * sz));
+            (d <= dc) ? ( v = dw - d; i = floor(v); v -= i; x = qd[i & dm]; v = x + v * (qd[(i + 1) & dm] - x); ) : (v = 0);
+            w2 = y + gd * v;
+            qd[dw] = w2;
+            y = v - gd * w2;
+            qd += dbs; k += 1;
+        );
+        cp[24] = y;
+        c += 1; cp += FDN_RvCW; q += pbs;
+    );
+    hd[24] = (pw + 1) & pm; (pc < pbs) ? (hd[25] = pc + 1);
+    hd[26] = (dw + 1) & dm; (dc < dbs) ? (hd[27] = dc + 1);
+);
+
+/*
+    Matrix (a feedback delay network) : "np" delay lines (fdn_Lines), the line c fed by the channel c of the source (c below
+    the channels ; Hadamard : the extra lines have no input and no output ; input Spread : the channel 0 into all the lines,
+    with alternated signs ; input Fold : the channel c into the lines c, c + n, c + 2 n ... (n channels), the signs
+    alternated from a fold to the next, scaled by 1 / sqrt(its count of lines)) ; at each sample : the outputs of the lines
+    (their delay, then a one-pole low pass : the damping, and a one-pole high pass), the matrix (Householder : I - d (2 / np)
+    1 1^T, d the diffusion ; Hadamard : the fast transform, / sqrt(np) ; Ring : rotations of the angle d pi / 4 between the
+    lines (0, 1) (2, 3) ..., then (1, 2) (3, 4) ... and (np - 1, 0) : lossless whatever d, at d = 2 the energy hops to the
+    next line), times the gain of each line (Decay : -60 dB after T60 ; Grow : +60 dB per T60 ; Freeze : 1, no input and no
+    filter), plus the input : written in the lines, through a saturation (fdn_Sat) when the loop can grow (Grow, a
+    Householder diffusion out of [0, 1] : fdn_Grows) ; the output c : (1 - mix) x + mix (the output of the line c ; Fold :
+    the mean of its lines, the same signs) ; each delay glides toward its value (glide), and is modulated by a sine of its
+    line (wow : the depth, rate, spread : the phase from a line to the next ; the read is interpolated)
+    Reverb : the same network, its delays times the size (X[10], modulated in octaves by its third input, gliding) ; in
+    front of the lines, the predelay, the early reflections and the diffusers (fdn_RvInput : the lines take the diffused
+    input) ; an allpass in each line (after its filters : the coefficient density, X[13], its delay a part of the line,
+    times the size) ; the lows (below FDN_RvBassHz) decay in bass x T60 (X[15] : a low pass splits them before the gain) ;
+    the output : the lines plus the early reflections
+    its work area : the header (hd ; fdM : 1 when it is in use), then FDN_H words (0 dmin, 1 dmax, 2 the
+    lines, 3 the seed, 12 the spread, 21 the size (Reverb) : those of the delays computed ; 4 the T60 of the gains (divided by
+    the size), 7 the loop of the gains (-1 : to compute), 31 their bass ; 5 the low pass (Hz) and 6 its coefficient, 10 the
+    high pass (Hz) and 11 its coefficient ; 8 the write position ; 9 the samples written since the start, up to bs : an older
+    sample is read as silence, the lines are never cleared ; 13 the rate and 15 its increment, 14 the spread of the phases, 16
+    the glide and 17 its coefficient, 20 the diffusion of 18 19 the cosine and the sine of the Ring ; Reverb : 22 the current
+    size (-1 : to set), 23 ... 27 see fdn_RvInput, 28 the seed of the tables of the channels (-1 : to compute)), FDN_LW
+    words per line (0 its delay (samples ; Reverb : size 1), 1 the log of its gain for T60 = 1 s, 2 its gain, 3 4 the states
+    of its low pass and high pass, 5 its current delay (gliding), 6 7 its sine (cosine, sine), 8 the phase of its pitch
+    shifter (Shimmer) ; Reverb : 9 the state of the low pass of the lows, 10 the gain of the lows, 11 the delay of its
+    allpass (samples, size 1)), the outputs of the lines (np), the vector of the matrix (np), then the lines (np x bs samples,
+    bs a power of 2 : fdn_BufSize) ; Shimmer : each line read again by a pitch shifter, its share : the shimmer (X[4]) ;
+    Reverb, after the lines : the allpass of the lines (np x bs / 2 samples), the words of the channels (FDN_RvCW each), the
+    predelay lines (pbs samples each : fdn_RvPreSize), the diffusers (ns per channel, dbs samples each : fdn_RvDifSize)
+*/
+/*
+    Matrix, mode Mesh : the pairs of lines to rotate (me : FDN_MeshW words) : the line c at the speaker c modulo their
+    count (Global speakers ; none : the line c at x = c, the lines in a row), its "kn" nearest lines (in space ; equal :
+    the lowest number), each pair once ; each pair takes the first matching that none of its two lines uses yet (a greedy
+    colouring ; beyond FDN_MeshM matchings : left out), the pairs grouped by matching (the rotations of a matching do not
+    touch the same line : one matching after the other, the whole is orthogonal, lossless)
+*/
+function fdn_MeshPairs(me, np, kn, layP, layN) local(c, i, j, k, d, n, m, e, p, q, kl, ds, xi, yi, zi, f, cnt)
+(
+    me[0] = me[1] = 0;
+    k = min(kn, np - 1); // (a single line : no pair)
+  (k >= 1) ? (
+    ds = me + FDN_MeCl; // (the distances of the list, while the nearest of a line are sought)
+    c = 0;
+    loop(np,
+        (layN > 0) ? ( p = layP + 3 * (c % layN); xi = p[0]; yi = p[1]; zi = p[2]; ) : ( xi = c; yi = zi = 0; );
+        kl = me + FDN_MeKn + c * FDN_MeshK;
+        n = 0; j = 0;
+        loop(np,
+            (j !== c) ? (
+                (layN > 0) ? ( q = layP + 3 * (j % layN); d = sqr(q[0] - xi) + sqr(q[1] - yi) + sqr(q[2] - zi); ) :
+                    ( d = sqr(j - xi); );
+                ((n < k) || (d < ds[n - 1])) ? (
+                    i = (n < k) ? n : n - 1; (n < k) ? (n += 1);
+                    while ((i > 0) && (ds[i - 1] > d)) ( ds[i] = ds[i - 1]; kl[i] = kl[i - 1]; i -= 1; );
+                    ds[i] = d; kl[i] = j;
+                );
+            );
+            j += 1;
+        );
+        c += 1;
+    );
+    // the pairs (c, j) : j one of the nearest of c, unless c is one of the nearest of j and j < c (already a pair)
+    e = 0; c = 0;
+    loop(np,
+        i = 0;
+        loop(k,
+            j = me[FDN_MeKn + c * FDN_MeshK + i];
+            f = 0; (j < c) ? ( n = 0; loop(k, (me[FDN_MeKn + j * FDN_MeshK + n] === c) ? (f = 1); n += 1;); );
+            (!f && (j >= 0) && (j < np) && (j !== c) && (e < FDN_MeshE)) ? ( q = me + FDN_MeTp + 2 * e; q[0] = c; q[1] = j; e += 1; );
+            i += 1;
+        );
+        c += 1;
+    );
+    // the matchings : the first one free at both lines
+    memset(me + FDN_MeUs, 0, np * FDN_MeshM);
+    cnt = 0; p = 0;
+    loop(e,
+        q = me + FDN_MeTp + 2 * p; i = q[0]; j = q[1];
+        m = 0; while ((m < FDN_MeshM) && (me[FDN_MeUs + i * FDN_MeshM + m] || me[FDN_MeUs + j * FDN_MeshM + m])) (m += 1);
+        (m < FDN_MeshM) ? (
+            me[FDN_MeUs + i * FDN_MeshM + m] = me[FDN_MeUs + j * FDN_MeshM + m] = 1;
+            me[FDN_MeCl + p] = m; cnt = max(cnt, m + 1);
+        ) : ( me[FDN_MeCl + p] = -1; );
+        p += 1;
+    );
+    // the pairs grouped by matching
+    n = 0; m = 0;
+    loop(cnt,
+        p = 0;
+        loop(e,
+            (me[FDN_MeCl + p] === m) ? (
+                q = me + FDN_MeTp + 2 * p;
+                me[FDN_MePr + 2 * n] = q[0]; me[FDN_MePr + 2 * n + 1] = q[1]; n += 1;
+            );
+            p += 1;
+        );
+        m += 1;
+    );
+    me[0] = n; me[1] = cnt;
+  );
+);
+
+function fdn_Exec(fdP, fdX, fdK, fdC, fdCx, hd, fdM, out)
+local (r, ln, tp, vv, bf, np, bs, msk, src, g, mp, md, lm, t60, fz, fc, a, hb, df, mix, w, c, p, v, s, x, h, i, j,
+       a0, b0, e, sc, ls, sp, x0, wd, ew, gk, rd, q, cs, sn, sm, gw, r1, r2, i1, i2, u1, u2, up, ph, pb, wc, da, db, sa, sb, y,
+       rv, sz, te, bb, bk, ab, am, ap, cw, pl, pbs, dl, dbs, ns, gn, inj, ch, kl, kr, f0, f1, sg, tm, gt, th, et, me, kn)
+(
+    r = 0;
+    (hd > 0) ? (
+        np = fdn_Lines(fdP, fdX, fdK, fdC); bs = fdn_BufSize(fdP, fdX, fdK, fdC); msk = bs - 1;
+        ln = hd + FDN_H; tp = ln + FDN_LW * np; vv = tp + np; me = vv + np;
+        bf = me + ((fdP[1] === FDN_Mesh) ? FDN_MeshW : 0); // (Mesh : the pairs, after the vector)
+        rv = (fdK === FDN_KRev);
+        rv ? (
+            // Reverb, after the lines : the allpass of the lines, the words of the channels, the predelay lines, the diffusers
+            ab = bs / 2; am = ab - 1; ap = bf + np * bs; cw = ap + np * ab;
+            pbs = fdn_RvPreSize(fdP, fdX, fdK, fdC); pl = cw + FDN_RvCW * fdC;
+            ns = fdn_RvStages(fdP, fdX, fdK, fdC); dbs = fdn_RvDifSize(fdP, fdX, fdK, fdC); dl = pl + pbs * fdC;
+        );
+        src = fdCx[FDN_CxSrc]; g = fdCx[FDN_CxG];
+        md = fdP[1];
+        lm = fdP[7];
+        // Mesh : the pairs, when the speakers (Global speakers), the nearest or the lines change (hd[29] the serial of the
+        // speakers, 30 the nearest, 36 the lines)
+        (md === FDN_Mesh) ? (
+            kn = max(1, min(FDN_MeshK, floor(fdCx[FDN_CxKn])));
+            ((hd[29] !== fdCx[FDN_CxLaySer]) || (hd[30] !== kn) || (hd[36] !== np)) ? (
+                fdn_MeshPairs(me, np, kn, fdCx[FDN_CxLayP], fdCx[FDN_CxLayN]);
+                hd[29] = fdCx[FDN_CxLaySer]; hd[30] = kn; hd[36] = np;
+            );
+        );
+        // a new area, after a bypass, after a value not finite : silence (the old samples of the lines are not read, hd[9])
+        (fdM[0] !== 1) ? (
+            memset(hd, 0, FDN_H + (FDN_LW + 2) * np);
+            hd[0] = hd[7] = hd[14] = hd[16] = -1; hd[20] = -1000; // (the delays, the gains, the phases, the glide, the Ring to compute)
+            hd[21] = hd[22] = hd[23] = hd[28] = -1; // (Reverb : the size of the delays, the current size, the predelay, the tables)
+            hd[29] = -1; // (Mesh : the pairs to compute)
+            rv ? memset(cw, 0, FDN_RvCW * fdC);
+            fdM[0] = 1;
+        );
+        // the delays, when dmin, dmax, the lines, the seed, the spread or the size (Reverb) change
+        s = fdn_RvSize(fdP, fdX, fdK, fdC);
+        ((hd[0] !== fdP[4]) || (hd[1] !== fdP[5]) || (hd[2] !== np) || (hd[3] !== fdP[8])
+            || (hd[12] !== fdP[9]) || (hd[21] !== s)) ? (
+            fdn_Delays(fdP, fdX, fdK, fdC, ln, np, bs);
+            hd[0] = fdP[4]; hd[1] = fdP[5]; hd[2] = np; hd[3] = fdP[8];
+            hd[12] = fdP[9]; hd[21] = s;
+            hd[7] = -1;
+        );
+        // the glide of the delays
+        (fdX[3] !== hd[16]) ? (
+            hd[16] = fdX[3]; hd[17] = (hd[16] <= 0) ? 1 : 1 - exp(-1 / (hd[16] * srate));
+        );
+        gk = hd[17];
+        fz = (lm === FDN_LpFreeze);
+        // Reverb : the size (its third modulation input, in octaves), gliding ; the tables of the channels when the seed
+        // changes ; its input (the predelay, the early reflections, the diffusers)
+        rv ? (
+            sz = max(0.01, min(100, fdCx[FDN_CxSize]));
+            (hd[22] <= 0) ? (hd[22] = sz) : (hd[22] += gk * (sz - hd[22]));
+            sz = hd[22];
+            (hd[28] !== fdP[8]) ? ( fdn_RvTables(fdP, fdX, fdK, fdC, cw, fdC, ns); hd[28] = fdP[8]; );
+            fdn_RvInput(fdP, fdX, fdK, fdC, hd, cw, pl, pbs, dl, dbs, ns, fdC, src, g, sz, gk, fz);
+        ) : (sz = 1);
+        // the gains : the decay or the growth (T60 modulated, octaves ; divided by the size : longer delays lose more per
+        // pass), computed again when it moves by more than 0.5 % ; Freeze : 1 ; Reverb : the lows decay in bass x T60
+        bb = rv ? max(0.1, min(10, fdX[15])) : 1;
+        fz ? (
+            (hd[7] !== lm) ? ( p = ln; loop(np, p[2] = p[10] = 1; p += FDN_LW;); hd[7] = lm; );
+        ) : (
+            t60 = max(0.01, min(10000, fdCx[FDN_CxT60]));
+            te = t60 / sz;
+            ((hd[7] !== lm) || (abs(te - hd[4]) > 0.005 * hd[4]) || (hd[31] !== bb)) ? (
+                sg = (lm === FDN_LpGrow) ? -1 : 1;
+                p = ln; loop(np, p[2] = exp(sg * p[1] / te); p[10] = exp(sg * p[1] / (te * bb)); p += FDN_LW;);
+                hd[4] = te; hd[7] = lm; hd[31] = bb;
+            );
+        );
+        bk = rv && (bb !== 1) && !fz; // (Reverb : the lows split)
+        // the filters of the loop (low pass : the damping, modulated in octaves ; high pass) : off at 0 Hz, from 0.45 srate,
+        // and in freeze
+        fc = fz ? 0 : fdCx[FDN_CxDamp];
+        (fc !== hd[5]) ? ( hd[5] = fc; hd[6] = ((fc <= 0) || (fc >= 0.45 * srate)) ? 0 : exp(-2 * $pi * fc / srate); );
+        a = hd[6];
+        fc = fz ? 0 : fdP[10];
+        (fc !== hd[10]) ? ( hd[10] = fc; hd[11] = ((fc <= 1) || (fc >= 0.45 * srate)) ? 0 : exp(-2 * $pi * fc / srate); );
+        hb = hd[11];
+        // the diffusion (modulated : the Matrix, the Shimmer ; the Reverb : its third input is the size)
+        df = max(-2, min(2, fdCx[FDN_CxDiff]));
+        ls = fdn_Grows(fdP, fdX, fdK, fdC, df); // the loop saturates
+        mix = max(0, min(1, fdP[3]));
+        inj = fdP[11]; sp = (inj === FDN_InSpread); x0 = rv ? cw[24] : g * src[0];
+        (inj === FDN_InFold) ? (
+            kl = floor(np / fdC); kr = np - kl * fdC; // (the channels below kr feed kl + 1 lines, the others kl)
+            f1 = 1 / sqrt(kl + 1); f0 = 1 / sqrt(kl);
+        );
+        w = hd[8];
+        // the wow : a sine per line (the magic circle x -= e y, y += e x), its phases spread
+        wd = max(0, fdX[0]) * srate / 1000;
+        (fdX[2] !== hd[14]) ? (
+            hd[14] = fdX[2];
+            p = ln; c = 0; loop(np, x = 2 * $pi * c * hd[14]; p[6] = cos(x); p[7] = sin(x); p += FDN_LW; c += 1;);
+        );
+        (fdX[1] !== hd[13]) ? ( hd[13] = fdX[1]; hd[15] = 2 * $pi * hd[13] / srate; );
+        ew = hd[15];
+        // Shimmer : a pitch shifter in each line (two taps half a window apart, their delays ramp over the grain, each one in
+        // a window 0.5 - 0.5 cos of its phase) ; the even lines shifted by "shift", the odd ones by "shift2" (semitones)
+        sm = (fdK === FDN_KShim) ? max(0, min(1, fdX[4])) : 0;
+        (sm > 0) ? (
+            gw = max(10, min(1000, fdX[7])) * srate / 1000; // the grain (samples)
+            r1 = 2 ^ (max(-36, min(36, fdX[5])) / 12); r2 = 2 ^ (max(-36, min(36, fdX[6])) / 12);
+            i1 = abs(r1 - 1) / gw; i2 = abs(r2 - 1) / gw; // the increments of the phases
+            u1 = (r1 > 1); u2 = (r2 > 1); // up : the delay of the taps goes down
+        );
+        gn = rv ? max(-0.99, min(0.99, fdX[13])) : 0; // (Reverb : the density)
+        // the outputs of the lines (interpolated), filtered : kept (tp), and the vector of the matrix (vv)
+        e = 0; p = ln; c = 0;
+        loop(np,
+            p[5] += gk * (p[0] * sz - p[5]); // the glide toward the delay of the line
+            rd = p[5];
+            (wd > 0) ? ( p[6] -= ew * p[7]; p[7] += ew * p[6]; rd += wd * p[7]; );
+            rd = max(1, min(bs - 2, rd));
+            (rd <= hd[9]) ? (
+                x = w - rd; i = floor(x); x -= i; q = bf + c * bs;
+                v = q[i & msk]; v += x * (q[(i + 1) & msk] - v);
+            ) : (v = 0);
+            (sm > 0) ? (
+                // the shifted signal (p[8] : the phase of the shifter of the line)
+                ph = p[8] + ((c & 1) ? i2 : i1); ph -= floor(ph); p[8] = ph;
+                pb = ph + 0.5; pb -= floor(pb);
+                up = (c & 1) ? u2 : u1;
+                da = min(bs - 2, rd + gw * (up ? 1 - ph : ph));
+                db = min(bs - 2, rd + gw * (up ? 1 - pb : pb));
+                q = bf + c * bs;
+                (da < hd[9]) ? ( x = w - da; i = floor(x); x -= i; y = q[i & msk]; sa = y + x * (q[(i + 1) & msk] - y); ) : (sa = 0);
+                (db < hd[9]) ? ( x = w - db; i = floor(x); x -= i; y = q[i & msk]; sb = y + x * (q[(i + 1) & msk] - y); ) : (sb = 0);
+                wc = cos(2 * $pi * ph);
+                v += sm * ((0.5 - 0.5 * wc) * sa + (0.5 + 0.5 * wc) * sb - v);
+            );
+            (a > 0) ? ( v = p[3] = v + a * (p[3] - v); ); // low pass
+            (hb > 0) ? ( p[4] = v + hb * (p[4] - v); v -= p[4]; ); // high pass : v minus its low pass
+            rv ? (
+                // Reverb : the allpass of the line (w = v + gn y, v = y - gn w ; y : w delayed)
+                da = max(1, min(ab - 2, p[11] * sz));
+                q = ap + c * ab;
+                (da <= hd[9]) ? ( x = w - da; i = floor(x); x -= i; y = q[i & am]; y += x * (q[(i + 1) & am] - y); ) : (y = 0);
+                sa = v + gn * y;
+                q[w & am] = sa;
+                v = y - gn * sa;
+            );
+            tp[c] = vv[c] = v; e += abs(v);
+            p += FDN_LW; c += 1;
+        );
+        (e < FDN_FinMax) ? (
+            // the matrix
+            (md === FDN_Hadam) ? (
+                h = 1;
+                while (h < np) (
+                    i = 0;
+                    loop(np / (2 * h),
+                        j = i; loop(h, a0 = vv[j]; b0 = vv[j + h]; vv[j] = a0 + b0; vv[j + h] = a0 - b0; j += 1;);
+                        i += 2 * h;
+                    );
+                    h *= 2;
+                );
+                sc = 1 / sqrt(np);
+            ) :
+            (md === FDN_Mesh) ? (
+                // Mesh : the rotations of the pairs, one matching after the other
+                (df !== hd[20]) ? ( hd[20] = df; hd[18] = cos(0.25 * $pi * df); hd[19] = sin(0.25 * $pi * df); );
+                cs = hd[18]; sn = hd[19];
+                q = me + FDN_MePr;
+                loop(me[0], i = q[0]; j = q[1]; a0 = vv[i]; b0 = vv[j]; vv[i] = cs * a0 - sn * b0; vv[j] = sn * a0 + cs * b0; q += 2;);
+                sc = 1;
+            ) :
+            (md === FDN_Ring) ? (
+                (df !== hd[20]) ? ( hd[20] = df; hd[18] = cos(0.25 * $pi * df); hd[19] = sin(0.25 * $pi * df); );
+                cs = hd[18]; sn = hd[19];
+                j = 0; loop(floor(np / 2), a0 = vv[j]; b0 = vv[j + 1]; vv[j] = cs * a0 - sn * b0; vv[j + 1] = sn * a0 + cs * b0; j += 2;);
+                j = 1; loop(floor((np - 1) / 2), a0 = vv[j]; b0 = vv[j + 1]; vv[j] = cs * a0 - sn * b0; vv[j + 1] = sn * a0 + cs * b0; j += 2;);
+                (np > 2) ? ( a0 = vv[np - 1]; b0 = vv[0]; vv[np - 1] = cs * a0 - sn * b0; vv[0] = sn * a0 + cs * b0; );
+                sc = 1;
+            ) : (
+                s = 0; c = 0; loop(np, s += vv[c]; c += 1;);
+                s *= 2 * df / np;
+                c = 0; loop(np, vv[c] -= s; c += 1;);
+                sc = 1;
+            );
+            // the lines written (the gain, the input, the saturation) ; the input of the line c : Direct (the channel c),
+            // Spread (the channel 0, the signs alternated), Fold (the channel c modulo the channels, the signs alternated from
+            // a fold to the next) ; Reverb : the diffused channel (fdn_RvInput)
+            p = ln; c = 0; ch = 0; j = 0;
+            loop(np,
+                fz ? (x = 0) :
+                sp ? ( x = (c & 1) ? -x0 : x0; ) :
+                (inj === FDN_InFold) ? (
+                    x = (rv ? cw[ch * FDN_RvCW + 24] : g * src[ch]) * ((ch < kr) ? f1 : f0);
+                    (j & 1) ? (x = -x);
+                ) :
+                (c < fdC) ? ( x = rv ? cw[c * FDN_RvCW + 24] : g * src[c]; ) : (x = 0);
+                y = sc * vv[c];
+                bk ? ( p[9] += FDN_RvBassK * (y - p[9]); v = p[2] * y + (p[10] - p[2]) * p[9]; ) : ( v = p[2] * y; );
+                v += x;
+                bf[c * bs + w] = ls ? fdn_Sat(v) : v;
+                p += FDN_LW; c += 1;
+                ch += 1; (ch >= fdC) ? ( ch = 0; j += 1; );
+            );
+            // Reverb, the tail Gate or Swell (MxX + 4) : the envelope of the input (its peak, 50 ms release) ; Gate : the wet
+            // signal open while the input is above the threshold (MxX + 6, dB), and the time (MxX + 5, ms) after ; Swell :
+            // from an onset, it rises over the time (a square law), then it is cut until the input falls 6 dB below the
+            // threshold (hd[32] the envelope, 33 the gain, 34 the samples counted, 35 the state of the Swell)
+            gt = 1;
+            (rv && ((tm = floor(fdX[4])) > FDN_RvTlNormal)) ? (
+                et = 0; c = 0; loop(fdC, et = max(et, abs(src[c])); c += 1;);
+                hd[32] = max(et * abs(g), hd[32] * FDN_RvEnvK);
+                th = 10 ^ (max(-80, min(0, fdX[6])) / 20);
+                x = max(10, min(10000, fdX[5])) * srate / 1000; // (the time : samples)
+                (tm === FDN_RvTlGate) ? (
+                    (hd[32] > th) ? (hd[34] = x) : (hd[34] > 0) ? (hd[34] -= 1);
+                    y = (hd[34] > 0);
+                    hd[33] += (y ? FDN_RvOpenK : FDN_RvCloseK) * (y - hd[33]);
+                ) : (
+                    (hd[35] === 0) ? ( (hd[32] > th) ? ( hd[35] = 1; hd[34] = 0; ); ) :
+                    (hd[35] === 1) ? ( hd[34] += 1; (hd[34] >= x) ? (hd[35] = 2); ) :
+                    ( (hd[32] < 0.5 * th) ? (hd[35] = 0); );
+                    (hd[35] === 1) ? ( y = hd[34] / x; hd[33] = y * y; ) : ( hd[33] -= FDN_RvCloseK * hd[33]; );
+                );
+                gt = hd[33];
+            );
+            // the outputs : (1 - mix) x + mix (the line c ; Fold : the mean of its lines, their signs ; Reverb : plus the
+            // early reflections ; its tail : times gt)
+            c = 0;
+            loop(fdC,
+                (inj === FDN_InFold) ? (
+                    y = 0; i = c; j = 0;
+                    loop((c < kr) ? kl + 1 : kl, y += (j & 1) ? -tp[i] : tp[i]; i += fdC; j += 1;);
+                    y *= (c < kr) ? f1 : f0;
+                ) : (
+                    y = tp[c];
+                );
+                rv ? (y += cw[c * FDN_RvCW + 25]);
+                out[c] += (1 - mix) * g * src[c] + mix * gt * y;
+                c += 1;
+            );
+            hd[8] = (w + 1) & msk;
+            (hd[9] < bs) ? (hd[9] += 1);
+        ) : (
+            fdM[0] = -1; // (silence from the next sample)
+            r = 1;
+        );
+    );
+    r;
+);

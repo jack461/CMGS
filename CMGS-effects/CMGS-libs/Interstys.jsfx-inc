@@ -850,6 +850,9 @@ its_RgCW = 80; // words per channel : 0 the phase, 3 4 6 the random values of th
 its_EfxStat_Off = 0; // its_Efx_Status : the effect is not executed
 its_EfxStat_On = 1; // (= its_Efx_Unspecified, set by FX_Clear)
 its_EfxStat_Bypass = 2; // the first source goes unchanged to the output (an LFO is silent)
+// its_Efx_Flgs : muted (2026-12-02 : the actions Mute effects, Unmute effects of the module Globals ; as Off, not executed, its
+// status On, Off or Bypass kept)
+its_EfxFlg_mute = 1;
 
 its_Efx_PhaseStd = 0;
 its_Efx_PhasePre = 1;
@@ -2287,6 +2290,7 @@ mm_usr_prot[mm_usr_prot_ptr] = fm_ptr; mm_usr_prot_ptr += 1; // (their work area
 <? crv_part = 2; include("CMGS-libs/mSL_Curves.jsfx-inc"); ?>
 // (2026-12-01) the engines of the modulations, common with Espaces (the LFO, the Random, the Math, the laws of the inputs)
 <? include("CMGS-libs/mSL_Modulators.jsfx-inc"); ?>
+<? include("CMGS-libs/mSL_FDN.jsfx-inc"); ?> // (2026-12-02 : the engine of the Matrix, the Shimmer, the Reverb)
 #crv_xAp = "its"; #crv_xApp = "Interstys"; #crv_xHd = " Interstys"; // (the exports : Data/name-its-curve-date.mSL)
 
 
@@ -2321,6 +2325,14 @@ BusWidth = make_array(NB_BUS); // its width (channels)
 BusNeed = make_array(NB_BUS); // the width asked by its users (see its_Patch_Scan(-2))
 BusAct = make_array(NB_BUS); // the buses that have cells : BusAct[0 ... BusActN-1] (cleared at each sample)
 BusActN = 0;
+// (2026-12-02) In, Out, the buses : On (0) or Off (1) ; In Off : the inputs give 0 ; Out Off : nothing to the outputs of the track
+// (see its_Gl_Apply) ; a bus Off : what the modules write in it goes to the trash, it gives 0 (its_Out_Off) ; saved with the
+// globals (build_savarea), keys in, out, busoff of the table block Global, a clic on the box in the module Patch
+its_GlInOff = its_GlOutOff = 0;
+its_BusOff = make_array(NB_BUS);
+// the light colors : the links without influence (the module Patch), an effect muted (2026-12-02)
+its_ColDead = 0xA82424; its_ColSolo = 0xFFE61A; // (the links solo : the module Patch)
+Color_Light_Sky_Blue = 0x87CEFA; // (not in mSL_Colors : the controls of the module Patch were black)
 its_PatchV = 0; // version of the patch : changes when a cable is allocated or freed
 its_PatchForce = 1; // 1 : check again all the modules (start, preset loaded)
 
@@ -2390,6 +2402,98 @@ local (k)
     ((k === ITS_KOut) || (k === ITS_KBus)) ? its_Src_Cell(dst, off, w) : -1;
 );
 
+// 1 : the output "dst" (kind * ITS_KMul + number) is a bus Off (2026-12-02 : the module writes in the trash, assigned)
+function its_Out_Off(dst) local(k, n)
+(
+    k = floor(dst / ITS_KMul); n = dst - k * ITS_KMul;
+    (k === ITS_KBus) && (n >= 0) && (n < NB_BUS) && its_BusOff[n];
+);
+
+/*
+    (2026-12-02) the states of the links (the module Patch : a clic on a link) : solo, mute. A link : from "a" to "b", codes
+    kind * ITS_KMul + number (a source as the modules write it : In and Out without number, its_Pl_Norm ; a module : a reader
+    ITS_KRdr, an effect ITS_KFx, a writer ITS_KWrT), its kind (0 the sound, 1 a modulation) ; to Out or a bus : the output of a
+    reader or an effect (cut : the trash) ; to a module : a source, a modulation input (cut : the cells ZERO_P). A link is cut
+    when it is muted, or when another link of the same kind to the same "b" is solo (its_Pl_Cut, at the check of the module).
+    its_PlT : 4 words per link (a, b, kind, state 1 mute, 2 solo), its_PlN of them ; saved in a block 'pls1'
+*/
+ITS_KWrT = 8; // (a writer, the target of a link only)
+its_PlMx = 256; its_PlT = make_array(4 * its_PlMx); its_PlN = 0;
+function its_Pl_Norm(c) local(k) ( k = floor(c / ITS_KMul); ((k === ITS_KIn) || (k === ITS_KOut)) ? k * ITS_KMul : c; );
+// the state of the link (0 : none, 1 mute, 2 solo)
+function its_Pl_State(a, b, kd) local(i, p, r)
+(
+    r = 0; p = its_PlT; i = 0;
+    while (!r && (i < its_PlN)) ( ((p[0] === a) && (p[1] === b) && (p[2] === kd)) ? (r = p[3]); p += 4; i += 1; );
+    r;
+);
+// 1 : the link is cut (muted ; another link of its kind to "b" is solo, not this one)
+function its_Pl_Cut(a, b, kd) local(p, s, o)
+(
+    s = o = 0; p = its_PlT;
+    loop(its_PlN,
+        ((p[1] === b) && (p[2] === kd)) ? ( (p[0] === a) ? (s = p[3]) : (p[3] === 2) ? (o = 1); );
+        p += 4;
+    );
+    (s === 1) || (o && (s !== 2));
+);
+// 1 : the output "dst" of the module "self" (its code) goes to the trash : a bus Off, or its link to Out or to a bus cut
+function its_Pl_OutCut(self, dst) local(k)
+(
+    k = floor(dst / ITS_KMul);
+    its_Out_Off(dst) || (((k === ITS_KOut) || (k === ITS_KBus)) && (its_PlN > 0) && its_Pl_Cut(self, its_Pl_Norm(dst), 0));
+);
+// the modules checked again (their cells : after a change of the states of the links)
+function its_Pl_Touch() local(i, b)
+(
+    i = 0; loop(RD_CNT, b = Readers_set[i]; ((b > BASE_MEMORY) && (b[-2] === KW_read)) ? (b[its_Rdr_Check] = 0); i += 1;);
+    i = 0; loop(WR_CNT, b = Writers_set[i]; ((b > BASE_MEMORY) && (b[-2] === KW_writ)) ? (b[its_Wrt_Check] = 0); i += 1;);
+    i = 0; loop(FX_CNT, b = Effects_set[i]; ((b > BASE_MEMORY) && (b[-2] === KW_effx)) ? (b[its_Efx_Check] = 0); i += 1;);
+);
+// the state "st" (0 none, 1 mute, 2 solo) of a link ; all : its_Pl_Clear
+function its_Pl_Set(a, b, kd, st) local(i, p, f)
+(
+    f = -1; p = its_PlT; i = 0;
+    while ((f < 0) && (i < its_PlN)) ( ((p[0] === a) && (p[1] === b) && (p[2] === kd)) ? (f = i); p += 4; i += 1; );
+    (st === 0) ? (
+        (f >= 0) ? ( memcpy(its_PlT + 4 * f, its_PlT + 4 * (its_PlN - 1), 4); its_PlN -= 1; );
+    ) :
+    (f >= 0) ? ( its_PlT[4 * f + 3] = st; ) :
+    (its_PlN < its_PlMx) ? (
+        p = its_PlT + 4 * its_PlN; p[0] = a; p[1] = b; p[2] = kd; p[3] = st; its_PlN += 1;
+    );
+    its_Pl_Touch();
+);
+function its_Pl_Clear() ( its_PlN = 0; its_Pl_Touch(); );
+// the states of the links of a module deleted (its code "c" : a source, a target) forgotten (2026-12-02)
+function its_Pl_Forget(c) local(i, p)
+(
+    i = 0;
+    while (i < its_PlN) (
+        p = its_PlT + 4 * i;
+        ((p[0] === c) || (p[1] === c)) ? ( memcpy(p, its_PlT + 4 * (its_PlN - 1), 4); its_PlN -= 1; ) : (i += 1);
+    );
+);
+
+// a bus On or Off (n : 0 ... NB_BUS-1 ; f : 1 Off) ; the readers and the effects that write in it are checked again
+function its_Bus_Set(n, f) local(i, b, d)
+(
+    ((n >= 0) && (n < NB_BUS) && (its_BusOff[n] !== (f ? 1 : 0))) ? (
+        its_BusOff[n] = f ? 1 : 0;
+        d = ITS_KBus * ITS_KMul + n;
+        i = 0; loop(RD_CNT,
+            b = Readers_set[i];
+            ((b > BASE_MEMORY) && (b[-2] === KW_read) && (b[its_Rdr_OutK] === d)) ? (b[its_Rdr_Check] = 0);
+            i += 1;
+        );
+        i = 0; loop(FX_CNT,
+            b = Effects_set[i];
+            ((b > BASE_MEMORY) && (b[-2] === KW_effx) && (b[its_Efx_OutK] === d)) ? (b[its_Efx_Check] = 0);
+            i += 1;
+        );
+    );
+);
+
 // the output width of the reader "r" : its count of output channels, or else its count of channels used
 function its_Rdr_OutWidth(r)
 (
@@ -2441,12 +2545,14 @@ function its_Mod_Init(mp, n)
 
 // the "n" modulation inputs from "mp" : the cells read (an invalid source : no modulation) ; returns 1 if a source is not valid
 // (called when the module is checked, in @sample)
-function its_Mod_Resolve(mp, n)
+function its_Mod_Resolve(mp, n, own)
 local (c, bad)
 (
     bad = 0;
     loop(n,
         c = its_Src_Cell(mp[its_Mod_Src], mp[its_Mod_Off], 1);
+        // (2026-12-02 : its link cut : 0 ; "own" : the code of the module, see its_Pl_Cut)
+        ((c > 0) && (its_PlN > 0) && its_Pl_Cut(its_Pl_Norm(mp[its_Mod_Src]), own, 1)) ? (c = 0);
         mp[its_Mod_Cell] = (c > 0) ? c : ZERO_P;
         mp[its_Mod_Ctl] = (floor(mp[its_Mod_Src] / ITS_KMul) === ITS_KCtl);
         (c < 0) ? (bad = 1);
@@ -2488,14 +2594,9 @@ function its_Mx_ModOk(fx)
 // Matrix, Shimmer, Reverb : the type "ty" is one of them (the same engine, see exec_matrix)
 function its_Mx_Is(ty) ( (ty === its_Efx_TyMatrix) || (ty === its_Efx_TyShimmer) || (ty === its_Efx_TyReverb); );
 
-// Matrix : its count of lines : its channels, or the minimum count of lines (MxX + 8) ; Hadamard : the power of 2 above ; the
-// extra lines inside, without input nor output
-function its_Mx_Lines(fx)
-local (n, k)
-(
-    n = max(1, min(its_MxMaxL, max(floor(fx[its_Efx_CCnt]), floor(fx[its_Efx_MxX + 8]))));
-    (fx[its_Efx_Par1 + 1] === its_MxHadam) ? ( k = 1; while (k < n) (k *= 2); min(its_MxMaxL, k); ) : n;
-);
+// (2026-12-02, step 6 : the engine of the Matrix, the Shimmer, the Reverb in mSL_FDN ; these functions call it)
+function its_Fdn_K(fx) ( (fx[its_Efx_Type] === its_Efx_TyReverb) ? FDN_KRev : (fx[its_Efx_Type] === its_Efx_TyShimmer) ? FDN_KShim : FDN_KMat; );
+function its_Mx_Lines(fx) ( fdn_Lines(fx + its_Efx_Par1, fx + its_Efx_MxX, its_Fdn_K(fx), fx[its_Efx_CCnt]); );
 
 // Matrix, Shimmer : the default values that differ (FX_Set_Type, the resets of the pad : Shift + clic) : 0 decay (s),
 // 1 damping (Hz), 2 mix, 3 dmin (ms), 4 dmax (ms), 5 high pass (Hz), 6 wow, 7 rate (Hz), 8 lines
@@ -2522,74 +2623,25 @@ function its_Rv_Def(j)
 // threshold (dB)
 function its_Rv_TDef(j) ( (j === 0) ? its_RvTlNormal : (j === 1) ? 300 : -30; );
 
-// Reverb : its size (the factor of all its delays, MxX + 10, without its modulation) ; the Matrix, the Shimmer : 1
-function its_Rv_Size(fx) ( (fx[its_Efx_Type] === its_Efx_TyReverb) ? max(0.01, min(100, fx[its_Efx_MxX + 10])) : 1; );
+function its_Rv_Size(fx) ( fdn_RvSize(fx + its_Efx_Par1, fx + its_Efx_MxX, its_Fdn_K(fx), fx[its_Efx_CCnt]); );
 
-// Reverb : its stages of diffusion (MxX + 12 : allpass in series, per channel)
-function its_Rv_Stages(fx) ( max(0, min(its_RvMaxS, floor(fx[its_Efx_MxX + 12]))); );
+function its_Rv_Stages(fx) ( fdn_RvStages(fx + its_Efx_Par1, fx + its_Efx_MxX, its_Fdn_K(fx), fx[its_Efx_CCnt]); );
 
-// Reverb : the size of a predelay line, a power of 2 above the predelay and the span of the early reflections (its_RvErMs x
-// the size), at most its_RvMaxB, and its_RvMaxP for all the channels (the delays are then shorter)
-function its_Rv_PreSize(fx)
-local (d, b, n)
-(
-    d = (max(0, min(2000, fx[its_Efx_MxX + 9])) + its_RvErMs * its_Rv_Size(fx)) * srate / 1000 + 4;
-    b = 64; while ((b < d) && (b < its_RvMaxB)) (b *= 2);
-    n = max(1, min(128, floor(fx[its_Efx_CCnt])));
-    while ((b > 64) && (b * n > its_RvMaxP)) (b /= 2);
-    b;
-);
+function its_Rv_PreSize(fx) ( fdn_RvPreSize(fx + its_Efx_Par1, fx + its_Efx_MxX, its_Fdn_K(fx), fx[its_Efx_CCnt]); );
 
-// Reverb : the longest predelay possible (ms), see its_Rv_PreSize
-function its_Rv_MaxPre(fx) ( max(0, (its_Rv_PreSize(fx) - 4) * 1000 / srate - its_RvErMs * its_Rv_Size(fx)); );
+function its_Rv_MaxPre(fx) ( fdn_RvMaxPre(fx + its_Efx_Par1, fx + its_Efx_MxX, its_Fdn_K(fx), fx[its_Efx_CCnt]); );
 
-// Reverb : the size of the line of a diffuser, a power of 2 above the longest one (its_RvDfMs + 15 %, x the size), at most
-// its_RvMaxB, and its_RvMaxD for all the channels and all the stages (the delays are then shorter)
-function its_Rv_DifSize(fx)
-local (d, b, n)
-(
-    d = its_RvDfMs * 1.15 * its_Rv_Size(fx) * srate / 1000 + 4;
-    b = 16; while ((b < d) && (b < its_RvMaxB)) (b *= 2);
-    n = max(1, min(128, floor(fx[its_Efx_CCnt]))) * max(1, its_Rv_Stages(fx));
-    while ((b > 16) && (b * n > its_RvMaxD)) (b /= 2);
-    b;
-);
+function its_Rv_DifSize(fx) ( fdn_RvDifSize(fx + its_Efx_Par1, fx + its_Efx_MxX, its_Fdn_K(fx), fx[its_Efx_CCnt]); );
 
-// Matrix : the room of a line beyond its delay (the delays all different ; Shimmer : the window of the pitch shifter)
-function its_Mx_Room(fx)
-(
-    2 * its_MxMaxL + 4 + ((fx[its_Efx_Type] === its_Efx_TyShimmer) ? max(10, min(1000, fx[its_Efx_MxX + 7])) * srate / 1000 + 2 : 0);
-);
+function its_Mx_Room(fx) ( fdn_Room(fx + its_Efx_Par1, fx + its_Efx_MxX, its_Fdn_K(fx), fx[its_Efx_CCnt]); );
 
-// Matrix : the size of a line, a power of 2 above the longest delay (and the room to make the delays all different), at
-// most its_MxMaxB, and its_MxMaxW for all the lines (the delays are then shorter)
-function its_Mx_BufSize(fx)
-local (d, b, n)
-(
-    d = (max(fx[its_Efx_Par1 + 4], fx[its_Efx_Par1 + 5]) * its_Rv_Size(fx) + max(0, fx[its_Efx_MxX])) * srate / 1000 + its_Mx_Room(fx);
-    b = 64; while ((b < d) && (b < its_MxMaxB)) (b *= 2);
-    n = its_Mx_Lines(fx) * ((fx[its_Efx_Type] === its_Efx_TyReverb) ? 1.5 : 1); // (Reverb : the allpass of its lines, half a line each)
-    while ((b > 64) && (b * n > its_MxMaxW)) (b /= 2);
-    b;
-);
+function its_Mx_BufSize(fx) ( fdn_BufSize(fx + its_Efx_Par1, fx + its_Efx_MxX, its_Fdn_K(fx), fx[its_Efx_CCnt]); );
 
-// Reverb : the size of its work area beyond the one of the Matrix (np lines of bs samples) : the allpass of the lines (half a
-// line each), the words of the channels, the predelay lines, the diffusers (see exec_matrix)
-function its_Rv_Extra(fx, np, bs)
-local (n)
-(
-    n = max(1, min(128, floor(fx[its_Efx_CCnt])));
-    np * bs / 2 + n * (its_RvCW + its_Rv_PreSize(fx) + its_Rv_Stages(fx) * its_Rv_DifSize(fx));
-);
+function its_Rv_Extra(fx, np, bs) ( fdn_RvExtra(fx + its_Efx_Par1, fx + its_Efx_MxX, its_Fdn_K(fx), fx[its_Efx_CCnt], np, bs); );
 
-// Matrix : the longest delay possible (s), see its_Mx_BufSize
-function its_Mx_MaxDelay(fx) ( (its_Mx_BufSize(fx) - its_Mx_Room(fx)) / srate; );
+function its_Mx_MaxDelay(fx) ( fdn_MaxDelay(fx + its_Efx_Par1, fx + its_Efx_MxX, its_Fdn_K(fx), fx[its_Efx_CCnt]); );
 
-// Matrix : the loop can grow (Grow, or a Householder diffusion out of [0, 1]) : it saturates (its_Mx_Sat)
-function its_Mx_Grows(fx, df)
-(
-    (fx[its_Efx_Par1 + 7] === its_MxLpGrow) || ((fx[its_Efx_Par1 + 1] === its_MxHouse) && ((df < 0) || (df > 1)));
-);
+function its_Mx_Grows(fx, df) ( fdn_Grows(fx + its_Efx_Par1, fx + its_Efx_MxX, its_Fdn_K(fx), fx[its_Efx_CCnt], df); );
 
 // Flanger, Chorus : the type "ty" is one of them (the same engine, see exec_flanger)
 function its_Fl_Is(ty) ( (ty === its_Efx_TyFlanger) || (ty === its_Efx_TyChorus); );
@@ -2713,9 +2765,7 @@ local (ns, bs)
         its_FxW_Hdr + 5 * 4 + its_SatChW * max(1, min(128, floor(fx[its_Efx_CCnt])));
     ) :
     its_Mx_Is(fx[its_Efx_Type]) ? (
-        ns = its_Mx_Lines(fx); bs = its_Mx_BufSize(fx);
-        its_FxW_Hdr + its_MxH + (its_MxLW + 2) * ns + ((fx[its_Efx_Par1 + 1] === its_MxMesh) ? its_MxMeshW : 0) + ns * bs
-            + ((fx[its_Efx_Type] === its_Efx_TyReverb) ? its_Rv_Extra(fx, ns, bs) : 0);
+        its_FxW_Hdr + fdn_WorkSize(fx + its_Efx_Par1, fx + its_Efx_MxX, its_Fdn_K(fx), fx[its_Efx_CCnt]); // (mSL_FDN)
     ) :
     its_Fl_Is(fx[its_Efx_Type]) ? (
         ns = max(1, min(128, floor(fx[its_Efx_CCnt])));
@@ -3057,7 +3107,7 @@ local (k)
     k = b[its_Run_Kind];
     (k === its_RunK_Reader) ? ((b[its_Rdr_Flgs] !== 0) && (b[its_Rdr_Status] === its_RdrStat_Reading)) :
     (k === its_RunK_Writer) ? ((b[its_Wrt_Flgs] != 0) && (b[its_Wrt_Status] == its_WrtStat_Writing)) :
-    (k === its_RunK_Effect) ? (b[its_Efx_Status] != 0) :
+    (k === its_RunK_Effect) ? ((b[its_Efx_Status] != 0) && !(b[its_Efx_Flgs] & its_EfxFlg_mute)) :
     0;
 );
 
@@ -4154,9 +4204,11 @@ its_GlAct_ResumeWr = 6;
 its_GlAct_RewdAll = 7;
 its_GlAct_MuteAll = 8;
 its_GlAct_UnmuteAll = 9;
-its_GlAct_ClearAll = 10;
-its_GlAct_DelAll = 12;
-its_GlActTbN = 11; // the actions of the table
+its_GlAct_MuteFx = 10; // (2026-12-02 : the effects muted, unmuted ; ClearAll and DelAll moved)
+its_GlAct_UnmuteFx = 11;
+its_GlAct_ClearAll = 12;
+its_GlAct_DelAll = 14;
+its_GlActTbN = 13; // the actions of the table
 
 function dbg_show_1(mem,msg)
 local (i)
@@ -5159,7 +5211,7 @@ i__ii = 0; loop(pad_Wrt_Siz,
 );
 
 // Menus for the globals : the global action (entry n is the action its_GlAct_... n, see its_actions)
-menu_Glb_Action_N = make_array(13);
+menu_Glb_Action_N = make_array(15);
 menu_Glb_Action_N[0] = "None";
 menu_Glb_Action_N[1] = "Start all";
 menu_Glb_Action_N[2] = "Stop all";
@@ -5168,14 +5220,16 @@ menu_Glb_Action_N[4] = "Resume all";
 menu_Glb_Action_N[5] = "Pause writers"; // (2026-11-30)
 menu_Glb_Action_N[6] = "Resume writers";
 menu_Glb_Action_N[7] = "Rewind all";
-menu_Glb_Action_N[8] = "Mute all";
-menu_Glb_Action_N[9] = "Unmute all";
-menu_Glb_Action_N[10] = "Clear all lines"; // (2026-11-23 : "Clear all" until then)
-menu_Glb_Action_N[11] = "---";
-menu_Glb_Action_N[12] = "Delete all structures";
+menu_Glb_Action_N[8] = "Mute readers"; // (2026-12-02 : "Mute all", "Unmute all" until then)
+menu_Glb_Action_N[9] = "Unmute readers";
+menu_Glb_Action_N[10] = "Mute effects"; // (2026-12-02)
+menu_Glb_Action_N[11] = "Unmute effects";
+menu_Glb_Action_N[12] = "Clear all lines"; // (2026-11-23 : "Clear all" until then)
+menu_Glb_Action_N[13] = "---";
+menu_Glb_Action_N[14] = "Delete all structures";
 menu_Glb_Action = make_jmenu(
     ui_jmenu_typ_action | ui_jmenu_opt_rndrect | ui_jmenu_opt_rclick | ui_jmenu_opt_notitle,
-            "global-actions", 13, menu_Glb_Action_N);
+            "global-actions", 15, menu_Glb_Action_N);
 // ... and the track samples (its_GlSmpl)
 menu_Glb_Smpl_N = make_array(3);
 menu_Glb_Smpl_N[0] = "Merge";
@@ -5271,8 +5325,8 @@ its_EfxTyS[18] = "Reverb";
 its_EfxTyS[21] = "Reverb";
 // the menus of a cell of these modules (right clic, see its_Sum_Menu ; also the boxes of the module "Patch") : the states,
 // (readers) mute and solo, open the object in a module of the tab, in a new module, show its patch (the module "Patch") ;
-// results : 1-3 the states, then (readers : 4 mute, 5 solo) open, open new, its patch
-menu_SumR_N = make_array(11);
+// results : 1-3 the states, then (readers : 4 mute, 5 solo) open, open new, its patch, delete (2026-12-02)
+menu_SumR_N = make_array(13);
 menu_SumR_N[0] = "Ready";
 menu_SumR_N[1] = "Paused";
 menu_SumR_N[2] = "Reading";
@@ -5284,10 +5338,12 @@ menu_SumR_N[7] = "Open in a module";
 menu_SumR_N[8] = "Open in a new module";
 menu_SumR_N[9] = "";
 menu_SumR_N[10] = "Show its patch";
+menu_SumR_N[11] = "";
+menu_SumR_N[12] = "Delete"; // (2026-12-02, its_Sum_Delete)
 menu_SumR = make_jmenu(
     ui_jmenu_typ_opt | ui_jmenu_opt_rndrect | ui_jmenu_opt_rclick | ui_jmenu_opt_notitle,
-            "summary-reader", 11, menu_SumR_N);
-menu_SumW_N = make_array(8);
+            "summary-reader", 13, menu_SumR_N);
+menu_SumW_N = make_array(10);
 menu_SumW_N[0] = "Ready";
 menu_SumW_N[1] = "Paused";
 menu_SumW_N[2] = "Writing";
@@ -5296,10 +5352,12 @@ menu_SumW_N[4] = "Open in a module";
 menu_SumW_N[5] = "Open in a new module";
 menu_SumW_N[6] = "";
 menu_SumW_N[7] = "Show its patch";
+menu_SumW_N[8] = "";
+menu_SumW_N[9] = "Delete";
 menu_SumW = make_jmenu(
     ui_jmenu_typ_opt | ui_jmenu_opt_rndrect | ui_jmenu_opt_rclick | ui_jmenu_opt_notitle,
-            "summary-writer", 8, menu_SumW_N);
-menu_SumE_N = make_array(8);
+            "summary-writer", 10, menu_SumW_N);
+menu_SumE_N = make_array(10);
 menu_SumE_N[0] = "On";
 menu_SumE_N[1] = "Off";
 menu_SumE_N[2] = "Bypass";
@@ -5308,9 +5366,11 @@ menu_SumE_N[4] = "Open in a module";
 menu_SumE_N[5] = "Open in a new module";
 menu_SumE_N[6] = "";
 menu_SumE_N[7] = "Show its patch";
+menu_SumE_N[8] = "";
+menu_SumE_N[9] = "Delete";
 menu_SumE = make_jmenu(
     ui_jmenu_typ_opt | ui_jmenu_opt_rndrect | ui_jmenu_opt_rclick | ui_jmenu_opt_notitle,
-            "summary-effect", 8, menu_SumE_N);
+            "summary-effect", 10, menu_SumE_N);
 // a cell of a curve (the modules "Curves", "Modules") : results 1 open, 2 open new, 3 dump (the cells of the lines : menu_PgL)
 menu_SumC_N = make_array(4);
 menu_SumC_N[0] = "Open in a module";
@@ -5455,20 +5515,24 @@ ui_jpad_label(pad_Pg, "Patch", 0); // (2026-11-28 : the assignments of its cells
 pad_Pg_Labs = pad_Pg + pad_Pg[ui_jpad_labs];
 pad_Pg_Colrs = pad_Pg + pad_Pg[ui_jpad_clrs];
 i__ii = 0; loop(pad_Pg_Siz, pad_Pg_Colrs[i__ii] = Col_Inactive; pad_Pg_Labs[i__ii] = ""; i__ii += 1;);
-menu_Pg_Act_N = make_array(2); // the cell Action
+menu_Pg_Act_N = make_array(4); // the cell Action
 menu_Pg_Act_N[0] = "Export the patch";
 menu_Pg_Act_N[1] = "The patch in the log";
+menu_Pg_Act_N[2] = "---";
+menu_Pg_Act_N[3] = "Links : no more solo, no more mute"; // (2026-12-02, its_Pl_Clear)
 menu_Pg_Act = make_jmenu(
     ui_jmenu_typ_action | ui_jmenu_opt_rndrect | ui_jmenu_opt_rclick | ui_jmenu_opt_notitle,
-            "patch-actions", 2, menu_Pg_Act_N);
-menu_PgL_N = make_array(4); // a box of a line (right clic) : results 1 open, 2 open new, 3 its patch
+            "patch-actions", 4, menu_Pg_Act_N);
+menu_PgL_N = make_array(6); // a box of a line (right clic) : results 1 open, 2 open new, 3 its patch, 4 delete
 menu_PgL_N[0] = "Open in a module";
 menu_PgL_N[1] = "Open in a new module";
 menu_PgL_N[2] = "";
 menu_PgL_N[3] = "Show its patch";
+menu_PgL_N[4] = "";
+menu_PgL_N[5] = "Delete";
 menu_PgL = make_jmenu(
     ui_jmenu_typ_opt | ui_jmenu_opt_rndrect | ui_jmenu_opt_rclick | ui_jmenu_opt_notitle,
-            "patch-line", 4, menu_PgL_N);
+            "patch-line", 6, menu_PgL_N);
 // (the pad of the modules "Curves" : that of mSL_Curves since 2026-11-24, pad_Crv)
 // the curves 1 ... 64, in 2 sub-menus of 32 (the ">" headers are not counted in the results)
 menu_Crv_Grp = 32;
@@ -8221,14 +8285,15 @@ bplSLMenu = make_jmenu(
 /*
     The globals of Interstys (the module "Globals", the table block Global ; saved by @serialize, see build_savarea) :
     the track samples its_GlSmpl (0 Merge, 1 Ignore, 2 Pass ; always Merge after a load), the input gain its_GlInGain (dB,
-    mode Merge), the output volume its_GlOutVol (dB, modes Merge and Ignore) ; its_Gl_Apply computes the gains of @sample
+    mode Merge), the output volume its_GlOutVol (dB, modes Merge and Ignore), In and Out Off (its_GlInOff, its_GlOutOff : gains 0),
+    the buses Off (its_BusOff) ; its_Gl_Apply computes the gains of @sample
 */
 its_GlSmpl = its_GlInGain = its_GlOutVol = 0;
 function its_Gl_Apply()
 (
     pgmode = its_GlSmpl;
-    vol_inp = (its_GlSmpl === 1) ? 0 : (its_GlSmpl === 2) ? 1 : (its_GlInGain <= -120) ? 0 : 10^(its_GlInGain/20);
-    vol_out = (its_GlOutVol <= -120) ? 0 : 10^(its_GlOutVol/20);
+    vol_inp = (its_GlSmpl === 1) || its_GlInOff ? 0 : (its_GlSmpl === 2) ? 1 : (its_GlInGain <= -120) ? 0 : 10^(its_GlInGain/20);
+    vol_out = (its_GlOutVol <= -120) || its_GlOutOff ? 0 : 10^(its_GlOutVol/20); // (In Off, Out Off : 2026-12-02)
 );
 
 // the generic sliders Ctl 1 ... NB_GSL shown (flag 1) or hidden (0) in the panel of REAPER ; always hidden since 2026-11-28 (the
@@ -8262,6 +8327,7 @@ local (i)
     i = 0; loop(WR_CNT+1, Wr_Delete(i); i+=1;);
     i = 0; loop(FX_CNT+1, FX_Delete(i); i+=1;);
     i = 0; loop(LN_CNT+1, Ln_Delete(i); i+=1;);
+    its_PlN = 0; // (2026-12-02 : the states of the links)
     memset(StaticWA, 0, StaticWASize);
     updt_tables(StaticWA);
 );
@@ -8387,6 +8453,18 @@ local (i, cbl, st)
             ((cbl > BASE_MEMORY) && (cbl[-2] === KW_read)) ? (
                 (act === its_GlAct_MuteAll) ? (cbl[its_Rdr_StFlgs] |= its_RdrFlg_mute) :
                     (cbl[its_Rdr_StFlgs] -= cbl[its_Rdr_StFlgs] & (its_RdrFlg_mute | its_RdrFlg_solo));
+            );
+            i += 1;
+        );
+    ) :
+    ((act === its_GlAct_MuteFx) || (act === its_GlAct_UnmuteFx)) ? (
+        // (2026-12-02) mute all the effects (not executed, as Off ; their status kept) ; unmute them all
+        i = 0; loop(FX_CNT,
+            cbl = Effects_set[i];
+            ((cbl > BASE_MEMORY) && (cbl[-2] === KW_effx)) ? (
+                (act === its_GlAct_MuteFx) ? (cbl[its_Efx_Flgs] |= its_EfxFlg_mute) :
+                    (cbl[its_Efx_Flgs] -= cbl[its_Efx_Flgs] & its_EfxFlg_mute);
+                its_Run_Check(cbl);
             );
             i += 1;
         );
@@ -9295,8 +9373,10 @@ local (lcbl, wcbl, k, act, ty, w, s, d, f, it, lcn, vol, val, val_aux, mdr, loc,
             reader[its_Rdr_OutW] = its_Rdr_OutWidth(reader);
             oc = its_Out_Cell(reader[its_Rdr_OutK], reader[its_Rdr_OutOff], reader[its_Rdr_OutW], CblRdStart[nbr], CblRdWidth[nbr]);
             (oc > 0) ? (
+                its_Pl_OutCut(ITS_KRdr * ITS_KMul + nbr, reader[its_Rdr_OutK]) ? (oc = TRASH_P); // (a bus Off, its link cut : the trash)
                 reader[its_Rdr_OutCell] = oc;
-                reader[its_Rdr_OutAdd] = (reader[its_Rdr_OutK] !== 0) && (floor(reader[its_Rdr_OutK] / ITS_KMul) !== ITS_KNone);
+                reader[its_Rdr_OutAdd] = (reader[its_Rdr_OutK] !== 0) && (floor(reader[its_Rdr_OutK] / ITS_KMul) !== ITS_KNone) &&
+                    (oc !== TRASH_P);
                 reader[its_Rdr_Error] = 0;
             ) : (
                 reader[its_Rdr_OutCell] = TRASH_P;
@@ -9305,7 +9385,7 @@ local (lcbl, wcbl, k, act, ty, w, s, d, f, it, lcn, vol, val, val_aux, mdr, loc,
                 reader[its_Rdr_Error] = 2711; // erreur : the output (own cable or bus) is not valid
             );
             // the modulation inputs (1 channel each) : an error is not fatal (no modulation)
-            its_Mod_Resolve(reader + its_Rdr_Mod1, its_Rdr_ModN) ? (
+            its_Mod_Resolve(reader + its_Rdr_Mod1, its_Rdr_ModN, ITS_KRdr * ITS_KMul + nbr) ? (
                 reader[its_Rdr_Check] = 0; // checked again at the next sample
                 reader[its_Rdr_Error] = 2713; // erreur : a modulation input is not valid
             );
@@ -9846,6 +9926,8 @@ local (lcbl, k, s, x, bp, val, vol, f, n, md, ic, mp, lg, d)
             n = writer[its_Wrt_ChNbr] - f;
             (writer[its_Wrt_BfChanUsed] > 0) ? (n = min(n, writer[its_Wrt_BfChanUsed]));
             ic = its_Src_Cell(writer[its_Wrt_Src], writer[its_Wrt_SrcOff], n);
+            // (2026-12-02) its link cut (the module Patch) : silence
+            ((ic > 0) && (its_PlN > 0) && its_Pl_Cut(its_Pl_Norm(writer[its_Wrt_Src]), ITS_KWrT * ITS_KMul + nbr, 0)) ? (ic = 0);
             (ic > 0) ? (
                 writer[its_Wrt_InCell] = ic;
                 writer[its_Wrt_Error] = 0;
@@ -9857,7 +9939,7 @@ local (lcbl, k, s, x, bp, val, vol, f, n, md, ic, mp, lg, d)
                 );
             );
             // the modulation inputs : an error is not fatal (no modulation)
-            its_Mod_Resolve(writer + its_Wrt_Mod1, its_Wrt_ModN) ? (
+            its_Mod_Resolve(writer + its_Wrt_Mod1, its_Wrt_ModN, ITS_KWrT * ITS_KMul + nbr) ? (
                 writer[its_Wrt_Check] = 0; // checked again at the next sample
                 writer[its_Wrt_Error] = 2714; // erreur : a modulation input is not valid
             );
@@ -9958,519 +10040,42 @@ local (lcbl, k, s, x, bp, val, vol, f, n, md, ic, mp, lg, d)
 
 );
 
-/*
-    Matrix : the delays of the "np" lines (samples, below bs) from dmin to dmax (Par5, Par6, ms), in a low-discrepancy order
-    (the golden ratio : the neighbouring lines differ) shifted by the seed (Par9), according to the spread (Par10) :
-    geometric, linear, harmonic (the multiples of dmin up to dmax), random (geometric, a hash of the line and the seed) :
-    odd and all different (a line already there : 2 samples more) ; equal : all dmin, exactly (one comb) ;
-    for each line, the log of its gain for a decay of 1 s (-60 dB after T60 s : the gain exp(L / T60), see exec_matrix) ;
-    Reverb : the delays for a size 1 (the lines read them times the size, its_Rv_Size here : the longest ones fit in the
-    lines), and the delay of the allpass of each line (a part of its delay, 15 to 35 %, in a low-discrepancy order), its
-    delay counted in the loop for the gain
-*/
-function its_Mx_Delays(fx, ln, np, bs)
-local (d0, d1, c, u, d, q, dup, sp, k, sz, rv)
-(
-    rv = (fx[its_Efx_Type] === its_Efx_TyReverb);
-    sz = its_Rv_Size(fx);
-    d0 = max(1, min(fx[its_Efx_Par1 + 4], fx[its_Efx_Par1 + 5]) * srate / 1000);
-    d1 = min((bs - its_Mx_Room(fx)) / sz, max(d0, max(fx[its_Efx_Par1 + 4], fx[its_Efx_Par1 + 5]) * srate / 1000));
-    d0 = min(d0, d1);
-    sp = fx[its_Efx_Par1 + 9];
-    c = 0;
-    loop(np,
-        u = (c + 0.5) * 0.6180339887 + 0.1 * fx[its_Efx_Par1 + 8];
-        (sp === its_MxSpRand) ? (u = sin(12.9898 * (c + 1) + 78.233 * (fx[its_Efx_Par1 + 8] + 1)) * 43758.5453);
-        u -= floor(u);
-        (sp === its_MxSpEqual) ? (
-            d = floor(d0 + 0.5);
-        ) : (
-            (sp === its_MxSpLin) ? ( d = d0 + (d1 - d0) * u; ) :
-            (sp === its_MxSpHarm) ? ( k = max(1, floor(d1 / d0)); d = d0 * min(k, 1 + floor(u * k)); ) :
-            ( d = d0 * (d1 / d0) ^ u; );
-            d = floor(d) | 1;
-            dup = 1;
-            while (dup) (
-                dup = 0; q = ln; loop(c, (q[0] === d) ? (dup = 1); q += its_MxLW;);
-                dup ? (d += 2);
-            );
-        );
-        q = ln + c * its_MxLW;
-        q[0] = max(1, min((bs - 1) / sz, d));
-        rv ? (
-            u = (c + 0.5) * 0.7548776662 + 0.1 * fx[its_Efx_Par1 + 8]; u -= floor(u);
-            q[11] = max(1, floor(q[0] * (0.15 + 0.2 * u)));
-        ) : (q[11] = 0);
-        q[1] = -3 * log(10) * (q[0] + q[11]) / srate;
-        (q[5] <= 0) ? (q[5] = q[0] * sz); // (the current delay : glides toward q[0] x the size, see exec_matrix)
-        c += 1;
-    );
-);
 
-// Matrix : the saturation of the loop when it can grow (a rational tanh, as the Saturation, see its_Sat_Shape)
-function its_Mx_Sat(u)
-local (a)
-(
-    (u >= 4.97) ? 1 : (u <= -4.97) ? -1 :
-    ( a = u * u; u * (135135 + a * (17325 + a * (378 + a))) / (135135 + a * (62370 + a * (3150 + 28 * a))); );
-);
+function its_Mx_Sat(u) ( fdn_Sat(u); );
 
-// Reverb : a value in [0, 1[ from two integers and the seed (a hash, as the spread Random of the Matrix)
-function its_Rv_Hash(a, b, sd)
-local (u)
-(
-    u = sin(12.9898 * (a + 1) + 78.233 * (b + 1) + 37.719 * (sd + 1)) * 43758.5453;
-    u - floor(u);
-);
+
+
+
+// (2026-12-02) the Matrix, the Shimmer, the Reverb : their engine and its description in mSL_FDN (fdn_Exec)
 
 /*
-    Reverb : the tables of the "n" channels (its_RvCW words each from "cw"), for "ns" stages of diffusion : the delays of the
-    diffusers (samples, size 1 : from 1.3 ms to its_RvDfMs, geometric, each one moved by -15 to +15 %, a hash of the channel,
-    the stage and the seed), the times of the early reflections (one in each eighth of 5 ... its_RvErMs ms) and their gains
-    (falling, their signs random, the sum of their squares 1)
+    The Matrix, the Shimmer, the Reverb (2026-12-02, step 6) : the engine of mSL_FDN (fdn_Exec : see its description there) ;
+    here, its context for this sample : the source, its gain, the modulated values (decay, damping, size, diffusion, as before :
+    the decay and the damping not in Freeze), the nearest lines of the mode Mesh, the speakers (Global speakers)
 */
-function its_Rv_Tables(fx, cw, n, ns)
-local (c, cp, i, u, h, sd, t, a, s2)
-(
-    sd = fx[its_Efx_Par1 + 8];
-    c = 0; cp = cw;
-    loop(n,
-        i = 0;
-        loop(ns,
-            u = (ns > 1) ? i / (ns - 1) : 0.5;
-            h = its_Rv_Hash(c, i, sd);
-            cp[i] = max(1, 1.3 * (its_RvDfMs / 1.3) ^ u * (0.85 + 0.3 * h) * srate / 1000);
-            i += 1;
-        );
-        t = 0; s2 = 0;
-        loop(its_RvTaps,
-            h = its_Rv_Hash(c, 16 + t, sd);
-            cp[8 + t] = (5 + (its_RvErMs - 5) * (t + h) / its_RvTaps) * srate / 1000;
-            a = exp(-1.5 * (t + h) / its_RvTaps);
-            cp[16 + t] = (its_Rv_Hash(c, 32 + t, sd) < 0.5) ? -a : a;
-            s2 += a * a;
-            t += 1;
-        );
-        s2 = 1 / sqrt(s2);
-        t = 0; loop(its_RvTaps, cp[16 + t] *= s2; t += 1;);
-        c += 1; cp += its_RvCW;
-    );
-);
-
-/*
-    Reverb, the input of its lines (each sample, before them) : the channel c of the source (times the gain g) written in its
-    predelay line (pl + c pbs) ; read at the predelay (MxX + 9, gliding : gk) ; the early reflections : its_RvTaps taps of the
-    predelay lines after the predelay, their times times the size "sz" (the even taps : the channel, the odd ones : the next
-    channel), times the level early (MxX + 14 ; none in Freeze : fz) ; then the diffusers : "ns" allpass in series (w = y + gd
-    v, y = v - gd w, v : w delayed), the coefficient gd = diffuse (MxX + 11), their delays times the size ; for each channel
-    (its_RvCW words from cw) : 24 its diffused input, 25 its early reflections ; all the reads are interpolated (linear)
-    in the header (hd) : 23 the current predelay (samples ; -1 : to set), 24 the write position of the predelay lines, 25
-    the samples written since the start (up to pbs : an older sample is read as silence), 26 27 the same for the diffusers
-*/
-function its_Rv_Input(fx, hd, cw, pl, pbs, dl, dbs, ns, n, src, g, sz, gk, fz)
-local (pm, dm, pw, pc, dw, dc, pd, er, gd, c, cp, q, q2, x, y, i, k, t, d, v, e, qd, w2)
-(
-    pm = pbs - 1; dm = dbs - 1;
-    pw = hd[24]; pc = hd[25]; dw = hd[26]; dc = hd[27];
-    d = max(0, min(pbs - 4, fx[its_Efx_MxX + 9] * srate / 1000));
-    (hd[23] < 0) ? (hd[23] = d) : (hd[23] += gk * (d - hd[23]));
-    pd = hd[23];
-    er = fz ? 0 : max(0, min(1, fx[its_Efx_MxX + 14]));
-    gd = max(-0.99, min(0.99, fx[its_Efx_MxX + 11]));
-    c = 0; cp = cw; q = pl;
-    loop(n,
-        x = g * src[c];
-        q[pw] = x;
-        // the predelay
-        (pd <= pc) ? ( v = pw - pd; i = floor(v); v -= i; y = q[i & pm]; y += v * (q[(i + 1) & pm] - y); ) : (y = 0);
-        // the early reflections
-        e = 0;
-        (er > 0) ? (
-            q2 = (c + 1 < n) ? q + pbs : pl; // (the next channel)
-            t = 0;
-            loop(its_RvTaps,
-                d = min(pbs - 2, pd + cp[8 + t] * sz);
-                (d <= pc) ? (
-                    v = pw - d; i = floor(v); v -= i;
-                    (t & 1) ? ( x = q2[i & pm]; x += v * (q2[(i + 1) & pm] - x); ) : ( x = q[i & pm]; x += v * (q[(i + 1) & pm] - x); );
-                    e += cp[16 + t] * x;
-                );
-                t += 1;
-            );
-        );
-        cp[25] = er * e;
-        // the diffusers
-        qd = dl + c * ns * dbs; k = 0;
-        loop(ns,
-            d = max(1, min(dbs - 2, cp[k] * sz));
-            (d <= dc) ? ( v = dw - d; i = floor(v); v -= i; x = qd[i & dm]; v = x + v * (qd[(i + 1) & dm] - x); ) : (v = 0);
-            w2 = y + gd * v;
-            qd[dw] = w2;
-            y = v - gd * w2;
-            qd += dbs; k += 1;
-        );
-        cp[24] = y;
-        c += 1; cp += its_RvCW; q += pbs;
-    );
-    hd[24] = (pw + 1) & pm; (pc < pbs) ? (hd[25] = pc + 1);
-    hd[26] = (dw + 1) & dm; (dc < dbs) ? (hd[27] = dc + 1);
-);
-
-/*
-    Matrix (a feedback delay network) : "np" delay lines (its_Mx_Lines), the line c fed by the channel c of the source (c below
-    the channels ; Hadamard : the extra lines have no input and no output ; input Spread : the channel 0 into all the lines,
-    with alternated signs ; input Fold : the channel c into the lines c, c + n, c + 2 n ... (n channels), the signs
-    alternated from a fold to the next, scaled by 1 / sqrt(its count of lines)) ; at each sample : the outputs of the lines
-    (their delay, then a one-pole low pass : the damping, and a one-pole high pass), the matrix (Householder : I - d (2 / np)
-    1 1^T, d the diffusion ; Hadamard : the fast transform, / sqrt(np) ; Ring : rotations of the angle d pi / 4 between the
-    lines (0, 1) (2, 3) ..., then (1, 2) (3, 4) ... and (np - 1, 0) : lossless whatever d, at d = 2 the energy hops to the
-    next line), times the gain of each line (Decay : -60 dB after T60 ; Grow : +60 dB per T60 ; Freeze : 1, no input and no
-    filter), plus the input : written in the lines, through a saturation (its_Mx_Sat) when the loop can grow (Grow, a
-    Householder diffusion out of [0, 1] : its_Mx_Grows) ; the output c : (1 - mix) x + mix (the output of the line c ; Fold :
-    the mean of its lines, the same signs) ; each delay glides toward its value (glide), and is modulated by a sine of its
-    line (wow : the depth, rate, spread : the phase from a line to the next ; the read is interpolated)
-    Reverb : the same network, its delays times the size (MxX + 10, modulated in octaves by its third input, gliding) ; in
-    front of the lines, the predelay, the early reflections and the diffusers (its_Rv_Input : the lines take the diffused
-    input) ; an allpass in each line (after its filters : the coefficient density, MxX + 13, its delay a part of the line,
-    times the size) ; the lows (below its_RvBassHz) decay in bass x T60 (MxX + 15 : a low pass splits them before the gain) ;
-    the output : the lines plus the early reflections
-    its work area : the header (its_FxW_Hdr ; its_FxW_Md : 1 when it is in use), then its_MxH words (0 dmin, 1 dmax, 2 the
-    lines, 3 the seed, 12 the spread, 21 the size (Reverb) : those of the delays computed ; 4 the T60 of the gains (divided by
-    the size), 7 the loop of the gains (-1 : to compute), 31 their bass ; 5 the low pass (Hz) and 6 its coefficient, 10 the
-    high pass (Hz) and 11 its coefficient ; 8 the write position ; 9 the samples written since the start, up to bs : an older
-    sample is read as silence, the lines are never cleared ; 13 the rate and 15 its increment, 14 the spread of the phases, 16
-    the glide and 17 its coefficient, 20 the diffusion of 18 19 the cosine and the sine of the Ring ; Reverb : 22 the current
-    size (-1 : to set), 23 ... 27 see its_Rv_Input, 28 the seed of the tables of the channels (-1 : to compute)), its_MxLW
-    words per line (0 its delay (samples ; Reverb : size 1), 1 the log of its gain for T60 = 1 s, 2 its gain, 3 4 the states
-    of its low pass and high pass, 5 its current delay (gliding), 6 7 its sine (cosine, sine), 8 the phase of its pitch
-    shifter (Shimmer) ; Reverb : 9 the state of the low pass of the lows, 10 the gain of the lows, 11 the delay of its
-    allpass (samples, size 1)), the outputs of the lines (np), the vector of the matrix (np), then the lines (np x bs samples,
-    bs a power of 2 : its_Mx_BufSize) ; Shimmer : each line read again by a pitch shifter, its share : the shimmer (MxX + 4) ;
-    Reverb, after the lines : the allpass of the lines (np x bs / 2 samples), the words of the channels (its_RvCW each), the
-    predelay lines (pbs samples each : its_Rv_PreSize), the diffusers (ns per channel, dbs samples each : its_Rv_DifSize)
-*/
-/*
-    Matrix, mode Mesh : the pairs of lines to rotate (me : its_MxMeshW words) : the line c at the speaker c modulo their
-    count (Global speakers ; none : the line c at x = c, the lines in a row), its "kn" nearest lines (in space ; equal :
-    the lowest number), each pair once ; each pair takes the first matching that none of its two lines uses yet (a greedy
-    colouring ; beyond its_MxMeshM matchings : left out), the pairs grouped by matching (the rotations of a matching do not
-    touch the same line : one matching after the other, the whole is orthogonal, lossless)
-*/
-function its_Mx_Mesh(me, np, kn) local(c, i, j, k, d, n, m, e, p, q, kl, ds, xi, yi, zi, f, cnt)
-(
-    me[0] = me[1] = 0;
-    k = min(kn, np - 1); // (a single line : no pair)
-  (k >= 1) ? (
-    ds = me + its_MxMeCl; // (the distances of the list, while the nearest of a line are sought)
-    c = 0;
-    loop(np,
-        (its_LayN > 0) ? ( p = its_LayP + 3 * (c % its_LayN); xi = p[0]; yi = p[1]; zi = p[2]; ) : ( xi = c; yi = zi = 0; );
-        kl = me + its_MxMeKn + c * its_MxMeshK;
-        n = 0; j = 0;
-        loop(np,
-            (j !== c) ? (
-                (its_LayN > 0) ? ( q = its_LayP + 3 * (j % its_LayN); d = sqr(q[0] - xi) + sqr(q[1] - yi) + sqr(q[2] - zi); ) :
-                    ( d = sqr(j - xi); );
-                ((n < k) || (d < ds[n - 1])) ? (
-                    i = (n < k) ? n : n - 1; (n < k) ? (n += 1);
-                    while ((i > 0) && (ds[i - 1] > d)) ( ds[i] = ds[i - 1]; kl[i] = kl[i - 1]; i -= 1; );
-                    ds[i] = d; kl[i] = j;
-                );
-            );
-            j += 1;
-        );
-        c += 1;
-    );
-    // the pairs (c, j) : j one of the nearest of c, unless c is one of the nearest of j and j < c (already a pair)
-    e = 0; c = 0;
-    loop(np,
-        i = 0;
-        loop(k,
-            j = me[its_MxMeKn + c * its_MxMeshK + i];
-            f = 0; (j < c) ? ( n = 0; loop(k, (me[its_MxMeKn + j * its_MxMeshK + n] === c) ? (f = 1); n += 1;); );
-            (!f && (j >= 0) && (j < np) && (j !== c) && (e < its_MxMeshE)) ? ( q = me + its_MxMeTp + 2 * e; q[0] = c; q[1] = j; e += 1; );
-            i += 1;
-        );
-        c += 1;
-    );
-    // the matchings : the first one free at both lines
-    memset(me + its_MxMeUs, 0, np * its_MxMeshM);
-    cnt = 0; p = 0;
-    loop(e,
-        q = me + its_MxMeTp + 2 * p; i = q[0]; j = q[1];
-        m = 0; while ((m < its_MxMeshM) && (me[its_MxMeUs + i * its_MxMeshM + m] || me[its_MxMeUs + j * its_MxMeshM + m])) (m += 1);
-        (m < its_MxMeshM) ? (
-            me[its_MxMeUs + i * its_MxMeshM + m] = me[its_MxMeUs + j * its_MxMeshM + m] = 1;
-            me[its_MxMeCl + p] = m; cnt = max(cnt, m + 1);
-        ) : ( me[its_MxMeCl + p] = -1; );
-        p += 1;
-    );
-    // the pairs grouped by matching
-    n = 0; m = 0;
-    loop(cnt,
-        p = 0;
-        loop(e,
-            (me[its_MxMeCl + p] === m) ? (
-                q = me + its_MxMeTp + 2 * p;
-                me[its_MxMePr + 2 * n] = q[0]; me[its_MxMePr + 2 * n + 1] = q[1]; n += 1;
-            );
-            p += 1;
-        );
-        m += 1;
-    );
-    me[0] = n; me[1] = cnt;
-  );
-);
-
+its_FdnCx = make_array(FDN_CxN);
 function exec_matrix(fx, ccnt, out)
-local (wk, hd, ln, tp, vv, bf, np, bs, msk, src, g, mp, md, lm, t60, fz, fc, a, hb, df, mix, w, c, p, v, s, x, h, i, j,
-       a0, b0, e, sc, ls, sp, x0, wd, ew, gk, rd, q, cs, sn, sm, gw, r1, r2, i1, i2, u1, u2, up, ph, pb, wc, da, db, sa, sb, y,
-       rv, sz, te, bb, bk, ab, am, ap, cw, pl, pbs, dl, dbs, ns, gn, inj, ch, kl, kr, f0, f1, sg, tm, gt, th, et, me, kn)
+local (wk, mp, cx, fz)
 (
     wk = fx[its_Efx_Work];
     ((wk > BASE_MEMORY) && (wk[its_FxW_Size] === its_Fx_WorkSize(fx))) ? (
-        np = its_Mx_Lines(fx); bs = its_Mx_BufSize(fx); msk = bs - 1;
-        hd = wk + its_FxW_Hdr; ln = hd + its_MxH; tp = ln + its_MxLW * np; vv = tp + np; me = vv + np;
-        bf = me + ((fx[its_Efx_Par1 + 1] === its_MxMesh) ? its_MxMeshW : 0); // (Mesh : the pairs, after the vector)
-        rv = (fx[its_Efx_Type] === its_Efx_TyReverb);
-        rv ? (
-            // Reverb, after the lines : the allpass of the lines, the words of the channels, the predelay lines, the diffusers
-            ab = bs / 2; am = ab - 1; ap = bf + np * bs; cw = ap + np * ab;
-            pbs = its_Rv_PreSize(fx); pl = cw + its_RvCW * ccnt;
-            ns = its_Rv_Stages(fx); dbs = its_Rv_DifSize(fx); dl = pl + pbs * ccnt;
-        );
-        src = smpl_tab + fx[its_Efx_Cell1]; g = fx[its_Efx_Vol1];
-        mp = fx + its_Efx_Mod1;
-        md = fx[its_Efx_Par1 + 1];
-        lm = fx[its_Efx_Par1 + 7];
-        // Mesh : the pairs, when the speakers (Global speakers), the nearest or the lines change (hd[29] the serial of the
-        // speakers, 30 the nearest, 36 the lines)
-        (md === its_MxMesh) ? (
-            kn = (fx[its_Efx_St1 + 1] >= 1) ? min(its_MxMeshK, floor(fx[its_Efx_St1 + 1])) : 3;
-            ((hd[29] !== its_LaySer) || (hd[30] !== kn) || (hd[36] !== np)) ? (
-                its_Mx_Mesh(me, np, kn);
-                hd[29] = its_LaySer; hd[30] = kn; hd[36] = np;
-            );
-        );
-        // a new area, after a bypass, after a value not finite : silence (the old samples of the lines are not read, hd[9])
-        (wk[its_FxW_Md] !== 1) ? (
-            memset(hd, 0, its_MxH + (its_MxLW + 2) * np);
-            hd[0] = hd[7] = hd[14] = hd[16] = -1; hd[20] = -1000; // (the delays, the gains, the phases, the glide, the Ring to compute)
-            hd[21] = hd[22] = hd[23] = hd[28] = -1; // (Reverb : the size of the delays, the current size, the predelay, the tables)
-            hd[29] = -1; // (Mesh : the pairs to compute)
-            rv ? memset(cw, 0, its_RvCW * ccnt);
-            wk[its_FxW_Md] = 1;
-        );
-        // the delays, when dmin, dmax, the lines, the seed, the spread or the size (Reverb) change
-        s = its_Rv_Size(fx);
-        ((hd[0] !== fx[its_Efx_Par1 + 4]) || (hd[1] !== fx[its_Efx_Par1 + 5]) || (hd[2] !== np) || (hd[3] !== fx[its_Efx_Par1 + 8])
-            || (hd[12] !== fx[its_Efx_Par1 + 9]) || (hd[21] !== s)) ? (
-            its_Mx_Delays(fx, ln, np, bs);
-            hd[0] = fx[its_Efx_Par1 + 4]; hd[1] = fx[its_Efx_Par1 + 5]; hd[2] = np; hd[3] = fx[its_Efx_Par1 + 8];
-            hd[12] = fx[its_Efx_Par1 + 9]; hd[21] = s;
-            hd[7] = -1;
-        );
-        // the glide of the delays
-        (fx[its_Efx_MxX + 3] !== hd[16]) ? (
-            hd[16] = fx[its_Efx_MxX + 3]; hd[17] = (hd[16] <= 0) ? 1 : 1 - exp(-1 / (hd[16] * srate));
-        );
-        gk = hd[17];
-        fz = (lm === its_MxLpFreeze);
-        // Reverb : the size (its third modulation input, in octaves), gliding ; the tables of the channels when the seed
-        // changes ; its input (the predelay, the early reflections, the diffusers)
-        rv ? (
-            sz = max(0.01, min(100, its_Mod_Apply(mp + 2 * its_ModDist, s, its_ModA_Oct, 1)));
-            (hd[22] <= 0) ? (hd[22] = sz) : (hd[22] += gk * (sz - hd[22]));
-            sz = hd[22];
-            (hd[28] !== fx[its_Efx_Par1 + 8]) ? ( its_Rv_Tables(fx, cw, ccnt, ns); hd[28] = fx[its_Efx_Par1 + 8]; );
-            its_Rv_Input(fx, hd, cw, pl, pbs, dl, dbs, ns, ccnt, src, g, sz, gk, fz);
-        ) : (sz = 1);
-        // the gains : the decay or the growth (T60 modulated, octaves ; divided by the size : longer delays lose more per
-        // pass), computed again when it moves by more than 0.5 % ; Freeze : 1 ; Reverb : the lows decay in bass x T60
-        bb = rv ? max(0.1, min(10, fx[its_Efx_MxX + 15])) : 1;
-        fz ? (
-            (hd[7] !== lm) ? ( p = ln; loop(np, p[2] = p[10] = 1; p += its_MxLW;); hd[7] = lm; );
+        cx = its_FdnCx; mp = fx + its_Efx_Mod1;
+        fz = (fx[its_Efx_Par1 + 7] === its_MxLpFreeze);
+        cx[FDN_CxSrc] = smpl_tab + fx[its_Efx_Cell1]; cx[FDN_CxG] = fx[its_Efx_Vol1];
+        (fx[its_Efx_Type] === its_Efx_TyReverb) ? (
+            cx[FDN_CxSize] = its_Mod_Apply(mp + 2 * its_ModDist, its_Rv_Size(fx), its_ModA_Oct, 1);
+            cx[FDN_CxDiff] = fx[its_Efx_Par1 + 6];
         ) : (
-            t60 = max(0.01, min(10000, its_Mod_Apply(mp, fx[its_Efx_Par1], its_ModA_Oct, 1)));
-            te = t60 / sz;
-            ((hd[7] !== lm) || (abs(te - hd[4]) > 0.005 * hd[4]) || (hd[31] !== bb)) ? (
-                sg = (lm === its_MxLpGrow) ? -1 : 1;
-                p = ln; loop(np, p[2] = exp(sg * p[1] / te); p[10] = exp(sg * p[1] / (te * bb)); p += its_MxLW;);
-                hd[4] = te; hd[7] = lm; hd[31] = bb;
-            );
+            cx[FDN_CxDiff] = its_Mod_Apply(mp + 2 * its_ModDist, fx[its_Efx_Par1 + 6], its_ModA_Add, 1);
         );
-        bk = rv && (bb !== 1) && !fz; // (Reverb : the lows split)
-        // the filters of the loop (low pass : the damping, modulated in octaves ; high pass) : off at 0 Hz, from 0.45 srate,
-        // and in freeze
-        fc = fz ? 0 : its_Mod_Apply(mp + its_ModDist, fx[its_Efx_Par1 + 2], its_ModA_Oct, 1);
-        (fc !== hd[5]) ? ( hd[5] = fc; hd[6] = ((fc <= 0) || (fc >= 0.45 * srate)) ? 0 : exp(-2 * $pi * fc / srate); );
-        a = hd[6];
-        fc = fz ? 0 : fx[its_Efx_Par1 + 10];
-        (fc !== hd[10]) ? ( hd[10] = fc; hd[11] = ((fc <= 1) || (fc >= 0.45 * srate)) ? 0 : exp(-2 * $pi * fc / srate); );
-        hb = hd[11];
-        // the diffusion (modulated : the Matrix, the Shimmer ; the Reverb : its third input is the size)
-        df = max(-2, min(2, rv ? fx[its_Efx_Par1 + 6] : its_Mod_Apply(mp + 2 * its_ModDist, fx[its_Efx_Par1 + 6], its_ModA_Add, 1)));
-        ls = its_Mx_Grows(fx, df); // the loop saturates
-        mix = max(0, min(1, fx[its_Efx_Par1 + 3]));
-        inj = fx[its_Efx_Par1 + 11]; sp = (inj === its_MxInSpread); x0 = rv ? cw[24] : g * src[0];
-        (inj === its_MxInFold) ? (
-            kl = floor(np / ccnt); kr = np - kl * ccnt; // (the channels below kr feed kl + 1 lines, the others kl)
-            f1 = 1 / sqrt(kl + 1); f0 = 1 / sqrt(kl);
+        !fz ? (
+            cx[FDN_CxT60] = its_Mod_Apply(mp, fx[its_Efx_Par1], its_ModA_Oct, 1);
+            cx[FDN_CxDamp] = its_Mod_Apply(mp + its_ModDist, fx[its_Efx_Par1 + 2], its_ModA_Oct, 1);
         );
-        w = hd[8];
-        // the wow : a sine per line (the magic circle x -= e y, y += e x), its phases spread
-        wd = max(0, fx[its_Efx_MxX]) * srate / 1000;
-        (fx[its_Efx_MxX + 2] !== hd[14]) ? (
-            hd[14] = fx[its_Efx_MxX + 2];
-            p = ln; c = 0; loop(np, x = 2 * $pi * c * hd[14]; p[6] = cos(x); p[7] = sin(x); p += its_MxLW; c += 1;);
-        );
-        (fx[its_Efx_MxX + 1] !== hd[13]) ? ( hd[13] = fx[its_Efx_MxX + 1]; hd[15] = 2 * $pi * hd[13] / srate; );
-        ew = hd[15];
-        // Shimmer : a pitch shifter in each line (two taps half a window apart, their delays ramp over the grain, each one in
-        // a window 0.5 - 0.5 cos of its phase) ; the even lines shifted by "shift", the odd ones by "shift2" (semitones)
-        sm = (fx[its_Efx_Type] === its_Efx_TyShimmer) ? max(0, min(1, fx[its_Efx_MxX + 4])) : 0;
-        (sm > 0) ? (
-            gw = max(10, min(1000, fx[its_Efx_MxX + 7])) * srate / 1000; // the grain (samples)
-            r1 = 2 ^ (max(-36, min(36, fx[its_Efx_MxX + 5])) / 12); r2 = 2 ^ (max(-36, min(36, fx[its_Efx_MxX + 6])) / 12);
-            i1 = abs(r1 - 1) / gw; i2 = abs(r2 - 1) / gw; // the increments of the phases
-            u1 = (r1 > 1); u2 = (r2 > 1); // up : the delay of the taps goes down
-        );
-        gn = rv ? max(-0.99, min(0.99, fx[its_Efx_MxX + 13])) : 0; // (Reverb : the density)
-        // the outputs of the lines (interpolated), filtered : kept (tp), and the vector of the matrix (vv)
-        e = 0; p = ln; c = 0;
-        loop(np,
-            p[5] += gk * (p[0] * sz - p[5]); // the glide toward the delay of the line
-            rd = p[5];
-            (wd > 0) ? ( p[6] -= ew * p[7]; p[7] += ew * p[6]; rd += wd * p[7]; );
-            rd = max(1, min(bs - 2, rd));
-            (rd <= hd[9]) ? (
-                x = w - rd; i = floor(x); x -= i; q = bf + c * bs;
-                v = q[i & msk]; v += x * (q[(i + 1) & msk] - v);
-            ) : (v = 0);
-            (sm > 0) ? (
-                // the shifted signal (p[8] : the phase of the shifter of the line)
-                ph = p[8] + ((c & 1) ? i2 : i1); ph -= floor(ph); p[8] = ph;
-                pb = ph + 0.5; pb -= floor(pb);
-                up = (c & 1) ? u2 : u1;
-                da = min(bs - 2, rd + gw * (up ? 1 - ph : ph));
-                db = min(bs - 2, rd + gw * (up ? 1 - pb : pb));
-                q = bf + c * bs;
-                (da < hd[9]) ? ( x = w - da; i = floor(x); x -= i; y = q[i & msk]; sa = y + x * (q[(i + 1) & msk] - y); ) : (sa = 0);
-                (db < hd[9]) ? ( x = w - db; i = floor(x); x -= i; y = q[i & msk]; sb = y + x * (q[(i + 1) & msk] - y); ) : (sb = 0);
-                wc = cos(2 * $pi * ph);
-                v += sm * ((0.5 - 0.5 * wc) * sa + (0.5 + 0.5 * wc) * sb - v);
-            );
-            (a > 0) ? ( v = p[3] = v + a * (p[3] - v); ); // low pass
-            (hb > 0) ? ( p[4] = v + hb * (p[4] - v); v -= p[4]; ); // high pass : v minus its low pass
-            rv ? (
-                // Reverb : the allpass of the line (w = v + gn y, v = y - gn w ; y : w delayed)
-                da = max(1, min(ab - 2, p[11] * sz));
-                q = ap + c * ab;
-                (da <= hd[9]) ? ( x = w - da; i = floor(x); x -= i; y = q[i & am]; y += x * (q[(i + 1) & am] - y); ) : (y = 0);
-                sa = v + gn * y;
-                q[w & am] = sa;
-                v = y - gn * sa;
-            );
-            tp[c] = vv[c] = v; e += abs(v);
-            p += its_MxLW; c += 1;
-        );
-        (e < its_FinMax) ? (
-            // the matrix
-            (md === its_MxHadam) ? (
-                h = 1;
-                while (h < np) (
-                    i = 0;
-                    loop(np / (2 * h),
-                        j = i; loop(h, a0 = vv[j]; b0 = vv[j + h]; vv[j] = a0 + b0; vv[j + h] = a0 - b0; j += 1;);
-                        i += 2 * h;
-                    );
-                    h *= 2;
-                );
-                sc = 1 / sqrt(np);
-            ) :
-            (md === its_MxMesh) ? (
-                // Mesh : the rotations of the pairs, one matching after the other
-                (df !== hd[20]) ? ( hd[20] = df; hd[18] = cos(0.25 * $pi * df); hd[19] = sin(0.25 * $pi * df); );
-                cs = hd[18]; sn = hd[19];
-                q = me + its_MxMePr;
-                loop(me[0], i = q[0]; j = q[1]; a0 = vv[i]; b0 = vv[j]; vv[i] = cs * a0 - sn * b0; vv[j] = sn * a0 + cs * b0; q += 2;);
-                sc = 1;
-            ) :
-            (md === its_MxRing) ? (
-                (df !== hd[20]) ? ( hd[20] = df; hd[18] = cos(0.25 * $pi * df); hd[19] = sin(0.25 * $pi * df); );
-                cs = hd[18]; sn = hd[19];
-                j = 0; loop(floor(np / 2), a0 = vv[j]; b0 = vv[j + 1]; vv[j] = cs * a0 - sn * b0; vv[j + 1] = sn * a0 + cs * b0; j += 2;);
-                j = 1; loop(floor((np - 1) / 2), a0 = vv[j]; b0 = vv[j + 1]; vv[j] = cs * a0 - sn * b0; vv[j + 1] = sn * a0 + cs * b0; j += 2;);
-                (np > 2) ? ( a0 = vv[np - 1]; b0 = vv[0]; vv[np - 1] = cs * a0 - sn * b0; vv[0] = sn * a0 + cs * b0; );
-                sc = 1;
-            ) : (
-                s = 0; c = 0; loop(np, s += vv[c]; c += 1;);
-                s *= 2 * df / np;
-                c = 0; loop(np, vv[c] -= s; c += 1;);
-                sc = 1;
-            );
-            // the lines written (the gain, the input, the saturation) ; the input of the line c : Direct (the channel c),
-            // Spread (the channel 0, the signs alternated), Fold (the channel c modulo the channels, the signs alternated from
-            // a fold to the next) ; Reverb : the diffused channel (its_Rv_Input)
-            p = ln; c = 0; ch = 0; j = 0;
-            loop(np,
-                fz ? (x = 0) :
-                sp ? ( x = (c & 1) ? -x0 : x0; ) :
-                (inj === its_MxInFold) ? (
-                    x = (rv ? cw[ch * its_RvCW + 24] : g * src[ch]) * ((ch < kr) ? f1 : f0);
-                    (j & 1) ? (x = -x);
-                ) :
-                (c < ccnt) ? ( x = rv ? cw[c * its_RvCW + 24] : g * src[c]; ) : (x = 0);
-                y = sc * vv[c];
-                bk ? ( p[9] += its_RvBassK * (y - p[9]); v = p[2] * y + (p[10] - p[2]) * p[9]; ) : ( v = p[2] * y; );
-                v += x;
-                bf[c * bs + w] = ls ? its_Mx_Sat(v) : v;
-                p += its_MxLW; c += 1;
-                ch += 1; (ch >= ccnt) ? ( ch = 0; j += 1; );
-            );
-            // Reverb, the tail Gate or Swell (MxX + 4) : the envelope of the input (its peak, 50 ms release) ; Gate : the wet
-            // signal open while the input is above the threshold (MxX + 6, dB), and the time (MxX + 5, ms) after ; Swell :
-            // from an onset, it rises over the time (a square law), then it is cut until the input falls 6 dB below the
-            // threshold (hd[32] the envelope, 33 the gain, 34 the samples counted, 35 the state of the Swell)
-            gt = 1;
-            (rv && ((tm = floor(fx[its_Efx_MxX + 4])) > its_RvTlNormal)) ? (
-                et = 0; c = 0; loop(ccnt, et = max(et, abs(src[c])); c += 1;);
-                hd[32] = max(et * abs(g), hd[32] * its_RvEnvK);
-                th = 10 ^ (max(-80, min(0, fx[its_Efx_MxX + 6])) / 20);
-                x = max(10, min(10000, fx[its_Efx_MxX + 5])) * srate / 1000; // (the time : samples)
-                (tm === its_RvTlGate) ? (
-                    (hd[32] > th) ? (hd[34] = x) : (hd[34] > 0) ? (hd[34] -= 1);
-                    y = (hd[34] > 0);
-                    hd[33] += (y ? its_RvOpenK : its_RvCloseK) * (y - hd[33]);
-                ) : (
-                    (hd[35] === 0) ? ( (hd[32] > th) ? ( hd[35] = 1; hd[34] = 0; ); ) :
-                    (hd[35] === 1) ? ( hd[34] += 1; (hd[34] >= x) ? (hd[35] = 2); ) :
-                    ( (hd[32] < 0.5 * th) ? (hd[35] = 0); );
-                    (hd[35] === 1) ? ( y = hd[34] / x; hd[33] = y * y; ) : ( hd[33] -= its_RvCloseK * hd[33]; );
-                );
-                gt = hd[33];
-            );
-            // the outputs : (1 - mix) x + mix (the line c ; Fold : the mean of its lines, their signs ; Reverb : plus the
-            // early reflections ; its tail : times gt)
-            c = 0;
-            loop(ccnt,
-                (inj === its_MxInFold) ? (
-                    y = 0; i = c; j = 0;
-                    loop((c < kr) ? kl + 1 : kl, y += (j & 1) ? -tp[i] : tp[i]; i += ccnt; j += 1;);
-                    y *= (c < kr) ? f1 : f0;
-                ) : (
-                    y = tp[c];
-                );
-                rv ? (y += cw[c * its_RvCW + 25]);
-                out[c] += (1 - mix) * g * src[c] + mix * gt * y;
-                c += 1;
-            );
-            hd[8] = (w + 1) & msk;
-            (hd[9] < bs) ? (hd[9] += 1);
-        ) : (
-            wk[its_FxW_Md] = -1; // (silence from the next sample)
-            its_NaNCnt += 1;
-        );
+        cx[FDN_CxKn] = (fx[its_Efx_St1 + 1] >= 1) ? min(its_MxMeshK, floor(fx[its_Efx_St1 + 1])) : 3;
+        cx[FDN_CxLayP] = its_LayP; cx[FDN_CxLayN] = its_LayN; cx[FDN_CxLaySer] = its_LaySer;
+        fdn_Exec(fx + its_Efx_Par1, fx + its_Efx_MxX, its_Fdn_K(fx), ccnt, cx, wk + its_FxW_Hdr, wk + its_FxW_Md, out) ?
+            (its_NaNCnt += 1);
     );
 );
 
@@ -11299,8 +10904,9 @@ local (tw, sj, ty, ptsrc, src, dst, cc, ccnt, g, i, c, err, ph, x, v, sh, amp, d
         ((dst = its_Out_Cell(fx[its_Efx_OutK], fx[its_Efx_OutOff], ccnt, CblFxStart[nbr], CblFxWidth[nbr])) <= 0) ? (
             err = 2702; // erreur : bad output (own cable, Out or bus)
         ) : (
+            its_Pl_OutCut(ITS_KFx * ITS_KMul + nbr, fx[its_Efx_OutK]) ? (dst = TRASH_P); // (a bus Off, its link cut : the trash, assigned)
             fx[its_Efx_OutCell] = dst;
-            fx[its_Efx_OutAdd] = (fx[its_Efx_OutK] !== 0) && (floor(fx[its_Efx_OutK] / ITS_KMul) !== ITS_KNone); // (None : the trash, assigned)
+            fx[its_Efx_OutAdd] = (fx[its_Efx_OutK] !== 0) && (floor(fx[its_Efx_OutK] / ITS_KMul) !== ITS_KNone) && (dst !== TRASH_P); // (None : the trash, assigned)
             (its_Fx_NSrc(ty) > 0) ? (
                 // Mixer, Auto Mixer : the sources ; Filter, Saturation : its source (the first one)
                 cc = 0; ptsrc = fx + its_Efx_Src1; sj = 0;
@@ -11311,6 +10917,9 @@ local (tw, sj, ty, ptsrc, src, dst, cc, ccnt, g, i, c, err, ph, x, v, sh, amp, d
                     ((sj === 1) && ((ty === its_Efx_TyMath) || (ty === its_Efx_TyRing))) ? (fx[its_Efx_St1] = (tw > 1)); // (B : one channel per channel, or its first one)
                     src = its_Src_Cell(ptsrc[0], ptsrc[its_Efx_Off1 - its_Efx_Src1], tw);
                     ptsrc[its_Efx_Cell1 - its_Efx_Src1] = max(0, src);
+                    // (2026-12-02) its link cut (the module Patch : mute, solo) : the cells ZERO_P
+                    ((src > 0) && (its_PlN > 0) && its_Pl_Cut(its_Pl_Norm(ptsrc[0]), ITS_KFx * ITS_KMul + nbr, 0)) ?
+                        (ptsrc[its_Efx_Cell1 - its_Efx_Src1] = ZERO_P);
                     (src < 0) ? (
                         err = 2703; // erreur : bad source
                     ) :
@@ -11329,7 +10938,7 @@ local (tw, sj, ty, ptsrc, src, dst, cc, ccnt, g, i, c, err, ph, x, v, sh, amp, d
             // the modulation inputs : an error is not fatal (no modulation, the error is shown)
             ((ty === its_Efx_TyFilter) || (ty === its_Efx_TySat) || its_Mx_Is(ty) || its_Fl_Is(ty) || (ty === its_Efx_TyPhaser)
                 || (ty === its_Efx_TyNoise) || (ty === its_Efx_TyRandom) || (ty === its_Efx_TyMath) || (ty === its_Efx_TyRing)) ?
-                (mbad = its_Mod_Resolve(fx + its_Efx_Mod1, (ty === its_Efx_TyFilter) ? 2 : 3));
+                (mbad = its_Mod_Resolve(fx + its_Efx_Mod1, (ty === its_Efx_TyFilter) ? 2 : 3, ITS_KFx * ITS_KMul + nbr));
         );
         fx[its_Efx_Error] = (err === 0) && mbad ? 2715 : err; // 2715 : a modulation input is not valid
         (err === 0) ? (
@@ -11778,7 +11387,7 @@ sprintf(#A005,"UpdWr %d st=%d bn=%d ba=%d", ln, nwcbl[its_Wrt_Status], nwcbl[its
     Gather all information needed for a preset
     SVASIZ is at least 32
 */
-function build_savarea()
+function build_savarea() local(i)
 (
     memset(savarea, 0, SVASIZ);
     savarea[0] = savcode;
@@ -11786,16 +11395,21 @@ function build_savarea()
     savarea[10] = its_GlSmpl; // (not read : always Merge after a load)
     savarea[13] = its_GlInGain;
     savarea[14] = its_GlOutVol;
+    // (2026-12-02) In Off + 2 x Out Off ; the buses Off, 16 per word (an old project : 0, all On)
+    savarea[15] = its_GlInOff + 2 * its_GlOutOff;
+    i = 0; loop(NB_BUS, its_BusOff[i] ? (savarea[16 + (i >> 4)] += 1 << (i & 15)); i += 1;);
 
     savarea[SVASIZ-1] = savcode;
 );
 
-function load_loadarea()
+function load_loadarea() local(i)
 (
     // after a preset load, always back to "Merge" (the saved mode lodarea[10] is ignored)
     its_GlSmpl = 0;
     its_GlInGain = lodarea[13];
     its_GlOutVol = lodarea[14];
+    its_GlInOff = lodarea[15] & 1; its_GlOutOff = (lodarea[15] & 2) ? 1 : 0;
+    i = 0; loop(NB_BUS, its_BusOff[i] = (lodarea[16 + (i >> 4)] & (1 << (i & 15))) ? 1 : 0; i += 1;);
     its_Gl_Apply();
 );
 
@@ -12332,8 +11946,10 @@ local(res, kw, npar, pp, r, sr, n, cnt, i, j, v, chk, idt,
                             depend on the input ; Dump : the law when it is not the default one) ; the same for the
                             writers and the readers
         Global  samples Merge|Ignore|Pass  input dB  output dB
-                action StartAll|StopAll|PauseAll|ResumeAll|RewindAll|MuteAll|UnmuteAll|ClearAll  chan n
+                action StartAll|StopAll|PauseAll|ResumeAll|RewindAll|MuteAll|UnmuteAll|MuteEffects|UnmuteEffects|ClearAll  chan n
                 display None|Essential|All (what the patches show : see its_XpShow)
+                mutein Off|On  muteout Off|On  mutebus n ... (2026-12-02 : In, Out, the buses listed Off, the others On ;
+                Dump : when On, when some)
                                         the settings of the module "Globals" ; the action is performed last, at once ;
                                         "chan" (the channels of the track) is accepted and ignored, checked by Check
         Control n  value v              the generic slider Ctl n (v in [-1, 1]) ; Dump Control n
@@ -12837,7 +12453,7 @@ its_TbRnDtN[its_RnDtWave] = "Wave"; its_TbRnDtN[its_RnDtEnv] = "Env";
 i__ii = 0; loop(2, its_TbRnDt[i__ii] = mSL_symbol(its_TbRnDtN[i__ii]); i__ii += 1;);
 its_TbHarm = make_array(its_SatHarm); // the weights of the key "harm" (its_TbK1 : their count)
 // the keys of the block Global ; track samples (its_GlSmpl), actions (index : its_GlAct_..., see its_actions)
-its_TbGNk = 9;
+its_TbGNk = 12;
 its_TbGKey = make_array(its_TbGNk); its_TbGNam = make_array(its_TbGNk);
 its_LayP = make_array(3 * its_LayMx); // the speakers (Global speakers : x y z each, its_LayN of them)
 its_TbSpk = make_array(3 * its_LayMx); // (read by the table, its_TbSpkN of them, set at its last pass)
@@ -12847,6 +12463,10 @@ its_TbKey(its_TbGKey, its_TbGNam, 4, "chan"); its_TbKey(its_TbGKey, its_TbGNam, 
 its_TbKey(its_TbGKey, its_TbGNam, 6, "midilog"); // the MIDI messages received logged (its_LkLog : Off|On)
 its_TbKey(its_TbGKey, its_TbGNam, 7, "bank"); // the current bank of the links (its_LkBank : 1 ... its_LkBkMx)
 its_TbKey(its_TbGKey, its_TbGNam, 8, "speakers"); // the speakers (x y z each : the matrices Mesh ; 2026-11-18)
+// (2026-12-02) In Off (its_GlInOff : On|Off), Out Off, the buses Off (their numbers, its_TbBus : its_TbK1 their count)
+its_TbKey(its_TbGKey, its_TbGNam, 9, "mutein"); its_TbKey(its_TbGKey, its_TbGNam, 10, "muteout");
+its_TbKey(its_TbGKey, its_TbGNam, 11, "mutebus");
+its_TbBus = make_array(NB_BUS); its_TbBusW = make_array(NB_BUS);
 its_TbGDsN = make_array(3); its_TbGDs = make_array(3); // display : what the patches show (its_XpShow)
 its_TbGDsN[0] = "None"; its_TbGDsN[1] = "Essential"; its_TbGDsN[2] = "All";
 i__ii = 0; loop(3, its_TbGDs[i__ii] = mSL_symbol(its_TbGDsN[i__ii]); i__ii += 1;);
@@ -12859,6 +12479,7 @@ its_TbGAc[its_GlAct_StopAll] = mSL_symbol("StopAll"); its_TbGAc[its_GlAct_PauseA
 its_TbGAc[its_GlAct_ResumeAll] = mSL_symbol("ResumeAll"); its_TbGAc[its_GlAct_RewdAll] = mSL_symbol("RewindAll");
 its_TbGAc[its_GlAct_PauseWr] = mSL_symbol("PauseWriters"); its_TbGAc[its_GlAct_ResumeWr] = mSL_symbol("ResumeWriters"); // (2026-11-30)
 its_TbGAc[its_GlAct_MuteAll] = mSL_symbol("MuteAll"); its_TbGAc[its_GlAct_UnmuteAll] = mSL_symbol("UnmuteAll");
+its_TbGAc[its_GlAct_MuteFx] = mSL_symbol("MuteEffects"); its_TbGAc[its_GlAct_UnmuteFx] = mSL_symbol("UnmuteEffects"); // (2026-12-02)
 its_TbGAc[its_GlAct_ClearAll] = mSL_symbol("ClearAll");
 
 its_TbNSz = LN_CNT + WR_CNT + RD_CNT + FX_CNT; // the names of a table (a session : all the modules of the instances)
@@ -15537,6 +15158,17 @@ function its_Tb_SpkRead() local(n)
     its_TbSpkN = floor(n / 3);
 );
 
+// mutebus : the numbers of the buses Off (none : all On) in its_TbBus, their count
+function its_Tb_BusRead() local(n, v)
+(
+    n = 0;
+    while ((its_Tb_error === 0) && its_Tb_IsNum()) (
+        v = its_Tb_Int("mutebus", 1, NB_BUS);
+        (n < NB_BUS) ? ( its_TbBus[n] = v - 1; n += 1; );
+    );
+    n;
+);
+
 // the keys of the block Global, until the next header : its_TbKS, its_TbK1
 function its_Tb_GKeys() local(w, ki, i)
 (
@@ -15553,23 +15185,29 @@ function its_Tb_GKeys() local(w, ki, i)
                 (ki === 6) ? its_Tb_Enum("midilog", its_TbFSt, 2) :
                 (ki === 7) ? its_Tb_Int("bank", 1, its_LkBkMx) :
                 (ki === 8) ? its_Tb_SpkRead() :
+                ((ki === 9) || (ki === 10)) ? its_Tb_Enum(its_TbGNam[ki], its_TbFSt, 2) :
+                (ki === 11) ? its_Tb_BusRead() :
                 its_Tb_Int("chan", 0, 128);
             its_TbKS[ki] = !its_Tb_setm || its_Tb_chg; // (Set : only the keys of a changed argument)
         );
     );
 );
 
+// the count of the buses Off
+function its_Gl_BusOffN() local(i, n) ( n = 0; i = 0; loop(NB_BUS, n += its_BusOff[i]; i += 1;); n; );
+
 // the value of the key "ki" of the block Global
 function its_Tb_GGet(ki)
 (
     (ki === 0) ? its_GlSmpl : (ki === 1) ? its_GlInGain : (ki === 2) ? its_GlOutVol : (ki === 3) ? 0 : (ki === 5) ? its_XpShow :
-    (ki === 6) ? its_LkLog : (ki === 7) ? its_LkBank : (ki === 8) ? its_LayN : chcnt;
+    (ki === 6) ? its_LkLog : (ki === 7) ? its_LkBank : (ki === 8) ? its_LayN : (ki === 9) ? its_GlInOff : (ki === 10) ? its_GlOutOff :
+    (ki === 11) ? its_Gl_BusOffN() : chcnt;
 );
 
 function its_Tb_GText(str, ki, v)
 (
     (ki === 0) ? strcpy(str, its_TbGSmN[max(0, min(2, v))]) : (ki === 5) ? strcpy(str, its_TbGDsN[max(0, min(2, v))]) :
-    (ki === 6) ? strcpy(str, v ? "On" : "Off") :
+    ((ki === 6) || (ki === 9) || (ki === 10)) ? strcpy(str, v ? "On" : "Off") :
     (ki === 4) ? sprintf(str, "%d", v) : sprintf(str, "%.10g", v);
 );
 
@@ -15578,7 +15216,7 @@ function its_Tb_GText(str, ki, v)
     computes the gains) ; the action is performed last, at once (its_actions) ;
     "chan" (the channels of the track) can't be set : it is accepted, so that a Dump can be read again, and checked
 */
-function its_Tb_Global()
+function its_Tb_Global() local(i)
 (
     its_Tb_GKeys();
     ((its_Tb_error === 0) && (its_Tb_mode === 3)) ? (
@@ -15589,6 +15227,14 @@ function its_Tb_Global()
         its_TbKS[6] ? ( its_LkLog = its_TbK1[6]; );
         its_TbKS[7] ? its_Lk_BankSet(its_TbK1[7]);
         its_TbKS[8] ? ( memcpy(its_LayP, its_TbSpk, 3 * its_TbSpkN); its_LayN = its_TbSpkN; its_LaySer += 1; ); // (the meshes again)
+        its_TbKS[9] ? ( its_GlInOff = its_TbK1[9] ? 1 : 0; );
+        its_TbKS[10] ? ( its_GlOutOff = its_TbK1[10] ? 1 : 0; );
+        its_TbKS[11] ? (
+            // (the buses listed Off, the others On)
+            memset(its_TbBusW, 0, NB_BUS);
+            i = 0; loop(its_TbK1[11], its_TbBusW[its_TbBus[i]] = 1; i += 1;);
+            i = 0; loop(NB_BUS, its_Bus_Set(i, its_TbBusW[i]); i += 1;);
+        );
         its_Gl_Apply();
         (its_TbKS[3] && (its_TbK1[3] !== its_GlAct_None)) ? its_actions(its_TbK1[3]);
     );
@@ -15603,6 +15249,17 @@ function its_Tb_DumpGlobal() local(ki, i)
             (its_LayN > 0) ? (
                 strcat(#its_TbW, its_Xp_Sep()); strcat(#its_TbW, "speakers");
                 i = 0; loop(3 * its_LayN, strcat(#its_TbW, sprintf(#its_TbV1, " %.10g", its_LayP[i])); i += 1;);
+            );
+        ) :
+        ((ki === 9) || (ki === 10)) ? (
+            // mutein, muteout : when On
+            its_Tb_GGet(ki) ? ( strcat(#its_TbW, its_Xp_Sep()); strcat(#its_TbW, its_TbGNam[ki]); strcat(#its_TbW, " On"); );
+        ) :
+        (ki === 11) ? (
+            // mutebus : the buses Off, when there are some
+            (its_Gl_BusOffN() > 0) ? (
+                strcat(#its_TbW, its_Xp_Sep()); strcat(#its_TbW, "mutebus");
+                i = 0; loop(NB_BUS, its_BusOff[i] ? strcat(#its_TbW, sprintf(#its_TbV1, " %d", i + 1)); i += 1;);
             );
         ) :
         ((ki !== 3) && ((ki !== 6) || its_LkLog) && ((ki !== 7) || (its_LkBank !== 1))) ? ( // (midilog : when it is On ; bank : not 1)
@@ -15630,6 +15287,18 @@ function its_Tb_CheckGlobal() local(ki, bad, i)
                 (its_Tb_res === 0) ? (its_Tb_res = 2759);
             );
             its_TbKS[8] = 0;
+        );
+        its_TbKS[11] ? (
+            // mutebus : the same buses Off
+            memset(its_TbBusW, 0, NB_BUS);
+            i = 0; loop(its_TbK1[11], its_TbBusW[its_TbBus[i]] = 1; i += 1;);
+            i = 0; loop(NB_BUS, (its_TbBusW[i] !== its_BusOff[i]) ? (bad = 3); i += 1;);
+            (bad === 3) ? (
+                strcpy(#its_TbMsg, "ERR: 2759    Interstys settings : Check Global : mutebus (other buses Off expected)");
+                mSL_log(SysLogBox, #its_TbMsg);
+                (its_Tb_res === 0) ? (its_Tb_res = 2759);
+            );
+            its_TbKS[11] = 0;
         );
         ki = 0; loop(its_TbGNk,
             (its_TbKS[ki] && (abs(its_Tb_GGet(ki) - its_TbK1[ki]) >= 0.0000001)) ? (
@@ -17575,12 +17244,38 @@ its_PgDeg = make_array(its_PgNN); its_PgOff = make_array(its_PgNN); its_PgInD = 
 its_PgSt = make_array(its_PgNN); its_PgIt = make_array(its_PgNN); its_PgStk = make_array(its_PgNN); its_PgTopo = make_array(its_PgNN);
 its_PgKey = make_array(its_PgNN); its_PgSum = make_array(its_PgNN); its_PgCnt = make_array(its_PgNN);
 its_PgOrd = make_array(its_PgNN); // the nodes shown, column after column, from top to bottom
+its_PgODg = make_array(its_PgNN); its_PgID0 = make_array(its_PgNN); its_PgID1 = make_array(its_PgNN); // (the links from, to a node)
+// (2026-12-02) a box silent (its_Pg_Silent : it gives nothing, its inputs have no influence) ; an effect in Bypass : the node of
+// the source that goes through (-1 : none ; -2 : not in Bypass)
+its_PgSil = make_array(its_PgNN); its_PgByp = make_array(its_PgNN);
 its_PgCMx = 64; its_PgCS = make_array(its_PgCMx); its_PgCN = make_array(its_PgCMx); // a column : its start in its_PgOrd, its count
+// (2026-12-02) the drawing (see its_Pg_Route) : the bands of columns (first column, end), the band of a column and its rank in it ;
+// the folds (costs) ; the paths of the links (points x, y : start, count) ; the groups of lanes (channel, node, side, interval,
+// lane ; sorted) ; the lanes of the channels (from, to) ; the tracks (y, x0, x1, from, to, band) ; the links (groups, track, ends)
+its_PgBMx = 16; its_PgBS = make_array(its_PgBMx); its_PgBE = make_array(its_PgBMx); its_PgBN = 1;
+its_PgCB = make_array(its_PgCMx); its_PgCL = make_array(its_PgCMx);
+its_PgDP = make_array(its_PgCMx + 1); its_PgDF = make_array(its_PgCMx + 1); its_PgXc = make_array(its_PgCMx + 1);
+its_PgRP = make_array(16 * its_PgEMx); its_PgRS = make_array(its_PgEMx); its_PgRC = make_array(its_PgEMx); its_PgRPn = its_PgRS0 = 0;
+its_PgGMx = 4 * its_PgEMx; its_PgGCnt = 0;
+its_PgGC = make_array(its_PgGMx); its_PgGV = make_array(its_PgGMx); its_PgGS = make_array(its_PgGMx);
+its_PgGY0 = make_array(its_PgGMx); its_PgGY1 = make_array(its_PgGMx); its_PgGL = make_array(its_PgGMx);
+its_PgGI = make_array(its_PgGMx); its_PgGK = make_array(its_PgGMx);
+its_PgChR = its_PgBMx * (its_PgCMx + 1); its_PgChG = its_PgChR + 1; its_PgChN = its_PgChG + its_PgBMx;
+its_PgChLs = make_array(its_PgChN); its_PgChLt = make_array(its_PgChN); its_PgLE = make_array(64);
+its_PgTMx = 2 * its_PgEMx; its_PgTn = 0;
+its_PgTY = make_array(its_PgTMx); its_PgTX1 = make_array(its_PgTMx); its_PgTX2 = make_array(its_PgTMx);
+its_PgTA = make_array(its_PgTMx); its_PgTB = make_array(its_PgTMx); its_PgTK = make_array(its_PgTMx);
+its_PgEG1 = make_array(its_PgEMx); its_PgEG2 = make_array(its_PgEMx); its_PgEGR = make_array(its_PgEMx); its_PgEGG = make_array(its_PgEMx);
+// (2026-12-02) the drawing : the layer of a link (0 cut, 1 active, 2 solo, 3 under the mouse), its state (its_Pl_State) ;
+// the place of the cross of a link muted (x, y, relative ; its_PgXg : the stamp its_PgXs when it was computed)
+its_PgEC = make_array(its_PgEMx); its_PgESt = make_array(its_PgEMx); its_PgEDd = make_array(its_PgEMx);
+its_PgXx = make_array(its_PgEMx); its_PgXy = make_array(its_PgEMx); its_PgXg = make_array(its_PgEMx); its_PgXs = 1;
+its_PgET = make_array(its_PgEMx); its_PgEY1 = make_array(its_PgEMx); its_PgEYa = make_array(its_PgEMx); its_PgEYb = make_array(its_PgEMx);
+its_PgGen = 0; its_PgRk1 = its_PgRk2 = its_PgRk3 = its_PgRk4 = -1; // (the graph computed again ; the paths : for this graph, this size)
 its_PgN = its_PgNC = 0; its_PgRows = 1; // the nodes shown, the columns, the rows of the highest column
 its_PgOk = 0; // the module designated exists (or : all the modules)
 its_PgNbE = its_PgNbR = its_PgNbW = its_PgNbL = 0; // the modules of the graph
 its_PgT = 0; its_PgForce = 1; // the time of the last computing (twice per second, at once after a change)
-its_PgNv = its_PgCMx; its_PgSc = 0; // the columns shown (see its_Pg_Geo)
 its_Xp_EK = 0;
 
 // a link of the graph (its_Xp_op 2) : the same link twice (one module : a source and a modulation) : once, the kind sound first
@@ -17854,7 +17549,7 @@ function its_Pg_Compute() local(k, ty, m, i, v, e, a, b, s, sp, r, tp, c, mx, pa
     pass = 0; loop(4,
         i = 0; loop(its_PgNC, its_Pg_Sort((pass & 1) ? its_PgNC - 1 - i : i); i += 1;);
         pass += 1;
-    );
+    );    its_PgGen += 1; // (the paths : again)
 );
 
 // the numbers of the modules of the type "ty" of the graph, after "str" : "Effects 1 2 3"
@@ -19072,6 +18767,7 @@ loadMode ? (
     uix_jco_clear(); memset(uix_jfdH, 0, UIX_JFD); uix_jfd_seq += 1; // (2026-12-02 : the controls of the modules, the defaults)
     ldfxtv = 1; // the numbering of the types of effects (a block 'fxtv' ; none : 1, the types Mover, Action, Script)
     its_LayN = 0; its_LaySer += 1; // the speakers (a block 'spk1' ; none : no speakers)
+    its_PlN = 0; // the states of the links (a block 'pls1' ; none : no solo, no mute ; 2026-12-02)
     ldtotal = 0;
     lderr = 0;
     memset(DuplWA, 0, StaticWASize); // clean the load area pointer
@@ -19283,6 +18979,12 @@ loadMode ? (
             z__si = max(0, min(its_LayMx, floor(savtmp[1])));
             (z__si > 0) ? ( ldtotal += load_mem(0, its_LayP, 3 * z__si); );
             its_LayN = z__si; its_LaySer += 1;
+        ) :
+        (savtmp[0] === 'pls1') ? (
+            // (2026-12-02) the states of the links (the module Patch : solo, mute) : savtmp[1] of them, 4 words each
+            z__si = max(0, min(its_PlMx, floor(savtmp[1])));
+            (z__si > 0) ? ( ldtotal += load_mem(0, its_PlT, 4 * z__si); );
+            its_PlN = z__si;
         ) :
         (savtmp[0] === 'fxtv') ? (
             ldfxtv = savtmp[1]; // the numbering of the types of effects (before the blocks 'stwa')
@@ -19505,6 +19207,12 @@ loadMode ? (
     savtmp[0] = 'spk1'; savtmp[1] = its_LayN; savtmp[2] = savtmp[3] = 0;
     svtotal += save_mem(0, savtmp, TMPSIZ);
     (its_LayN > 0) ? ( svtotal += save_mem(0, its_LayP, 3 * its_LayN); );
+    // the states of the links (2026-12-02 : the module Patch, solo and mute)
+    (its_PlN > 0) ? (
+        savtmp[0] = 'pls1'; savtmp[1] = its_PlN; savtmp[2] = savtmp[3] = 0;
+        svtotal += save_mem(0, savtmp, TMPSIZ);
+        svtotal += save_mem(0, its_PlT, 4 * its_PlN);
+    );
     // the numbering of the types of effects (2026-11-18 : read before the effects, see the load)
     savtmp[0] = 'fxtv'; savtmp[1] = its_Efx_TyVers; savtmp[2] = savtmp[3] = 0;
     svtotal += save_mem(0, savtmp, TMPSIZ);
@@ -24697,7 +24405,8 @@ function its_Fx_Roles(fx, fok) local(i, n, j, p)
     fok ? (
         // the status : On selected ; Bypass, Off at rest (2026-11-23, the user : paused is not disabled)
         ui_jpad_role(pad_Effect, 3, ui_jpad_rl_choice); ui_jpad_lock(pad_Effect, 3, 0);
-        ui_jpad_mark(pad_Effect, 3, (fx[its_Efx_Status] !== its_EfxStat_Bypass) && (fx[its_Efx_Status] !== its_EfxStat_Off), 0);
+        ui_jpad_mark(pad_Effect, 3, (fx[its_Efx_Status] !== its_EfxStat_Bypass) && (fx[its_Efx_Status] !== its_EfxStat_Off) &&
+            !(fx[its_Efx_Flgs] & its_EfxFlg_mute), 0);
         ui_jpad_role(pad_Effect, 6, (fx[its_Efx_Status] !== its_EfxStat_Off) && (fx[its_Efx_Error] !== 0) ? ui_jpad_rl_alert :
             ui_jpad_rl_info);
         ui_jpad_mark(pad_Effect, 6, 0, 0);
@@ -24786,6 +24495,12 @@ local (h1, h2, h3, h3d, uix_jneed, zzmi, jmc, fxn, fx, fok, dfCol, CL1, i, k, r,
                     pad_Efx_Colrs[1] = Col_P3;
                     strcpy(pad_Efx_Labs[2], menu_Efx_PhShort_N[max(0, min(2, fx[its_Efx_Phase]))]);
                     pad_Efx_Colrs[2] = CL1;
+                    (fx[its_Efx_Flgs] & its_EfxFlg_mute) ? (
+                        // (2026-12-02 : muted by the action Mute effects ; a clic : unmuted)
+                        sprintf(pad_Efx_Labs[3], "Muted (%s)", (fx[its_Efx_Status] === its_EfxStat_Bypass) ? "Bypass" :
+                            (fx[its_Efx_Status] !== its_EfxStat_Off) ? "On" : "Off");
+                        pad_Efx_Colrs[3] = its_ColDead;
+                    ) :
                     (fx[its_Efx_Status] === its_EfxStat_Bypass) ? (
                         strcpy(pad_Efx_Labs[3], "Bypass");
                         pad_Efx_Colrs[3] = Color_Goldenrod;
@@ -24848,6 +24563,9 @@ local (h1, h2, h3, h3d, uix_jneed, zzmi, jmc, fxn, fx, fok, dfCol, CL1, i, k, r,
                     zzmcl = pad_Effect[ui_jpad_last]-1;
 
                     ((zz & ui_jpad_ev_rmc) || ((zz & ui_jpad_ev_lmc) && (zzmcl === 7))) ? (  // right mouse clic (the cell "Action" : left clic too)
+                        ((zzmcl === 3) && fok && (fx[its_Efx_Flgs] & its_EfxFlg_mute)) ? (
+                            fx[its_Efx_Flgs] -= its_EfxFlg_mute; // (2026-12-02 : muted : unmuted)
+                        ) :
                         ((zzmcl === 3) && fok) ? (
                             fx[its_Efx_Status] = (fx[its_Efx_Status] !== its_EfxStat_Bypass) ? its_EfxStat_Bypass : its_EfxStat_On;
                             its_Run_Check(fx);
@@ -24964,6 +24682,9 @@ local (h1, h2, h3, h3d, uix_jneed, zzmi, jmc, fxn, fx, fok, dfCol, CL1, i, k, r,
                         ) :
                         ((zzmcl === 2) && fok) ? (
                             fx[its_Efx_Phase] = (fx[its_Efx_Phase] + 1) % 3;
+                        ) :
+                        ((zzmcl === 3) && fok && (fx[its_Efx_Flgs] & its_EfxFlg_mute)) ? (
+                            fx[its_Efx_Flgs] -= its_EfxFlg_mute; // (2026-12-02 : muted : unmuted)
                         ) :
                         ((zzmcl === 3) && fok) ? (
                             fx[its_Efx_Status] = (fx[its_Efx_Status] === its_EfxStat_On) ? its_EfxStat_Off : its_EfxStat_On;
@@ -26099,18 +25820,21 @@ local (f, x, y, u)
 );
 
 // draws a red circle in the cell of the effect block "b" (at ui_jpad_cx, ui_jpad_cy) when it is in error and not off (as
-// "Err: nnnn" in its module), at the place of the circle solo of the readers (the text keeps 2 rr + 8 pixels on the right)
-function its_Sum_ErrDot(b, rr, rsc)
+// "Err: nnnn" in its module), at the place of the circle solo of the readers (the text keeps 2 rr + 8 pixels on the right) ;
+// muted (Mute effects, 2026-12-02) : a red ring
+function its_Sum_ErrDot(b, rr, rsc) local(f)
 (
-    ((b[its_Efx_Error] !== 0) && (b[its_Efx_Status] !== its_EfxStat_Off)) ? (
+    f = (b[its_Efx_Error] !== 0) && (b[its_Efx_Status] !== its_EfxStat_Off);
+    (f || (b[its_Efx_Flgs] & its_EfxFlg_mute)) ? (
         gfx_set(0.9, 0.1, 0.1, 1);
         gfx_circle(rsc * (ui_jpad_cx + its_Sum_DotX(2, rr)),
-            rsc * (ui_jpad_cy + (0|((ui_jpad_lst_he - ui_jd_padinter) / 2)) + 1), rsc * rr, 1, 1);
+            rsc * (ui_jpad_cy + (0|((ui_jpad_lst_he - ui_jd_padinter) / 2)) + 1), rsc * rr, f, 1);
     );
 );
 
 // left clic on the object "o" (block "b") of the module "t" : a reader or a writer starts (from ready or paused) or
-// pauses ; an effect, on or off (bypass : on, as the left clic on the cell of its state)
+// pauses ; an effect, on or off (bypass : on, as the left clic on the cell of its state ; muted :
+// unmuted)
 function its_Sum_Toggle(t, o, b)
 local (k)
 (
@@ -26120,6 +25844,9 @@ local (k)
     ) :
     (t === 'W') ? (
         (k === 1) ? Wr_Set_Status(o, its_WrtStat_Paused) : (k >= 2) ? Wr_Set_Status(o, its_WrtStat_Writing);
+    ) :
+    (b[its_Efx_Flgs] & its_EfxFlg_mute) ? (
+        b[its_Efx_Flgs] -= its_EfxFlg_mute; // (2026-12-02 : muted : unmuted, its status kept)
     ) : (
         b[its_Efx_Status] = (b[its_Efx_Status] === its_EfxStat_On) ? its_EfxStat_Off : its_EfxStat_On;
         its_Run_Check(b);
@@ -26133,9 +25860,22 @@ function its_Sum_Open(t, o, bk, nw)
     !its_Mod_Open(t, o, bk, nw) ? mSL_log(SysLogBox, "Open : no free module of this kind in the tab, or no room in the pane");
 );
 
+// deletes the object "o" of the module "t" ('R', 'W', 'E', 'L' ; as the key "Free" of settings, and the action "Delete"
+// of its module) ; the states of its links forgotten (2026-12-02 : the menus of the summary modules and of the Patch)
+function its_Sum_Delete(t, o)
+(
+    (t === 'L') ? Ln_Delete(o, 1) :
+    (t === 'W') ? ( Wr_Action(its_WrtAct_Delete, o, 0); its_Pl_Forget(ITS_KWrT * ITS_KMul + o); ) :
+    (t === 'R') ? ( Rd_Action(o, its_RdrAct_Delete, 0); its_Pl_Forget(ITS_KRdr * ITS_KMul + o); ) :
+    (t === 'E') ? ( FX_Delete(o); its_Pl_Forget(ITS_KFx * ITS_KMul + o); );
+    its_Pl_Touch();
+    sprintf(#its_SumT2, "%s %d deleted", (t === 'L') ? "Line" : (t === 'W') ? "Writer" : (t === 'R') ? "Reader" : "Effect", o + 1);
+    mSL_log(SysLogBox, #its_SumT2);
+);
+
 // right clic on the object "o" (block "b") of the module "t" ("bk") : the menu of its states, (readers) mute and solo,
-// open it in a module of the tab, in a new module, show its patch (menu_SumR, menu_SumW, menu_SumE) ; a line : open, its
-// patch (menu_PgL) ; a curve : open, its dump (menu_SumC)
+// open it in a module of the tab, in a new module, show its patch, delete it (menu_SumR, menu_SumW, menu_SumE) ; a line :
+// open, its patch, delete it (menu_PgL) ; a curve : open, its dump (menu_SumC)
 function its_Sum_Menu(t, o, b, bk)
 local (m, k, f, xx)
 (
@@ -26146,7 +25886,8 @@ local (m, k, f, xx)
         ui_menu_tick(m, -1, 0);
         xx = control_jmenu(m);
         ((xx === 1) || (xx === 2)) ? its_Sum_Open(t, o, bk, xx === 2) :
-        (xx === 3) ? ((t === 'L') ? its_Pg_ShowPatch('L', o) : its_Crv_Dump(o));
+        (xx === 3) ? ((t === 'L') ? its_Pg_ShowPatch('L', o) : its_Crv_Dump(o)) :
+        ((xx === 4) && (t === 'L')) ? its_Sum_Delete('L', o);
     ) : (
         m = (t === 'R') ? menu_SumR : (t === 'W') ? menu_SumW : menu_SumE;
         k = its_Sum_State(t, b); // its item : running 3 (effects : on 1), paused 2, ready 1 (effects : bypass 3)
@@ -26169,6 +25910,7 @@ local (m, k, f, xx)
         ((t === 'R') && (xx === 4)) ? (b[its_Rdr_StFlgs] = b[its_Rdr_StFlgs] ~ its_RdrFlg_mute) :
         ((t === 'R') && (xx === 5)) ? (b[its_Rdr_StFlgs] = b[its_Rdr_StFlgs] ~ its_RdrFlg_solo) :
         (xx === ((t === 'R') ? 8 : 6)) ? its_Pg_ShowPatch(t, o) :
+        (xx === ((t === 'R') ? 9 : 7)) ? its_Sum_Delete(t, o) :
         (xx > 3) ? its_Sum_Open(t, o, bk, xx === ((t === 'R') ? 7 : 5));
     );
 );
@@ -26228,6 +25970,7 @@ local (s, k, f)
             sprintf(#its_SumT2, " : %s, %s", (s === its_EfxStat_Bypass) ? "Bypass" : (s !== its_EfxStat_Off) ? "On" : "Off",
                 menu_Efx_Type_N[max(0, min(its_Efx_TyCnt - 1, b[its_Efx_Type]))]);
             strcat(#its_SumTxt, #its_SumT2);
+            (b[its_Efx_Flgs] & its_EfxFlg_mute) ? strcat(#its_SumTxt, ", muted"); // (2026-12-02)
             ((k = b[its_Efx_Error]) !== 0) ? (sprintf(#its_SumT2, ", error %04d", k); strcat(#its_SumTxt, #its_SumT2););
         );
     );
@@ -27363,12 +27106,12 @@ local (h1, h3, uix_jneed, zzmi, i, c, b, o, zz, zzmcl, xx)
     The module "Patch" : the graph of the patch of the module designated (its_XpTy, its_XpK, shared with the module "Scripts"),
     or of all the modules, from left to right (its_Pg_Compute, twice per second) ; the boxes : the modules (their color : their
     state, as in the modules "Readers", "Writers", "Effects" ; the module designated : a thick frame ; a red dot : an effect in
-    error, a reader muted), the lines, the buses, In, Out, the controls ; the links : the sound (green), a modulation (blue,
-    dashed), the writer that a loop follows (grey, dotted) ; a link that goes back to the left closes a loop ; the links of a
-    column not shown end at the border
+    error, a reader muted), the lines, the buses, In, Out, the controls ; the links : the sound (green), a modulation (orange, to
+    its own input, lower), the writer that a loop follows (grey), all of them horizontal and vertical lines joined by arcs (see
+    its_Pg_Route) ; a link that goes back to the left closes a loop ; not enough width : the columns folded in bands
     line 1 : 0 "Patch", 1 and 2 the module designated (clic : the menus of the kinds, of the numbers ; the cell 2 : also its name
-    in its instance), 3 its patch or all the modules (clic), 4 In and the controls shown or not (clic), 5 the columns shown (left
-    clic : one more to the right ; right clic : to the left ; also the wheel over the graph), 6 the count of modules, 7 actions
+    in its instance), 3 its patch or all the modules (clic), 4 In and the controls shown or not (clic), 5 the count of columns
+    and of bands (2026-12-02 : the columns folded, no more scrolling), 6 the count of modules, 7 actions
     (export the patch, the patch in the log)
     the graph : the box under the mouse and its links stand out ; left clic : a reader, a writer starts or pauses, an effect on
     or off (as in the modules "Readers" ...) ; Alt + left clic : opens it (a line too) in a module of the tab ; right clic : its
@@ -27376,24 +27119,348 @@ local (h1, h3, uix_jneed, zzmi, i, c, b, o, zz, zzmcl, xx)
     the text : the box under the mouse and its links, else the patch
 */
 
-// the geometry of the graph in the current rect (logical pixels) : the columns shown (its_PgSc ... + its_PgNv), their width, the
-// boxes, the rows
-function its_Pg_Geo() local(th)
+// (2026-12-02, the user) The drawing of the graph : the links are horizontal and vertical lines joined by small arcs ; between
+// two columns, the vertical lines run in the channel of the columns (each in its lane : the links that leave the same box share
+// one, those that come to the same input share one) ; a link over other columns runs along a track (a horizontal line in the
+// rows, near its ends, never on a box) ; a link that comes back to the left (a loop) runs the same way, over or under the boxes.
+// Not enough room in the width : the columns are folded in bands, one under the other, where the fewest links cross ; the links
+// from a band to another go along the right side (the right lanes) and come in the gap above the band of their target.
+// Positions : logical pixels, relative to the rect of the graph (its_PgAx, its_PgAy) ; the paths are computed again when the
+// graph changes (its_PgGen) or its size (its_Pg_Route).
+
+// the bands of columns in the width w : the fewest bands, then the fewest links crossed by the folds (dynamic programming) ;
+// its_PgGp : the gap between two columns (the boxes : 2.5 gaps) ; the counts of links from a band to another
+function its_Pg_Bands(w) local(th, gp, m, n, i, j, e, ca, cb, best, v, k, mx)
+(
+    th = ui_texth();
+    its_PgBN = 1; its_PgBS[0] = 0; its_PgBE[0] = max(1, its_PgNC); its_PgRw = 0;
+    gp = w / (3.5 * max(1, its_PgNC) + 1);
+    ((gp >= 2.2 * th) || (its_PgNC <= 1)) ? (
+        its_PgGp = min(4 * th, gp);
+    ) : (
+        its_PgRw = 2 * th; // (the right lanes)
+        m = max(1, floor(((w - its_PgRw) / (2.2 * th) - 1) / 3.5));
+        // the links that cross the boundary before each column
+        memset(its_PgXc, 0, its_PgNC + 1);
+        e = 0; loop(its_PgEN,
+            ca = its_PgCol[its_PgEA[e]]; cb = its_PgCol[its_PgEB[e]];
+            i = min(ca, cb) + 1; loop(abs(ca - cb), its_PgXc[i] += 1; i += 1;);
+            e += 1;
+        );
+        its_PgDP[0] = 0;
+        i = 1; loop(its_PgNC,
+            best = 10^30; j = max(0, i - m);
+            while (j < i) (
+                v = its_PgDP[j] + ((j > 0) ? 10000 + its_PgXc[j] : 0);
+                (v < best) ? ( best = v; its_PgDF[i] = j; );
+                j += 1;
+            );
+            its_PgDP[i] = best;
+            i += 1;
+        );
+        n = 0; i = its_PgNC; while (i > 0) ( n += 1; i = its_PgDF[i]; );
+        its_PgBN = max(1, min(its_PgBMx, n));
+        k = its_PgBN - 1; i = its_PgNC;
+        while (k >= 0) ( its_PgBE[k] = i; i = (k > 0) ? its_PgDF[i] : 0; its_PgBS[k] = i; k -= 1; );
+        mx = 1; k = 0; loop(its_PgBN, mx = max(mx, its_PgBE[k] - its_PgBS[k]); k += 1;);
+        its_PgGp = min(4 * th, (w - its_PgRw) / (3.5 * mx + 1));
+        (its_PgBN === 1) ? (its_PgRw = 0);
+    );
+    // the band of each column, its rank in it
+    k = 0; loop(its_PgBN,
+        i = its_PgBS[k]; loop(its_PgBE[k] - its_PgBS[k], its_PgCB[i] = k; its_PgCL[i] = i - its_PgBS[k]; i += 1;);
+        k += 1;
+    );
+    // the links from a band to another : their count, the most in one gap, one to the first band
+    its_PgFRn = its_PgFGm = its_PgFTop = 0;
+    memset(its_PgXc, 0, its_PgBMx);
+    (its_PgBN > 1) ? (
+        e = 0; loop(its_PgEN,
+            ca = its_PgCB[its_PgCol[its_PgEA[e]]]; cb = its_PgCB[its_PgCol[its_PgEB[e]]];
+            (ca !== cb) ? (
+                its_PgFRn += 1; its_PgXc[cb] += 1; its_PgFGm = max(its_PgFGm, its_PgXc[cb]);
+                (cb === 0) ? (its_PgFTop = 1);
+            );
+            e += 1;
+        );
+    );
+);
+
+// the gap between two bands (and above the first one, for the links that come back to it)
+function its_Pg_BGap(th) ( (its_PgBN > 1) ? max(1.2 * th, (its_PgFGm + 1) * 5 + 4) : 0; );
+// the height that the graph needs in the width w (logical pixels)
+function its_Pg_NeedH(w) local(th, bg)
+(
+    th = ui_texth(); its_Pg_Bands(w); bg = its_Pg_BGap(th);
+    (its_PgFTop ? bg : 0) + its_PgBN * (1.2 * th + max(1, its_PgRows) * (th + 6 + max(10, 0.9 * th))) + (its_PgBN - 1) * bg;
+);
+
+// the geometry of the graph in the current rect : the bands, the boxes, the rows, the margins (not enough height : smaller rows)
+function its_Pg_Geo() local(th, mx, k, h)
 (
     th = ui_texth();
     its_PgAx = ui_left(); its_PgAy = ui_top(); its_PgAw = ui_width(); its_PgAh = ui_height();
-    its_PgNv = max(1, min(its_PgNC, floor(its_PgAw / (7.5 * th)))); // (7.5 th : the narrowest column)
-    its_PgSc = PGraphStruct[2] = max(0, min(its_PgNC - its_PgNv, 0|PGraphStruct[2]));
-    its_PgColW = min(its_PgAw / its_PgNv, 14 * th);
-    its_PgGx = its_PgAx + (its_PgAw - its_PgNv * its_PgColW) / 2;
-    its_PgNodW = min(0.72 * its_PgColW, 10 * th);
-    its_PgPitch = its_PgAh / max(1, its_PgRows);
-    its_PgNodH = max(4, min(its_PgPitch - 4, th + 8));
+    its_Pg_Bands(its_PgAw);
+    its_PgNodW = 2.5 * its_PgGp; its_PgP = its_PgNodW + its_PgGp;
+    mx = 1; k = 0; loop(its_PgBN, mx = max(mx, its_PgBE[k] - its_PgBS[k]); k += 1;);
+    its_PgLs = 5; its_PgRad = 5;
+    its_PgBX0 = max(0, (its_PgAw - its_PgRw - (mx * its_PgP + its_PgGp)) / 2);
+    its_PgRgX = its_PgBX0 + mx * its_PgP + its_PgGp;
+    its_PgBG = its_Pg_BGap(th);
+    its_PgTM = its_PgFTop ? its_PgBG : 0;
+    its_PgNodH = th + 6; its_PgMg = 0.6 * th;
+    its_PgPitch = its_PgNodH + max(10, 0.9 * th);
+    h = its_PgTM + its_PgBN * (2 * its_PgMg + max(1, its_PgRows) * its_PgPitch) + (its_PgBN - 1) * its_PgBG;
+    (h > its_PgAh) ? (
+        its_PgPitch = max(8, (its_PgAh - its_PgTM - (its_PgBN - 1) * its_PgBG - its_PgBN * 2 * its_PgMg) / (its_PgBN * max(1, its_PgRows)));
+        its_PgNodH = max(6, min(its_PgNodH, its_PgPitch - 6));
+    );
+    its_PgBH = 2 * its_PgMg + max(1, its_PgRows) * its_PgPitch;
 );
-// the node "v" : in a column shown, its box (left, top)
-function its_Pg_Vis(v) ( (its_PgCol[v] >= its_PgSc) && (its_PgCol[v] < its_PgSc + its_PgNv); );
-function its_Pg_NX(v) ( its_PgGx + (its_PgCol[v] - its_PgSc) * its_PgColW + (its_PgColW - its_PgNodW) / 2; );
-function its_Pg_NY(v) ( its_PgAy + its_PgPos[v] * its_PgPitch + (its_PgPitch - its_PgNodH) / 2; );
+// the top of the band k ; the box of the node "v" (relative : left, top ; absolute : NX, NY) ; all the boxes are shown
+function its_Pg_BTop(k) ( its_PgTM + k * (its_PgBH + its_PgBG); );
+function its_Pg_RX(v) ( its_PgBX0 + its_PgGp + its_PgCL[its_PgCol[v]] * its_PgP; );
+function its_Pg_RY(v) ( its_Pg_BTop(its_PgCB[its_PgCol[v]]) + its_PgMg + its_PgPos[v] * its_PgPitch + (its_PgPitch - its_PgNodH) / 2; );
+function its_Pg_Vis(v) ( 1; );
+function its_Pg_NX(v) ( its_PgAx + its_Pg_RX(v); );
+function its_Pg_NY(v) ( its_PgAy + its_Pg_RY(v); );
+// the channels : the one after the column c, the one before it (an id : band, rank - 1 .. n - 1) ; the left of a channel
+function its_Pg_ChA(c) ( its_PgCB[c] * (its_PgCMx + 1) + its_PgCL[c] + 1; );
+function its_Pg_ChB(c) ( its_PgCB[c] * (its_PgCMx + 1) + its_PgCL[c]; );
+function its_Pg_ChX(ch) local(k) ( k = floor(ch / (its_PgCMx + 1)); its_PgBX0 + (ch - k * (its_PgCMx + 1)) * its_PgP; );
+
+// a group of lanes : in the channel ch, the node v, its side s (0 : the links from v ; 1 : to v ; 3 : the modulations to v),
+// the interval of its lines (y ; the gaps : x)
+function its_Pg_Grp(ch, v, s, y0, y1) local(g, i)
+(
+    g = -1; i = 0;
+    while ((g < 0) && (i < its_PgGCnt)) ( ((its_PgGC[i] === ch) && (its_PgGV[i] === v) && (its_PgGS[i] === s)) ? (g = i); i += 1; );
+    (g < 0) ? (
+        (its_PgGCnt < its_PgGMx) ? (
+            g = its_PgGCnt; its_PgGCnt += 1;
+            its_PgGC[g] = ch; its_PgGV[g] = v; its_PgGS[g] = s; its_PgGY0[g] = min(y0, y1); its_PgGY1[g] = max(y0, y1);
+        ) : (g = 0);
+    ) : (
+        its_PgGY0[g] = min(its_PgGY0[g], min(y0, y1)); its_PgGY1[g] = max(its_PgGY1[g], max(y0, y1));
+    );
+    g;
+);
+// the place of the lane of the group g : x (a channel, the right lanes), y (a gap)
+function its_Pg_GPos(g) local(ch, n, l)
+(
+    ch = its_PgGC[g]; n = its_PgChLs[ch] + its_PgChLt[ch];
+    l = its_PgGL[g] + ((its_PgGS[g] > 0) ? its_PgChLs[ch] : 0);
+    (ch === its_PgChR) ? its_PgRgX + (l + 1) * its_PgRw / (n + 1) :
+    (ch >= its_PgChG) ? its_Pg_BTop(ch - its_PgChG) - its_PgBG + (l + 1) * its_PgBG / (n + 1) :
+    its_Pg_ChX(ch) + (l + 1) * its_PgGp / (n + 1);
+);
+
+// a track (the band k, over the columns c0 ... c1, from x0 to x1, of the link from a to b) : the y "y" is free (not on a box, nor
+// on the track of another link, unless they leave the same box or come to the same one) ; the columns before and after (its_PgQd0
+// ... its_PgQd1 : the columns it passes over) : not at the height of their boxes (their inputs, their outputs), but a and b
+function its_Pg_Free(y, k, c0, c1, x0, x1, a, b) local(ok, c, i, t, v, bt)
+(
+    bt = its_Pg_BTop(k);
+    ok = (y >= bt + 2) && (y <= bt + its_PgBH - 2);
+    c = c0; while (ok && (c <= c1)) (
+        i = 0; while (ok && (i < its_PgCN[c])) (
+            v = its_PgOrd[its_PgCS[c] + i]; t = its_Pg_RY(v);
+            (((v !== a) && (v !== b)) || ((c >= its_PgQd0) && (c <= its_PgQd1))) ? (
+                ((y > t - 3) && (y < t + its_PgNodH + 3)) ? (ok = 0);
+            );
+            i += 1;
+        );
+        c += 1;
+    );
+    i = 0; while (ok && (i < its_PgTn)) (
+        ((its_PgTK[i] === k) && (abs(its_PgTY[i] - y) < its_PgLs - 0.5) && (its_PgTX1[i] < x1) && (its_PgTX2[i] > x0) &&
+            (its_PgTA[i] !== a) && (its_PgTB[i] !== b)) ? (ok = 0);
+        i += 1;
+    );
+    ok;
+);
+function its_Pg_TryY(y) local(cost)
+(
+    cost = abs(y - its_PgQya) + abs(y - its_PgQyb);
+    ((cost < its_PgQc) && its_Pg_Free(y, its_PgQk, its_PgQc0, its_PgQc1, its_PgQx0, its_PgQx1, its_PgQa, its_PgQb)) ? (
+        its_PgQc = cost; its_PgQy = y;
+    );
+);
+// the track of a link : the free y nearest to its ends (the ends themselves, along the boxes, the margins of the band)
+function its_Pg_Track(k, c0, c1, x0, x1, a, b, ya, yb) local(c, i, t, j, bt)
+(
+    its_PgQd0 = c0; its_PgQd1 = c1; c0 = max(its_PgBS[k], c0 - 1); c1 = min(its_PgBE[k] - 1, c1 + 1);
+    its_PgQk = k; its_PgQc0 = c0; its_PgQc1 = c1; its_PgQx0 = x0; its_PgQx1 = x1; its_PgQa = a; its_PgQb = b;
+    its_PgQya = ya; its_PgQyb = yb; its_PgQc = 10^30; its_PgQy = -1;
+    its_Pg_TryY(ya); its_Pg_TryY(yb);
+    c = c0; while (c <= c1) (
+        i = 0; loop(its_PgCN[c],
+            t = its_Pg_RY(its_PgOrd[its_PgCS[c] + i]);
+            j = 0; loop(4, its_Pg_TryY(t - 4 - j * its_PgLs); its_Pg_TryY(t + its_PgNodH + 4 + j * its_PgLs); j += 1;);
+            i += 1;
+        );
+        c += 1;
+    );
+    bt = its_Pg_BTop(k);
+    j = 0; loop(4, its_Pg_TryY(bt + 3 + j * its_PgLs); its_Pg_TryY(bt + its_PgBH - 3 - j * its_PgLs); j += 1;);
+    (its_PgQy < 0) ? (its_PgQy = bt + 2);
+    (its_PgTn < its_PgTMx) ? (
+        its_PgTY[its_PgTn] = its_PgQy; its_PgTX1[its_PgTn] = min(x0, x1); its_PgTX2[its_PgTn] = max(x0, x1);
+        its_PgTA[its_PgTn] = a; its_PgTB[its_PgTn] = b; its_PgTK[its_PgTn] = k; its_PgTn += 1;
+    );
+    its_PgQy;
+);
+
+// a point of the path being made (its_PgRS0 : its first one) : the same point again, or one in line with the last two, is merged
+function its_Pg_PP(x, y) local(n, p)
+(
+    n = its_PgRPn - its_PgRS0; p = its_PgRP + 2 * its_PgRPn;
+    ((n >= 1) && (abs(p[-2] - x) < 0.5) && (abs(p[-1] - y) < 0.5)) ? 0 :
+    ((n >= 2) && (((abs(p[-4] - p[-2]) < 0.5) && (abs(p[-2] - x) < 0.5)) || ((abs(p[-3] - p[-1]) < 0.5) && (abs(p[-1] - y) < 0.5)))) ? (
+        p[-2] = x; p[-1] = y;
+    ) :
+    (its_PgRPn < 8 * its_PgEMx) ? ( p[0] = x; p[1] = y; its_PgRPn += 1; );
+);
+
+// the paths of all the links (see above)
+function its_Pg_Route() local(e, a, b, kd, ca, cb, ka, kb, ya, yb, yt, yg, c1, c2, t0, t1, x0, x1, sb, g, i, j, l, n, ch, sd, x, xr,
+    h, v, kv)
+(
+    its_PgGCnt = its_PgTn = its_PgRPn = 0;
+    memset(its_PgODg, 0, its_PgNN); memset(its_PgID0, 0, its_PgNN); memset(its_PgID1, 0, its_PgNN);
+    e = 0; loop(its_PgEN,
+        its_PgODg[its_PgEA[e]] += 1;
+        (its_PgEK[e] === 1) ? (its_PgID1[its_PgEB[e]] += 1) : (its_PgID0[its_PgEB[e]] += 1);
+        e += 1;
+    );
+    // the tracks and the groups of lanes
+    e = 0; loop(its_PgEN,
+        a = its_PgEA[e]; b = its_PgEB[e]; kd = its_PgEK[e];
+        ca = its_PgCol[a]; cb = its_PgCol[b]; ka = its_PgCB[ca]; kb = its_PgCB[cb];
+        ya = its_Pg_RY(a) + its_PgNodH / 2;
+        yb = its_Pg_RY(b) + its_PgNodH * ((kd === 1) ? 0.75 : 0.5); // (a modulation : its own input, lower)
+        sb = (kd === 1) ? 3 : 1;
+        c1 = its_Pg_ChA(ca); c2 = its_Pg_ChB(cb);
+        its_PgEG1[e] = its_PgEG2[e] = its_PgEGR[e] = its_PgEGG[e] = -1; its_PgET[e] = -1; its_PgEY1[e] = ya;
+        (ka === kb) ? (
+            (c1 === c2) ? (
+                // the next column : one vertical line, with the other links to the same input (one link leaves the source),
+                // else with the other links of the source
+                ((((kd === 1) ? its_PgID1[b] : its_PgID0[b]) > 1) && (its_PgODg[a] === 1)) ?
+                    (its_PgEG2[e] = its_Pg_Grp(c2, b, sb, ya, yb)) : (its_PgEG1[e] = its_Pg_Grp(c1, a, 0, ya, yb));
+            ) : (
+                // over the columns between them ; back to the left (a loop) : over or under the columns of b ... a
+                (cb > ca) ? ( t0 = ca + 1; t1 = cb - 1; ) : ( t0 = cb; t1 = ca; );
+                x0 = its_Pg_ChX(min(c1, c2)); x1 = its_Pg_ChX(max(c1, c2)) + its_PgGp;
+                yt = its_PgET[e] = its_Pg_Track(ka, t0, t1, x0, x1, a, b, ya, yb);
+                its_PgEG1[e] = its_Pg_Grp(c1, a, 0, ya, yt);
+                its_PgEG2[e] = its_Pg_Grp(c2, b, sb, yt, yb);
+            );
+        ) : (
+            // another band : to the right lanes (over the columns after a), down (or up) to the gap above the band of b
+            yt = ya;
+            (its_PgCL[ca] < its_PgBE[ka] - its_PgBS[ka] - 1) ? (
+                x0 = its_Pg_ChX(c1);
+                yt = its_Pg_Track(ka, ca + 1, its_PgBE[ka] - 1, x0, its_PgRgX, a, -1 - e, ya, ya); // (no target : its own)
+                its_PgEG1[e] = its_Pg_Grp(c1, a, 0, ya, yt);
+            );
+            its_PgEY1[e] = yt;
+            yg = its_Pg_BTop(kb) - its_PgBG / 2;
+            its_PgEGR[e] = its_Pg_Grp(its_PgChR, a, 0, yt, yg);
+            its_PgEGG[e] = its_Pg_Grp(its_PgChG + kb, a, 0, its_Pg_ChX(c2), its_PgRgX);
+            its_PgEG2[e] = its_Pg_Grp(c2, b, sb, yg, yb);
+        );
+        its_PgEYa[e] = ya; its_PgEYb[e] = yb;
+        e += 1;
+    );
+    // the lanes : the groups sorted by channel, side (from, to), start ; a lane takes a group that starts after its last end
+    g = 0; loop(its_PgGCnt, its_PgGI[g] = g; its_PgGK[g] = (its_PgGC[g] * 2 + (its_PgGS[g] > 0)) * 100000 + its_PgGY0[g]; g += 1;);
+    h = 1; while (h < its_PgGCnt) (h = 3 * h + 1);
+    while (h > 1) (
+        h = floor(h / 3);
+        i = h; while (i < its_PgGCnt) (
+            v = its_PgGI[i]; kv = its_PgGK[v]; j = i;
+            while ((j >= h) && (its_PgGK[its_PgGI[j - h]] > kv)) ( its_PgGI[j] = its_PgGI[j - h]; j -= h; );
+            its_PgGI[j] = v;
+            i += 1;
+        );
+    );
+    memset(its_PgChLs, 0, its_PgChN); memset(its_PgChLt, 0, its_PgChN);
+    i = 0; while (i < its_PgGCnt) (
+        g = its_PgGI[i]; ch = its_PgGC[g]; sd = (its_PgGS[g] > 0);
+        n = 0; j = i;
+        while ((j < its_PgGCnt) && (its_PgGC[its_PgGI[j]] === ch) && ((its_PgGS[its_PgGI[j]] > 0) === sd)) (
+            g = its_PgGI[j];
+            l = 0; while ((l < n) && (its_PgLE[l] > its_PgGY0[g] - its_PgLs)) (l += 1);
+            (l >= n) ? ( (n < 64) ? (n += 1) : (l = 63); );
+            its_PgLE[l] = its_PgGY1[g]; its_PgGL[g] = l;
+            j += 1;
+        );
+        sd ? (its_PgChLt[ch] = n) : (its_PgChLs[ch] = n);
+        i = j;
+    );
+    // the paths
+    e = 0; loop(its_PgEN,
+        a = its_PgEA[e]; b = its_PgEB[e];
+        ka = its_PgCB[its_PgCol[a]]; kb = its_PgCB[its_PgCol[b]];
+        ya = its_PgEYa[e]; yb = its_PgEYb[e];
+        its_PgRS[e] = its_PgRS0 = its_PgRPn;
+        its_Pg_PP(its_Pg_RX(a) + its_PgNodW, ya);
+        (ka === kb) ? (
+            (its_PgET[e] < 0) ? (
+                x = its_Pg_GPos((its_PgEG2[e] >= 0) ? its_PgEG2[e] : its_PgEG1[e]);
+                its_Pg_PP(x, ya); its_Pg_PP(x, yb);
+            ) : (
+                yt = its_PgET[e];
+                x = its_Pg_GPos(its_PgEG1[e]); its_Pg_PP(x, ya); its_Pg_PP(x, yt);
+                x = its_Pg_GPos(its_PgEG2[e]); its_Pg_PP(x, yt); its_Pg_PP(x, yb);
+            );
+        ) : (
+            yt = its_PgEY1[e];
+            (its_PgEG1[e] >= 0) ? ( x = its_Pg_GPos(its_PgEG1[e]); its_Pg_PP(x, ya); its_Pg_PP(x, yt); );
+            xr = its_Pg_GPos(its_PgEGR[e]); its_Pg_PP(xr, yt);
+            yg = its_Pg_GPos(its_PgEGG[e]); its_Pg_PP(xr, yg);
+            x = its_Pg_GPos(its_PgEG2[e]); its_Pg_PP(x, yg); its_Pg_PP(x, yb);
+        );
+        its_Pg_PP(its_Pg_RX(b), yb);
+        its_PgRC[e] = its_PgRPn - its_PgRS[e];
+        e += 1;
+    );
+);
+
+// a segment (retina pixels) ; th : thicker
+function its_Pg_Seg(x1, y1, x2, y2, th)
+(
+    gfx_line(x1, y1, x2, y2, 1);
+    th ? ( (abs(x2 - x1) >= abs(y2 - y1)) ? gfx_line(x1, y1 + 1, x2, y2 + 1, 1) : gfx_line(x1 + 1, y1, x2 + 1, y2, 1); );
+);
+// the path of the link e : its lines, an arc at each corner (ox, oy : the origin, retina pixels ; rs : the retina scaling)
+function its_Pg_Path(e, ox, oy, rs, th) local(n, p, i, ax, ay, px, py, bx, by, l1, l2, r, d1x, d1y, d2x, d2y, sx, sy, ex, ey,
+    cx, cy, qx, qy, t, x1, y1)
+(
+    n = its_PgRC[e]; p = its_PgRP + 2 * its_PgRS[e];
+    x1 = ox + p[0] * rs; y1 = oy + p[1] * rs;
+    i = 1; loop(max(0, n - 2),
+        ax = p[2 * i - 2]; ay = p[2 * i - 1]; px = p[2 * i]; py = p[2 * i + 1]; bx = p[2 * i + 2]; by = p[2 * i + 3];
+        l1 = max(0.001, abs(px - ax) + abs(py - ay)); l2 = max(0.001, abs(bx - px) + abs(by - py));
+        r = min(its_PgRad, min(l1 * ((i === 1) ? 1 : 0.5), l2 * ((i === n - 2) ? 1 : 0.5)));
+        d1x = (px - ax) / l1; d1y = (py - ay) / l1; d2x = (bx - px) / l2; d2y = (by - py) / l2;
+        sx = px - d1x * r; sy = py - d1y * r; ex = px + d2x * r; ey = py + d2y * r;
+        cx = sx + d2x * r; cy = sy + d2y * r;
+        its_Pg_Seg(x1, y1, ox + sx * rs, oy + sy * rs, th);
+        x1 = ox + sx * rs; y1 = oy + sy * rs;
+        t = 1; loop(6,
+            qx = cx + (sx - cx) * cos(t * $pi / 12) + (ex - cx) * sin(t * $pi / 12);
+            qy = cy + (sy - cy) * cos(t * $pi / 12) + (ey - cy) * sin(t * $pi / 12);
+            its_Pg_Seg(x1, y1, ox + qx * rs, oy + qy * rs, th);
+            x1 = ox + qx * rs; y1 = oy + qy * rs;
+            t += 1;
+        );
+        i += 1;
+    );
+    (n >= 2) ? its_Pg_Seg(x1, y1, ox + p[2 * n - 2] * rs, oy + p[2 * n - 1] * rs, th);
+);
+
 
 // the kind of the node "v" : 'L' line, 'W' writer, 'R' reader, 'E' effect, 'B' bus, 'O' Out, 'I' In, 'C' control ; its number
 // in its_PgNum
@@ -27464,12 +27531,78 @@ function its_Pg_Text(v) local(t, k, b, o)
             (strlen(its_LnFile[k]) > 0) ? strcat(#its_PgT1, sprintf(#its_PgLb, ", file %s", its_LnFile[k]));
         ) : sprintf(#its_PgT1, "Line %d : deleted", k + 1);
     ) :
-    (t === 'B') ? sprintf(#its_PgT1, "Bus %d : %d channels", k + 1, BusWidth[k]) :
-    (t === 'O') ? strcpy(#its_PgT1, "Out : the outputs of the track") :
-    (t === 'I') ? sprintf(#its_PgT1, "In : %s", its_Pch_TrackTxt(#its_PchTrk)) :
+    (t === 'B') ? sprintf(#its_PgT1, its_BusOff[k] ? "Bus %d : %d channels, Off (it gives nothing ; a clic : On)" :
+        "Bus %d : %d channels", k + 1, BusWidth[k]) :
+    (t === 'O') ? strcpy(#its_PgT1, its_GlOutOff ? "Out : Off, nothing to the outputs of the track (a clic : On)" :
+        "Out : the outputs of the track") :
+    (t === 'I') ? (its_GlInOff ? strcpy(#its_PgT1, "In : Off, the inputs give 0 (a clic : On)") :
+        sprintf(#its_PgT1, "In : %s", its_Pch_TrackTxt(#its_PchTrk))) :
     sprintf(#its_PgT1, "Ctl %d : the slider Ctl %d", k + 1, k + 1);
     strcpy(#its_PgT2, "From"); its_Pg_Links(v, 1);
     strcat(#its_PgT2, "  -  to"); its_Pg_Links(v, 0);
+);
+
+// (2026-12-02) the code of the node "v" for the states of the links (its_Pl_...) : -1 a line
+function its_Pg_Code(v) local(t)
+(
+    t = its_Pg_Kind(v);
+    (t === 'R') ? ITS_KRdr * ITS_KMul + its_PgNum : (t === 'E') ? ITS_KFx * ITS_KMul + its_PgNum :
+    (t === 'W') ? ITS_KWrT * ITS_KMul + its_PgNum : (t === 'B') ? ITS_KBus * ITS_KMul + its_PgNum :
+    (t === 'O') ? ITS_KOut * ITS_KMul : (t === 'I') ? ITS_KIn * ITS_KMul : (t === 'C') ? ITS_KCtl * ITS_KMul + its_PgNum : -1;
+);
+
+// 1 : the link "e" can be solo or muted (its codes : its_PlSrc, its_PlTgt) : the output of a reader or an effect to Out or a
+// bus ; a source or a modulation input of an effect, of a writer ; a modulation input of a reader (not : a line and its
+// readers, a writer and its line, the writer of a delay, the writer that a loop follows)
+function its_Pg_LkOk(e) local(a, b, kd, ta, tb, r)
+(
+    a = its_PgEA[e]; b = its_PgEB[e]; kd = its_PgEK[e];
+    ta = its_Pg_Kind(a); tb = its_Pg_Kind(b);
+    r = (kd !== 2) && (ta !== 'L') && (ta !== 'W') && (
+        ((tb === 'O') || (tb === 'B')) ? ((ta === 'R') || (ta === 'E')) :
+        ((tb === 'E') || (tb === 'W')) ? 1 :
+        (tb === 'R') ? (kd === 1) : 0);
+    r ? ( its_PlSrc = its_Pg_Code(a); its_PlTgt = its_Pg_Code(b); );
+    r;
+);
+
+// the link under the mouse (its paths, within 4 pixels ; not on a box) : -1 none
+function its_Pg_LinkAt() local(e, n, p, i, mx, my, x1, y1, x2, y2, d, best, r)
+(
+    r = -1; best = 4.5;
+    ui_hover() ? (
+        mx = uix_mouse_x - its_PgAx; my = uix_mouse_y - its_PgAy;
+        e = 0; loop(its_PgEN,
+            n = its_PgRC[e]; p = its_PgRP + 2 * its_PgRS[e];
+            i = 0; loop(max(0, n - 1),
+                x1 = p[2 * i]; y1 = p[2 * i + 1]; x2 = p[2 * i + 2]; y2 = p[2 * i + 3];
+                // (the segments are horizontal or vertical)
+                d = (abs(y2 - y1) < abs(x2 - x1)) ?
+                    (((mx >= min(x1, x2) - 2) && (mx <= max(x1, x2) + 2)) ? abs(my - y1) : 100) :
+                    (((my >= min(y1, y2) - 2) && (my <= max(y1, y2) + 2)) ? abs(mx - x1) : 100);
+                (d < best) ? ( best = d; r = e; );
+                i += 1;
+            );
+            e += 1;
+        );
+    );
+    r;
+);
+
+// the text of the link "e" (#its_PgT1, #its_PgT2)
+function its_Pg_LkText(e) local(st)
+(
+    its_Pg_Label(#its_PgT1, its_PgEA[e]); strcat(#its_PgT1, "  ->  ");
+    strcat(#its_PgT1, its_Pg_Label(#its_PgLb, its_PgEB[e]));
+    strcat(#its_PgT1, (its_PgEK[e] === 1) ? " (modulation)" : (its_PgEK[e] === 2) ? " (the writer that a loop follows)" : " (sound)");
+    its_Pg_LkOk(e) ? (
+        st = its_Pl_State(its_PlSrc, its_PlTgt, its_PgEK[e]);
+        strcat(#its_PgT1, (st === 2) ? " : solo" : (st === 1) ? " : muted" :
+            its_Pl_Cut(its_PlSrc, its_PlTgt, its_PgEK[e]) ? " : cut by a solo" : "");
+        strcpy(#its_PgT2, "Clic : solo (only this one among the inputs of its kind) ; Shift + clic : mute ; again : off");
+    ) : (
+        strcpy(#its_PgT2, "This link can't be solo or muted (use the states of its modules)");
+    );
 );
 
 // the box under the mouse : its node, or -1
@@ -27479,91 +27612,242 @@ function its_Pg_Hover() local(r, i, v, x, y)
     ui_hover() ? (
         i = 0; while ((r < 0) && (i < its_PgN)) (
             v = its_PgOrd[i];
-            its_Pg_Vis(v) ? (
-                x = its_Pg_NX(v); y = its_Pg_NY(v);
-                ((uix_mouse_x >= x) && (uix_mouse_x < x + its_PgNodW) && (uix_mouse_y >= y) && (uix_mouse_y < y + its_PgNodH)) ?
-                    (r = v);
-            );
+            x = its_Pg_NX(v); y = its_Pg_NY(v);
+            ((uix_mouse_x >= x) && (uix_mouse_x < x + its_PgNodW) && (uix_mouse_y >= y) && (uix_mouse_y < y + its_PgNodH)) ?
+                (r = v);
             i += 1;
         );
     );
     r;
 );
 
-// draws the graph in the current rect (its_Pg_Geo) ; the box "hk" under the mouse (-1 : none) and its links stand out
-function its_Pg_Draw(hk)
-local (rs, e, a, b, va, vb, xa, ya, xb, yb, dx, i, n, t, u, x1, y1, x2, y2, kd, hl, k, v, x, y, o, c, j, ty, f)
+// (2026-12-02) 1 : the point x, y (relative) is on a link other than "e" (within 2 pixels ; the segments : horizontal or vertical)
+function its_Pg_Cov(x, y, e) local(f, n, p, i, x1, y1, x2, y2, r)
 (
-    rs = uix_drawconfig_current[9]; // retina scaling
-    // the links : from the right of "a" to the left of "b" (a column not shown : the border), a cubic Bezier horizontal at its
-    // ends, in 20 segments (a modulation : dashed ; the writer that a loop follows : dotted), an arrow
-    e = 0; loop(its_PgEN,
-        a = its_PgEA[e]; b = its_PgEB[e];
-        va = its_Pg_Vis(a); vb = its_Pg_Vis(b);
-        (va || vb) ? (
-            kd = its_PgEK[e];
-            hl = (hk >= 0) && ((a === hk) || (b === hk));
-            xa = va ? its_Pg_NX(a) + its_PgNodW : (its_PgCol[a] < its_PgSc) ? its_PgAx : its_PgAx + its_PgAw;
-            xb = vb ? its_Pg_NX(b) : (its_PgCol[b] < its_PgSc) ? its_PgAx : its_PgAx + its_PgAw;
-            ya = its_Pg_NY(a) + its_PgNodH / 2; yb = its_Pg_NY(b) + its_PgNodH / 2;
-            dx = max(0.4 * its_PgColW, abs(xb - xa) / 2);
-            ui_pcolor((kd === 0) ? Color_Limegreen : (kd === 1) ? Color_Light_Sky_Blue : 0x909090, hl ? 1 : (hk >= 0) ? 0.25 : 0.7);
-            n = 20; x1 = xa; y1 = ya;
-            i = 1; loop(n,
-                t = i / n; u = 1 - t;
-                x2 = max(its_PgAx, min(its_PgAx + its_PgAw, u * u * u * xa + 3 * u * t * (u * (xa + dx) + t * (xb - dx)) + t * t * t * xb));
-                y2 = ya + (yb - ya) * t * t * (3 - 2 * t);
-                ((kd === 0) || ((kd === 1) && (i & 2)) || ((kd === 2) && (i & 1))) ? (
-                    gfx_line(x1 * rs, y1 * rs, x2 * rs, y2 * rs, 1);
-                    (hl || (rs > 1)) ? gfx_line(x1 * rs, y1 * rs + 1, x2 * rs, y2 * rs + 1, 1);
-                );
-                x1 = x2; y1 = y2;
+    r = 0; f = 0;
+    while (!r && (f < its_PgEN)) (
+        (f !== e) ? (
+            n = its_PgRC[f]; p = its_PgRP + 2 * its_PgRS[f];
+            i = 0; while (!r && (i < n - 1)) (
+                x1 = p[2 * i]; y1 = p[2 * i + 1]; x2 = p[2 * i + 2]; y2 = p[2 * i + 3];
+                r = (x >= min(x1, x2) - 2) && (x <= max(x1, x2) + 2) && (y >= min(y1, y2) - 2) && (y <= max(y1, y2) + 2);
                 i += 1;
             );
-            vb ? (
-                k = (hl ? 4 : 3) * rs;
-                gfx_triangle(xb * rs, yb * rs, xb * rs - 2 * k, yb * rs - k, xb * rs - 2 * k, yb * rs + k);
+        );
+        f += 1;
+    );
+    r;
+);
+
+// the place of the cross of the link "e" muted (its_PgXx, its_PgXy : relative) : near the output of its module if it has one
+// output only, else near the input of the next one if it has one input only, else the middle of the longest part of the link
+// that no other link covers (none : the middle of its longest segment) ; "d" : the room before the arrow
+function its_Pg_XPlace(e, d) local(n, p, i, x1, y1, x2, y2, l, dx, dy, t, run, best, bx, by, lx, ly, sx, sy, ok, ls)
+(
+    n = its_PgRC[e]; p = its_PgRP + 2 * its_PgRS[e]; ok = 0;
+    (n >= 2) ? (
+        // near the output
+        x1 = p[0]; y1 = p[1]; x2 = p[2]; y2 = p[3]; l = abs(x2 - x1) + abs(y2 - y1);
+        ((its_PgODg[its_PgEA[e]] === 1) && (l >= 16)) ? (
+            sx = x1 + (x2 - x1) * 9 / l; sy = y1 + (y2 - y1) * 9 / l;
+            !its_Pg_Cov(sx, sy, e) ? ( its_PgXx[e] = sx; its_PgXy[e] = sy; ok = 1; );
+        );
+        // near the input (before the arrow)
+        x1 = p[2 * n - 4]; y1 = p[2 * n - 3]; x2 = p[2 * n - 2]; y2 = p[2 * n - 1]; l = abs(x2 - x1) + abs(y2 - y1);
+        (!ok && ((((its_PgEK[e] === 1) ? its_PgID1[its_PgEB[e]] : its_PgID0[its_PgEB[e]])) === 1) && (l >= d + 8)) ? (
+            sx = x2 - (x2 - x1) * d / l; sy = y2 - (y2 - y1) * d / l;
+            !its_Pg_Cov(sx, sy, e) ? ( its_PgXx[e] = sx; its_PgXy[e] = sy; ok = 1; );
+        );
+        // the longest part covered by no other link (steps of 2 pixels), else the middle of the longest segment
+        !ok ? (
+            best = ls = 0;
+            i = 0; loop(n - 1,
+                x1 = p[2 * i]; y1 = p[2 * i + 1]; x2 = p[2 * i + 2]; y2 = p[2 * i + 3]; l = abs(x2 - x1) + abs(y2 - y1);
+                (l > ls) ? ( ls = l; lx = (x1 + x2) / 2; ly = (y1 + y2) / 2; );
+                (l > 0) ? (
+                    dx = (x2 - x1) / l; dy = (y2 - y1) / l; run = 0;
+                    t = 4; while (t <= l - 4) (
+                        its_Pg_Cov(x1 + dx * t, y1 + dy * t, e) ? (run = 0) : (
+                            run += 2;
+                            (run > best) ? ( best = run; bx = x1 + dx * (t - run / 2); by = y1 + dy * (t - run / 2); );
+                        );
+                        t += 2;
+                    );
+                );
+                i += 1;
+            );
+            (best >= 8) ? ( its_PgXx[e] = bx; its_PgXy[e] = by; ) : ( its_PgXx[e] = lx; its_PgXy[e] = ly; );
+        );
+    );
+    its_PgXg[e] = its_PgXs;
+);
+
+// (2026-12-02) the box "v" (its block "o", its kind "ty") is silent : it gives nothing and its inputs have no influence : In,
+// Out, a bus Off ; a reader not reading or muted (or by another one in solo), a writer not writing, an effect off, muted, in
+// error (not 2715 : a modulation input only), an LFO, a Noise, a Random in Bypass, an effect in Bypass without source ;
+// its_PgByp[v] : an effect in Bypass, the node of its source that goes through (the first one not null ; -3 : not shown, In or a
+// control hidden) ; else -2
+function its_Pg_Silent(v, ty, o) local(r, f, s, e, t, j, p)
+(
+    r = 0; its_PgByp[v] = -2;
+    (ty === 'I') ? ( r = its_GlInOff; ) : (ty === 'O') ? ( r = its_GlOutOff; ) : (ty === 'B') ? ( r = its_BusOff[its_PgNum]; ) :
+    (o !== 0) ? (
+        (ty === 'R') ? (
+            f = o[its_Rdr_StFlgs];
+            r = (o[its_Rdr_Status] < its_RdrStat_Reading) || (f & its_RdrFlg_mute) || ((its_RdrSolos !== 0) && !(f & its_RdrFlg_solo));
+        ) :
+        (ty === 'W') ? (
+            r = (o[its_Wrt_Status] !== its_WrtStat_Writing);
+        ) :
+        (ty === 'E') ? (
+            s = o[its_Efx_Status]; e = o[its_Efx_Error]; t = o[its_Efx_Type];
+            r = (s === its_EfxStat_Off) || (o[its_Efx_Flgs] & its_EfxFlg_mute) || ((e !== 0) && (e !== 2715)) ||
+                ((s === its_EfxStat_Bypass) && ((its_Fx_NSrc(t) <= 0) || its_Fx_Ctl(t)));
+            ((s === its_EfxStat_Bypass) && !r) ? (
+                its_PgByp[v] = -1;
+                p = o + its_Efx_Src1; j = 0;
+                while ((its_PgByp[v] === -1) && (j < its_Fx_NSrc(t))) (
+                    (p[its_Efx_Cell1 - its_Efx_Src1] > 0) ? (its_PgByp[v] = max(-3, its_Xp_Node(p[0])); (its_PgByp[v] < 0) ? (its_PgByp[v] = -3););
+                    p += its_EfxDist; j += 1;
+                );
+                (its_PgByp[v] === -1) ? ( r = 1; its_PgByp[v] = -2; );
             );
         );
+    );
+    its_PgSil[v] = r;
+);
+
+// draws the graph in the current rect (its_Pg_Geo) ; the box "hk" under the mouse (-1 : none) and its links stand out ; the
+// links without influence (2026-12-02) : red (from or to a box silent, its_Pg_Silent ; to an effect in Bypass, but the source
+// that goes through) ; Off (an effect, In, Out, a bus) : a box empty, its name pale ; Bypass : a green line through the bottom of the box ; a red dot : an
+// effect in error or muted (a ring), a reader muted (a ring : by another one in solo) ; a yellow dot : a reader in solo
+function its_Pg_Draw(hk, he)
+local (rs, ox, oy, e, a, b, kd, hl, pass, k, x, y, i, v, ty, o, c, j, n, f, p, dd, op, w, off, st, ok, r)
+(
+    rs = uix_drawconfig_current[9]; // retina scaling
+    // the paths : again when the graph or its size changed
+    ((its_PgRk1 !== its_PgGen) || (its_PgRk2 !== its_PgAw) || (its_PgRk3 !== its_PgAh) || (its_PgRk4 !== its_PgPitch)) ? (
+        its_PgRk1 = its_PgGen; its_PgRk2 = its_PgAw; its_PgRk3 = its_PgAh; its_PgRk4 = its_PgPitch;
+        its_Pg_Route();
+        its_PgXs += 1; // (the places of the crosses : again)
+    );
+    ox = its_PgAx * rs; oy = its_PgAy * rs;
+    // the boxes silent (its_Xp_Node : In and the controls are nodes)
+    op = its_Xp_op; its_Xp_op = 2;
+    i = 0; loop(its_PgN,
+        v = its_PgOrd[i]; ty = its_Pg_Kind(v);
+        its_Pg_Silent(v, ty, ((ty === 'R') || (ty === 'W') || (ty === 'E')) ? its_Pg_Blk(ty, its_PgNum) : 0);
+        i += 1;
+    );
+    its_Xp_op = op;
+    // the links : the sound (green), the modulations (orange), the writer that a loop follows (grey), without influence or cut
+    // (dark red), solo (yellow : 2026-12-02, its_Pl_...) ; in layers (2026-12-02, the user) : the links cut first, then the
+    // links active, then the solos, then those of the box or the link "he" under the mouse (thicker) ; a link muted : a cross
+    // on a part of the link that no other one covers (its_Pg_XPlace)
+    e = 0; loop(its_PgEN,
+        a = its_PgEA[e]; b = its_PgEB[e]; kd = its_PgEK[e];
+        st = 0; ok = (kd !== 2) && (its_PlN > 0) && its_Pg_LkOk(e);
+        ok ? ( st = its_Pl_State(its_PlSrc, its_PlTgt, kd); );
+        hl = ((hk >= 0) && ((a === hk) || (b === hk))) || (e === he);
+        dd = (kd !== 2) && (its_PgSil[a] || its_PgSil[b] || ((its_PgByp[b] !== -2) && ((kd !== 0) || (its_PgByp[b] !== a))) ||
+            (ok && its_Pl_Cut(its_PlSrc, its_PlTgt, kd)));
+        its_PgESt[e] = st; its_PgEDd[e] = dd;
+        its_PgEC[e] = hl ? 3 : (st === 2) ? 2 : dd ? 0 : 1;
         e += 1;
+    );
+    pass = 0; loop(4,
+        e = 0; loop(its_PgEN,
+            (its_PgEC[e] === pass) ? (
+                kd = its_PgEK[e]; st = its_PgESt[e]; dd = its_PgEDd[e]; hl = (pass === 3);
+                ui_pcolor((st === 2) ? its_ColSolo : dd ? its_ColDead : (kd === 0) ? Color_Limegreen : (kd === 1) ? Color_Dark_Orange : 0x909090,
+                    (hl || (st === 2)) ? 1 : ((hk >= 0) || (he >= 0)) ? 0.25 : 0.8);
+                its_Pg_Path(e, ox, oy, rs, hl || (st === 2) || (rs > 1));
+                // the arrow
+                n = its_PgRC[e];
+                (n >= 1) ? (
+                    p = its_PgRP + 2 * (its_PgRS[e] + n - 1);
+                    x = ox + p[0] * rs; y = oy + p[1] * rs; k = (hl ? 4 : 3) * rs;
+                    gfx_triangle(x, y, x - 2 * k, y - k, x - 2 * k, y + k);
+                );
+                // the cross of a link muted
+                ((st === 1) && (n >= 2)) ? (
+                    (its_PgXg[e] !== its_PgXs) ? its_Pg_XPlace(e, 6 + 3 + 3 + 2);
+                    r = 3 * rs; x = ox + its_PgXx[e] * rs; y = oy + its_PgXy[e] * rs;
+                    gfx_line(x - r, y - r, x + r, y + r, 1); gfx_line(x - r, y + r, x + r, y - r, 1);
+                    gfx_line(x - r + 1, y - r, x + r + 1, y + r, 1); gfx_line(x - r + 1, y + r, x + r + 1, y - r, 1);
+                );
+            );
+            e += 1;
+        );
+        pass += 1;
     );
     // the boxes
     i = 0; loop(its_PgN,
         v = its_PgOrd[i];
-        its_Pg_Vis(v) ? (
-            x = its_Pg_NX(v); y = its_Pg_NY(v);
-            ty = its_Pg_Kind(v); k = its_PgNum; o = 0;
-            c = (ty === 'L') ? Color_Heliotrope : (ty === 'B') ? Col_P3 : (ty === 'C') ? Color_Light_Sky_Blue :
-                ((ty === 'I') || (ty === 'O')) ? 0xB0B0B0 :
-                ((o = its_Pg_Blk(ty, k)) !== 0) ? its_Sum_Color(ty, its_Sum_State(ty, o)) : Col_Inactive;
-            ui_pcolor(c, (v === hk) ? 0.5 : 0.22);
-            gfx_rect(x * rs, y * rs, its_PgNodW * rs, its_PgNodH * rs);
-            // its frame ; the module designated (its patch) : a thick one
-            ui_pcolor(c, 1);
-            n = (((PGraphStruct[0] === 0) && (v === its_Tb_RBase(its_XpTy) + its_XpK)) ? 3 : 1) * max(1, floor(rs));
-            j = 0; loop(n, gfx_rect(x * rs + j, y * rs + j, its_PgNodW * rs - 2 * j, its_PgNodH * rs - 2 * j, 0); j += 1;);
-            // a red dot : an effect in error (not off), a reader muted (or by another one in solo)
-            f = (o !== 0) && (((ty === 'E') && (o[its_Efx_Error] !== 0) && (o[its_Efx_Status] !== its_EfxStat_Off)) ||
-                ((ty === 'R') && ((o[its_Rdr_StFlgs] & its_RdrFlg_mute) || ((its_RdrSolos !== 0) && !(o[its_Rdr_StFlgs] & its_RdrFlg_solo)))));
-            f ? (
-                gfx_set(0.9, 0.1, 0.1, 1);
-                gfx_circle((x + its_PgNodW - 5) * rs, (y + 5) * rs, 2.5 * rs, 1, 1);
-            );
-            ui_push();
-                ui_set_rect(x + 3, y, its_PgNodW - 6, its_PgNodH);
-                ui_pcolor(ui_jcolor_text);
-                ui_align(0.5, 0.5);
-                uix_font_dirty = 1; // (a long name : ui_text makes the font smaller ; the next box : the usual one again)
-                ui_text(its_Pg_Label(#its_PgLb, v));
-            ui_pop();
+        x = its_Pg_NX(v); y = its_Pg_NY(v);
+        ty = its_Pg_Kind(v); k = its_PgNum; o = 0;
+        c = (ty === 'L') ? Color_Heliotrope : (ty === 'B') ? Col_P3 : (ty === 'C') ? Color_Light_Sky_Blue :
+            ((ty === 'I') || (ty === 'O')) ? 0xB0B0B0 :
+            ((o = its_Pg_Blk(ty, k)) !== 0) ? its_Sum_Color(ty, its_Sum_State(ty, o)) : Col_Inactive;
+        // (an effect off, In, Out, a bus Off : the box empty, its name pale)
+        off = ((ty === 'E') && (o !== 0) && (o[its_Efx_Status] === its_EfxStat_Off)) ||
+            (((ty === 'I') || (ty === 'O') || (ty === 'B')) && its_PgSil[v]);
+        ui_pcolor(c, (v === hk) ? 0.5 : off ? 0.04 : 0.22);
+        gfx_rect(x * rs, y * rs, its_PgNodW * rs, its_PgNodH * rs);
+        // its frame ; the module designated (its patch) : a thick one
+        ui_pcolor(c, 1);
+        n = (((PGraphStruct[0] === 0) && (v === its_Tb_RBase(its_XpTy) + its_XpK)) ? 3 : 1) * max(1, floor(rs));
+        j = 0; loop(n, gfx_rect(x * rs + j, y * rs + j, its_PgNodW * rs - 2 * j, its_PgNodH * rs - 2 * j, 0); j += 1;);
+        // an effect in Bypass (its output not silent) : a green line through the bottom of the box, an arrow
+        ((its_PgByp[v] >= 0) || (its_PgByp[v] === -3)) ? (
+            ui_pcolor(Color_Limegreen, 1);
+            w = max(1, floor(rs)); p = (y + its_PgNodH - 3) * rs; k = 2.5 * rs;
+            j = 0; loop(w + 1, gfx_line((x + 3) * rs, p - j, (x + its_PgNodW - 13) * rs - k, p - j); j += 1;);
+            gfx_triangle((x + its_PgNodW - 12) * rs, p - w / 2, (x + its_PgNodW - 12) * rs - 2 * k, p - w / 2 - k,
+                (x + its_PgNodW - 12) * rs - 2 * k, p - w / 2 + k);
         );
+        // at the bottom right : a red dot, an effect in error (not off) ; a red ring, an effect muted (Mute effects) ; a reader
+        // muted : a red dot, by another one in solo : a red ring ; at the top right : a reader in solo, a yellow dot
+        r = min(3.2, max(2, its_PgNodH / 2 - 3.5)); // (the radius : the two dots one above the other)
+        f = (o !== 0) && (((ty === 'E') && (o[its_Efx_Error] !== 0) && (o[its_Efx_Status] !== its_EfxStat_Off)) ||
+            ((ty === 'R') && (o[its_Rdr_StFlgs] & its_RdrFlg_mute)));
+        (f || ((o !== 0) && (((ty === 'E') && (o[its_Efx_Flgs] & its_EfxFlg_mute)) ||
+            ((ty === 'R') && (its_RdrSolos !== 0) && !(o[its_Rdr_StFlgs] & its_RdrFlg_solo))))) ? (
+            gfx_set(0.9, 0.1, 0.1, 1);
+            gfx_circle((x + its_PgNodW - r - 3) * rs, (y + its_PgNodH - r - 2.5) * rs, r * rs, f, 1);
+        );
+        ((o !== 0) && (ty === 'R') && (o[its_Rdr_StFlgs] & its_RdrFlg_solo)) ? (
+            gfx_set(0.95, 0.85, 0.1, 1);
+            gfx_circle((x + its_PgNodW - r - 3) * rs, (y + r + 2.5) * rs, r * rs, 1, 1);
+        );
+        ui_push();
+            ui_set_rect(x + 3, y, its_PgNodW - 6, its_PgNodH);
+            off ? ui_pcolor(ui_jcolor_text & 0xFFFFFF, 0.4) : ui_pcolor(ui_jcolor_text);
+            ui_align(0.5, 0.5);
+            uix_font_dirty = 1; // (a long name : ui_text makes the font smaller ; the next box : the usual one again)
+            ui_text(its_Pg_Label(#its_PgLb, v));
+        ui_pop();
         i += 1;
     );
     uix_font_dirty = 1;
 );
 
+// an item "xx" of the menu Action of the Patch (menu_Pg_Act : the cell Action, a right clic in the graph out of the boxes
+// and of the links, 2026-12-02)
+function its_Pg_Action(xx)
+(
+    (xx === 4) ? ( its_Pl_Clear(); mSL_log(SysLogBox, "Patch : the links, no more solo, no more mute"); ) :
+    (((xx === 1) || (xx === 2)) && (its_Xp_Blk(its_XpTy, its_XpK) === 0)) ? (
+        sprintf(#its_PgT1, "Patch : %s %d does not exist", its_Tb_TyName(its_XpTy), its_XpK + 1);
+        mSL_log(SysLogBox, #its_PgT1);
+    ) :
+    (xx === 1) ? its_Xp_Ask(1, its_XpTy, its_XpK) :
+    (xx === 2) ? its_Xp_Text(1, its_XpTy, its_XpK, 0);
+    its_PgForce = 1; ui_GFXdoNow |= 4; ui_GFXReason = 36;
+);
+
 function show_PGraph_Pad(blockId)
-local (h1, h3, gh, pt, uix_jneed, zzmi, i, b, o, zz, zzmcl, xx, hk, ty, k)
+local (h1, h3, gh, pt, uix_jneed, zzmi, i, b, o, zz, zzmcl, xx, hk, ty, k, he)
 (
     // the graph : twice per second, at once after a change
     (its_PgForce || (gfxStartTime - its_PgT > 0.5)) ? ( its_PgT = gfxStartTime; its_PgForce = 0; its_Pg_Compute(); );
@@ -27571,7 +27855,9 @@ local (h1, h3, gh, pt, uix_jneed, zzmi, i, b, o, zz, zzmcl, xx, hk, ty, k)
     h3 = uix_jBoxHeight(2);
     pt = ui_texth() + 12; // (the height of a row)
     // the graph : its rows ; not much room : smaller rows (two at least)
-    gh = min(max(2, its_PgRows) * pt + 8, max(2 * pt + 8, ui_height() - h1 - h3 - ui_jd_ctgr));
+    // (2026-12-02 : its bands of columns, their rows, the gaps of the links ; the width : that of the graph below)
+    gh = min(its_Pg_NeedH(max(ui_MinSize1Pane, min(ui_BestSize1Pane, ui_width())) - 4) + 8,
+        max(2 * pt + 8, ui_height() - h1 - h3 - ui_jd_ctgr));
     uix_jneed = h1+gh+h3+ui_jd_ctgr;
     (ui_height() >= uix_jneed) ? (
         ui_split_top(uix_jneed);
@@ -27605,10 +27891,11 @@ local (h1, h3, gh, pt, uix_jneed, zzmi, i, b, o, zz, zzmcl, xx, hk, ty, k)
                 pad_Pg_Colrs[3] = Col_P3;
                 strcpy(pad_Pg_Labs[4], PGraphStruct[1] ? "In, Ctl hidden" : "In, Ctl shown");
                 pad_Pg_Colrs[4] = PGraphStruct[1] ? Col_Inactive : Col_P3;
+                // (2026-12-02 : the columns folded in bands when the width is not enough)
                 (its_PgN === 0) ? strcpy(pad_Pg_Labs[5], "No column") :
-                (its_PgNC > its_PgNv) ? sprintf(pad_Pg_Labs[5], "Columns %d-%d / %d", its_PgSc + 1, its_PgSc + its_PgNv, its_PgNC) :
+                (its_PgBN > 1) ? sprintf(pad_Pg_Labs[5], "Columns %d, %d bands", its_PgNC, its_PgBN) :
                     sprintf(pad_Pg_Labs[5], "Columns %d", its_PgNC);
-                pad_Pg_Colrs[5] = (its_PgNC > its_PgNv) ? Col_P3 : Col_Inactive;
+                pad_Pg_Colrs[5] = Col_Inactive;
                 sprintf(pad_Pg_Labs[6], "Modules %d", its_PgNbE + its_PgNbR + its_PgNbW + its_PgNbL);
                 strcpy(pad_Pg_Labs[7], "Action");
                 pad_Pg_Colrs[7] = Col_P1;
@@ -27634,18 +27921,7 @@ local (h1, h3, gh, pt, uix_jneed, zzmi, i, b, o, zz, zzmcl, xx, hk, ty, k)
                         ) :
                         (zzmcl === 3) ? ( PGraphStruct[0] = !PGraphStruct[0]; PGraphStruct[2] = 0; ) :
                         (zzmcl === 4) ? ( PGraphStruct[1] = !PGraphStruct[1]; ) :
-                        (zzmcl === 5) ? (
-                            PGraphStruct[2] = max(0, min(its_PgNC - its_PgNv, its_PgSc + ((zz & ui_jpad_ev_lmc) ? 1 : -1)));
-                        ) :
-                        (zzmcl === 7) ? (
-                            xx = its_Menu_Clic(menu_Pg_Act, zz);
-                            ((xx > 0) && (b === 0)) ? (
-                                sprintf(#its_PgT1, "Patch : %s %d does not exist", its_Tb_TyName(its_XpTy), its_XpK + 1);
-                                mSL_log(SysLogBox, #its_PgT1);
-                            ) :
-                            (xx === 1) ? its_Xp_Ask(1, its_XpTy, its_XpK) :
-                            (xx === 2) ? its_Xp_Text(1, its_XpTy, its_XpK, 0);
-                        );
+                        (zzmcl === 7) ? its_Pg_Action(its_Menu_Clic(menu_Pg_Act, zz));
                     );
                 );
             ui_pop();
@@ -27654,17 +27930,34 @@ local (h1, h3, gh, pt, uix_jneed, zzmi, i, b, o, zz, zzmcl, xx, hk, ty, k)
             ui_split_top(gh);
                 ui_pad(2,4,2,4);
                 its_Pg_Geo();
-                // the wheel : the columns
-                ((xx = ui_scroll_y()) !== 0) ? (
-                    PGraphStruct[2] = max(0, min(its_PgNC - its_PgNv, its_PgSc + ((xx < 0) ? 1 : -1)));
-                    its_Pg_Geo();
+                hk = its_Pg_Hover();
+                he = (hk < 0) ? its_Pg_LinkAt() : -1; // (2026-12-02 : the link under the mouse)
+                (its_PgN > 0) ? its_Pg_Draw(hk, he);
+                // (2026-12-02) a clic on a link : solo (only this one among the inputs of its kind of its module) ; Shift + clic :
+                // mute ; again : neither
+                ((he >= 0) && ui_click(1)) ? (
+                    its_Pg_LkOk(he) ? (
+                        xx = (uix_clickmods & shfCap) ? 1 : 2;
+                        its_Pl_Set(its_PlSrc, its_PlTgt, its_PgEK[he], (its_Pl_State(its_PlSrc, its_PlTgt, its_PgEK[he]) === xx) ? 0 : xx);
+                    ) : (
+                        mSL_log(SysLogBox, "Patch : this link can't be solo or muted (use the states of its modules)");
+                    );
                     ui_GFXdoNow |= 4; ui_GFXReason = 36;
                 );
-                hk = its_Pg_Hover();
-                (its_PgN > 0) ? its_Pg_Draw(hk);
+                // (2026-12-02) a right clic in the graph, not on a box nor on a link : the menu Action
+                ((hk < 0) && (he < 0) && ui_click(2)) ? (
+                    ui_menu_tick(menu_Pg_Act, -1, 0);
+                    its_Pg_Action(control_jmenu(menu_Pg_Act));
+                );
                 // the clics on a box (a module)
                 (hk >= 0) ? (
                     ty = its_Pg_Kind(hk); k = its_PgNum;
+                    // (2026-12-02) In, Out, a bus : a clic, On or Off
+                    (((ty === 'I') || (ty === 'O') || (ty === 'B')) && ui_click(1)) ? (
+                        (ty === 'I') ? ( its_GlInOff = !its_GlInOff; its_Gl_Apply(); ) :
+                        (ty === 'O') ? ( its_GlOutOff = !its_GlOutOff; its_Gl_Apply(); ) : its_Bus_Set(k, !its_BusOff[k]);
+                        its_PgForce = 1; ui_GFXdoNow |= 4; ui_GFXReason = 36;
+                    ) :
                     (((ty === 'R') || (ty === 'W') || (ty === 'E') || (ty === 'L')) && ((o = its_Pg_Blk(ty, k)) !== 0)) ? (
                         ui_click(1) ? (
                             (uix_clickmods & altCap) ? its_Sum_Open(ty, k, blockId, 0) : (ty !== 'L') ? its_Sum_Toggle(ty, k, o);
@@ -27676,7 +27969,8 @@ local (h1, h3, gh, pt, uix_jneed, zzmi, i, b, o, zz, zzmcl, xx, hk, ty, k)
                                 xx = control_jmenu(menu_PgL);
                                 ui_menu_tick(menu_PgL, -1, 0);
                                 ((xx === 1) || (xx === 2)) ? its_Sum_Open('L', k, blockId, xx === 2) :
-                                (xx === 3) ? its_Pg_ShowPatch('L', k);
+                                (xx === 3) ? its_Pg_ShowPatch('L', k) :
+                                (xx === 4) ? its_Sum_Delete('L', k);
                             ) : (
                                 its_Sum_Menu(ty, k, o, blockId);
                             );
@@ -27691,7 +27985,7 @@ local (h1, h3, gh, pt, uix_jneed, zzmi, i, b, o, zz, zzmcl, xx, hk, ty, k)
                 ui_pad(4,2,4,2);
                 ui_pcolor(ui_jcolor_text);
                 ui_align(0, 0);
-                (hk >= 0) ? its_Pg_Text(hk) :
+                (hk >= 0) ? its_Pg_Text(hk) : (he >= 0) ? its_Pg_LkText(he) :
                 !its_PgOk ? (
                     sprintf(#its_PgT1, "%s %d does not exist : no patch.", its_Tb_TyName(its_XpTy), its_XpK + 1);
                     strcpy(#its_PgT2, "Choose a module (its kind, its number), or all the modules.");
@@ -27701,7 +27995,7 @@ local (h1, h3, gh, pt, uix_jneed, zzmi, i, b, o, zz, zzmcl, xx, hk, ty, k)
                     strcat(#its_PgT1, sprintf(#its_PgLb, " : %d effects, %d readers, %d writers, %d lines", its_PgNbE, its_PgNbR,
                         its_PgNbW, its_PgNbL));
                     its_PgEOv ? strcat(#its_PgT1, " (too many links : some are not shown)");
-                    strcpy(#its_PgT2, "Clic : start / pause, on / off ; Alt + clic : open ; right clic : menu ; wheel : the columns");
+                    strcpy(#its_PgT2, "Clic : start / pause, on / off (In, Out, a bus too) ; Alt + clic : open ; right clic : menu (elsewhere : Action) ; a link : solo, Shift : mute");
                 );
                 ui_split_top(ui_texth()); ui_text(#its_PgT1); ui_pop();
                 ui_split_top(ui_texth()); ui_text(#its_PgT2); ui_pop();
@@ -27902,6 +28196,11 @@ local (h1, h2, uix_jneed, zzmi, jmc, i, k, r, xx, zi, zz, zzmcl, nLn, nRd, nWr, 
                 // the input almost muted by the input gain (its slider, below) : in red
                 ((its_GlSmpl === 0) && (its_GlInGain <= its_InGainLow)) ? (
                     sprintf(pad_Glb_Labs[1],"Channels %d, In %.0f dB", chcnt, its_GlInGain);
+                    pad_Glb_Colrs[1] = Col_P6;
+                );
+                // (2026-12-02) In, Out Off (the module Patch, a clic on their box ; the keys in, out) : in red
+                (its_GlInOff || its_GlOutOff) ? (
+                    sprintf(pad_Glb_Labs[1],"Channels %d, %s Off", chcnt, its_GlInOff ? (its_GlOutOff ? "In, Out" : "In") : "Out");
                     pad_Glb_Colrs[1] = Col_P6;
                 );
                 k = max(0, min(2, its_GlSmpl));
