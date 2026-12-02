@@ -413,12 +413,22 @@ local(md, v, m, k)
 // A clic on the cell c of the view n, showing the projector p (the cells of the line 2 numbered as before the column
 // Indiff / Outdiff : 8 ... 14 ; see prv_Cell)
 function prv_Cell1(n, p, c, ev)
-local(rc, m, v)
+local(rc, m, v, k)
 (
     rc = ev & ui_jpad_ev_rmc; // right clic : a menu ; left clic : a default value or a simple action
     (c === 0) ? (
-        // the projector shown : left = the next one, Shift + left = the previous one
-        m = rc ? prv_Menu(prv_Projs, projucnt, p - 1) : (mouse_cap & 8) ? (p + projucnt - 2) % projucnt : p % projucnt;
+        // the projector shown : left = the next one, Shift + left = the previous one ; right = the menu of the projectors,
+        // then (2026-12-01) the line of its modulation inputs shown or not (Espaces-ModInputs)
+        rc ? (
+            strcpy(#prv_mnu, ""); k = 0;
+            loop(projucnt, sprintf(#prv_t2, "%s%sProjector %d", (k > 0) ? "|" : "", (k === p - 1) ? "!" : "", k + 1); strcat(#prv_mnu, #prv_t2); k += 1;);
+            sprintf(#prv_t2, "||%sModulation inputs (Vol, Hyper, Ambitus, Blur, Morph)", pmi_vP[n] ? "!" : ""); strcat(#prv_mnu, #prv_t2);
+            gfx_x = mouse_x; gfx_y = mouse_y;
+            m = gfx_showmenu(#prv_mnu); prv_MenuEnd(m > 0);
+            (m === projucnt + 1) ? (pmi_vP[n] = !pmi_vP[n]; prv_dirty = 1; prv_dirtyT = time_precise(); m = -1;) : (m -= 1);
+        ) : (
+            m = (mouse_cap & 8) ? (p + projucnt - 2) % projucnt : p % projucnt;
+        );
         (m >= 0) ? serialBlock[Pr7_PrjView + n] = m + 1;
     ) :
     (c === 1) ? (
@@ -552,10 +562,11 @@ local(v)
     The module "Projector A" ... "Projector H" : the view n (0 ... PRV_NV - 1)
 */
 function show_Projector_Pad(blockId, n)
-local(h1, hneed, zz, zzmi, p, v, cur, c, dr)
+local(h1, h2, hneed, zz, zzmi, p, v, cur, c, dr)
 (
     h1 = uix_jpadHeight(2);
-    hneed = h1 + ui_jd_ctgr + 8;
+    h2 = pmi_vP[n] ? uix_jpadHeight(1) + 2 : 0; // (2026-12-01 : the line of the modulation inputs, on demand)
+    hneed = h1 + h2 + ui_jd_ctgr + 8;
     (ui_height() >= hneed) ? (
         ui_split_top(hneed);
             zzmi = ui_hover();
@@ -571,6 +582,7 @@ local(h1, hneed, zz, zzmi, p, v, cur, c, dr)
             sprintf(#prv_title, "Projector %c", 'A' + n);
             control_group(#prv_title);
             ui_pad(0,ui_cg_pad_top,0,ui_cg_pad_bottom);
+            h2 ? ui_split_top(h1 + 4) : ui_push(); // (without the inputs : the whole rectangle, as before)
             ui_pad(1,2,2,2);
             mSL_setStrArray(pad_PRV_Labs, pad_PRV_Siz);
             // line 1 : projector, status, mode, scene, group, item, new configuration, current
@@ -634,6 +646,12 @@ local(h1, hneed, zz, zzmi, p, v, cur, c, dr)
                 ((zz & (ui_jpad_ev_lmc | ui_jpad_ev_rmc)) && !((zz & ui_jpad_ev_lmc) && (dr & 2))) ? (
                     prv_Cell(n, p, pad_PRV[ui_jpad_last] - 1, zz);
                 );
+            );
+            ui_pop();
+            // (2026-12-01) the modulation inputs of the projector : Vol, Hyper, Ambitus, Blur, Morph (Espaces-ModInputs)
+            h2 ? (
+                ui_pad(1,0,2,2);
+                pmi_Pad(blockId, p - 1, 0);
             );
         ui_pop();
     );
@@ -748,16 +766,30 @@ local(n, ok)
     projector, its volume (dB, prv_rPVol ; 2 columns when the pane is wide enough). The faders (slider_ctl) : right clic =
     0 dB, double clic = the default, clic on the value = type it.
 */
+// (2026-12-02) the fader (or the dial) of the volume of the projector p
+function prv_PVolFader(p) local(v, r)
+(
+    v = prv_Get(p, prx_savprjst, slprjstat);
+    (v === 1) ? sprintf(#glb_t2, "P%d", p) :
+        (sx_Nth(prv_StatNames, max(0, min(3, v)), #prv_it); sprintf(#glb_t2, "P%d %s", p, #prv_it));
+    v = prv_Value(prv_rPVol, p);
+    (v <= prv_PVolMin) ? sprintf(#glb_lab, "%s: -inf", #glb_t2) : sprintf(#glb_lab, "%s: %%.1f dB", #glb_t2);
+    prv_Range(prv_rPVol);
+    r = slider_ctl(#glb_lab, v, prv_lo, prv_hi, -2, prv_def, 0.1);
+    (r & 8) ? prv_SetVal(prv_rPVol, p, 0) : (r != 0) ? prv_SetVal(prv_rPVol, p, uix_jsl_val);
+);
 function show_Global_Pad(blockId)
-local(h1, h2, h3, h4, hl, hneed, zzmi, zz, c, dr, nc, nr, nf, col, i, p, r, v)
+local(h1, h2, h3, h4, hl, hneed, zzmi, zz, c, dr, nc, nr, nf, col, i, p, r, v, dl)
 (
     nc = (ui_width() >= 600) ? 2 : 1; // the columns of the faders of the projectors
     nr = ceil(projucnt / nc);
     hl = ui_jd_slidh + 3; // a fader
     h1 = uix_jpadHeight(1);
-    h2 = 2 * hl + 3;
+    // (2026-12-02, the user) the faders as dials (the Studio menu, Modules Disposition > Dials or sliders ; ui_jdial_ctl)
+    dl = ui_jdials_on(blockId);
+    h2 = ui_jsl_h(blockId, 2, 9); // (2 hl + 3)
     h3 = uix_jBoxHeight(2);
-    h4 = nr * hl + 3;
+    h4 = dl ? ui_jsl_ha(blockId, 1, projucnt, 3) : nr * hl + 3;
     hneed = h1 + h2 + h3 + h4 + ui_jd_ctgr;
     (ui_height() >= h1 + ui_jd_ctgr) ? (
         ui_split_top(min(hneed, ui_height()));
@@ -818,12 +850,14 @@ local(h1, h2, h3, h4, hl, hneed, zzmi, zz, c, dr, nc, nr, nf, col, i, p, r, v)
             (ui_height() >= h2) ? (
                 ui_split_top(h2);
                     ui_pad(1,3,1,0);
+                    ui_jdials_begin(blockId);
                     prv_Range(prv_rVol);
                     r = slider_ctl("Volume: %.1f dB", sldvol, prv_lo, prv_hi, -2, prv_def, 0.1);
                     (r & 8) ? prv_SetVal(prv_rVol, 0, 0) : (r != 0) ? prv_SetVal(prv_rVol, 0, uix_jsl_val);
                     prv_Range(prv_rVadj);
                     r = slider_ctl((sldvad > 0) ? "Adjust: +%.1f dB" : "Adjust: %.1f dB", sldvad, prv_lo, prv_hi, 0, prv_def, 0.1);
                     (r & 8) ? prv_SetVal(prv_rVadj, 0, 0) : (r != 0) ? prv_SetVal(prv_rVadj, 0, uix_jsl_val);
+                    ui_jdials_end();
                 ui_pop();
             );
 
@@ -842,6 +876,17 @@ local(h1, h2, h3, h4, hl, hneed, zzmi, zz, c, dr, nc, nr, nf, col, i, p, r, v)
 
             // the volumes of the projectors : one fader each (the column 1 : 1 ... nr, the column 2 : nr + 1 ...), the rows
             // that the pane can show
+            dl ? (
+                // (2026-12-02) the dials : all the projectors in their grid
+                (ui_height() > 8) ? (
+                    ui_split_top(min(h4, ui_height()));
+                        ui_pad(1,3,1,0);
+                        ui_jdials_begina(blockId, 1);
+                        p = 1; loop(projucnt, prv_PVolFader(p); p += 1;);
+                        ui_jdials_end();
+                    ui_pop();
+                );
+            ) : (
             nf = min(nr, floor((ui_height() - 3) / hl));
             (nf > 0) ? (
                 ui_split_top(nf * hl + 3);
@@ -851,22 +896,14 @@ local(h1, h2, h3, h4, hl, hneed, zzmi, zz, c, dr, nc, nr, nf, col, i, p, r, v)
                         ((nc > 1) && (col === 0)) ? ui_split_leftratio(0.5) : ui_push();
                             i = 0; loop(nf,
                                 p = col * nr + i + 1;
-                                (p <= projucnt) ? (
-                                    v = prv_Get(p, prx_savprjst, slprjstat);
-                                    (v === 1) ? sprintf(#glb_t2, "P%d", p) :
-                                        (sx_Nth(prv_StatNames, max(0, min(3, v)), #prv_it); sprintf(#glb_t2, "P%d %s", p, #prv_it));
-                                    v = prv_Value(prv_rPVol, p);
-                                    (v <= prv_PVolMin) ? sprintf(#glb_lab, "%s: -inf", #glb_t2) : sprintf(#glb_lab, "%s: %%.1f dB", #glb_t2);
-                                    prv_Range(prv_rPVol);
-                                    r = slider_ctl(#glb_lab, v, prv_lo, prv_hi, -2, prv_def, 0.1);
-                                    (r & 8) ? prv_SetVal(prv_rPVol, p, 0) : (r != 0) ? prv_SetVal(prv_rPVol, p, uix_jsl_val);
-                                );
+                                (p <= projucnt) ? prv_PVolFader(p);
                                 i += 1;
                             );
                         ui_pop();
                         col += 1;
                     );
                 ui_pop();
+            );
             );
 
         ui_pop();
@@ -1186,6 +1223,8 @@ local(pp, i, v, solo, st)
     pp = projectors; i = 0;
     loop(akousmax,
         v = (i < projucnt) ? serialBlock[Pr7_PrjVol + i] : 0;
+        // (2026-12-01) its modulation input (Espaces-ModInputs), within the range ; -inf stays silent
+        (v > prv_PVolMin) ? (v = max(prv_PVolMin, min(prv_PVolMax, pmi_V(i, 0, v))));
         v = (v <= prv_PVolMin) ? 0 : 10 ^ (min(prv_PVolMax, v) / 20);
         st = pp[prx_savprjst];
         ((st === prx__statoff) || (st === prx__statmute) || (solo && (st !== prx__statsolo))) ? (v = 0);

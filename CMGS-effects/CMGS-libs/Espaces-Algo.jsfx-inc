@@ -1,0 +1,1302 @@
+/*
+    Espaces-Algo.jsfx-inc  (2026-12-01)
+
+    The meta-algorithms of Espaces (step 4 of the design "Modulations, méta-algorithmes et réverbération", see
+    CMGS-Internals), part a : a meta (MA_N of them, M1 ... M16) gathers blocks of modulation (the pool of Espaces-Meta : the
+    modules "Meta-Block A" ... "H" build them and their connections) and declares :
+      - its adjustable settings : lines (MA_LN at most), each one a name, a target (a block and one of its settings, as the
+        inputs of the blocks : mb_ValK), a min and a max (the excursion of the target), a default ; the lines of the SAME
+        NAME form one parameter of the meta, that drives all their targets, each one in its range ; a parameter has a
+        position u in [0, 1] : the target of a line is min + u (max - min) (geometric for a logarithmic setting, as Rate ;
+        rounded for an integer one) ;
+      - its outputs : named outputs of blocks (MA_ON at most), the sources of modulation it offers ;
+      - its presets (MA_PN at most) : a name and the positions of its parameters.
+    The editors "Meta-Edit A" ... "D" (one meta each : its header, one line per adjustable setting, a line of its outputs) and
+    the user modules "Meta-Set A" ... "D" (one meta each : the presets, one fader per parameter) show them.
+    Saved with the project : record 'mta1', the last one (ma_Serialize). Later (parts b, c) : the mSL format (Meta ... End),
+    its export, the outputs in the menus of the sources, the inputs of the meta, the graph, the MetaSurface of presets.
+
+    A meta (MA_S words, ma_lib + m * MA_S) : the header (0 defined, 1 the current preset + 1 (0 : none), 32 ... its name),
+    then MA_LN lines of MA_LW words (0 used, 1 the block + 1, 2 the setting, 3 min, 4 max, 5 default, 6 u, 8 ... its name),
+    MA_ON outputs of MA_OW words (0 the block + 1 (0 : none), 1 used, 4 ... its name), MA_PN presets of MA_PW words (0 used, 1 ... 16 the
+    positions of the parameters, 24 ... its name). The lines used are the first ones (no gap). Everything here runs in
+    @gfx (the settings of the blocks are written as the modules "Meta-Block" write them).
+*/
+
+MA_N = 16; MA_H = 64; MA_LN = 16; MA_LW = 32; MA_ON = 8; MA_OW = 20; MA_PN = 32; MA_PW = 40;
+MA_L0 = MA_H; MA_O0 = MA_L0 + MA_LN * MA_LW; MA_P0 = MA_O0 + MA_ON * MA_OW;
+// (2026-12-01, step 4c) the inputs of a meta, after its presets : MA_IN of MA_IW words (0 used, 1 the target block + 1, 2 its
+// setting (-1 A, -2 B, -3 trig), 3 the depth, 4 the law, 5 the source (a block + 1 ; 0 : none), 6 the input of the block it
+// uses (0 ... MB_NI - 1, -1 : none yet), 8 ... its name) ; MA_S0 : the size of a meta before them (the projects of 4a, 4b)
+MA_I0 = MA_P0 + MA_PN * MA_PW; MA_S0 = MA_I0; MA_IN = 4; MA_IW = 24;
+MA_S = MA_I0 + MA_IN * MA_IW;
+MA_NV = 4;
+ma_lib = make_array(MA_N * MA_S);
+ma_eV = make_array(MA_NV);  // the meta of each editor "Meta-Edit A" ... "D"
+ma_uV = make_array(MA_NV);  // the meta of each user module "Meta-Set A" ... "D"
+ma_eG = make_array(MA_NV);  // (2026-12-01, step 4c) the graph of the meta shown by the editor
+ma_col = make_array(MB_N); ma_row = make_array(MB_N); ma_gx = make_array(MB_N); ma_gy = make_array(MB_N);
+i__k = 0; loop(MA_NV, ma_eV[i__k] = ma_uV[i__k] = i__k; i__k += 1;);
+ma_pl = make_array(MA_LN);  // (ma_Params) the first line of each parameter
+ma_pi = make_array(MA_LN);  // the parameter of each line
+ma_np = 0;
+ma_hdr = make_array(4);
+// (2026-12-01, step 4b) the metas read in the settings (Espaces-Set-Table, mta_Tb : MTA_Q work areas, the blocks with local
+// numbers, their labels ; mta_use : being read, mta_rdy : ready, taken by ma_Frame) ; the owned blocks of a meta : the words
+// 4 ... 19 of its header (block + 1 : those it took from the pool, freed when it is read again)
+MTA_Q = 4; MTA_NB = 16; MTA_B0 = 64;
+MTA_L0 = MTA_B0 + MTA_NB * MB_BS; MTA_O0 = MTA_L0 + MA_LN * MA_LW; MTA_P0 = MTA_O0 + MA_ON * MA_OW; MTA_I0 = MTA_P0 + MA_PN * MA_PW;
+MTA_S = MTA_I0 + MA_IN * MA_IW;
+mta_tw = make_array(MTA_Q * MTA_S); mta_lab = make_array(MTA_Q * MTA_NB);
+mta_use = make_array(MTA_Q); mta_rdy = make_array(MTA_Q);
+ma_map = make_array(MTA_NB); ma_bm = make_array(MB_N); ma_bl = make_array(MB_N);
+ma_pend = 0; ma_pm = 0; ma_px = 0; // the prompt : its kind (1 meta, 2 parameter, 3 output, 4 preset), its meta, its item
+strcpy(#ma_mnu, ""); strcpy(#ma_it, ""); strcpy(#ma_t1, ""); strcpy(#ma_t2, ""); strcpy(#ma_prm, "");
+
+function ma_At(a, k) ( a[k]; );
+function ma_Put(a, k, x) ( a[k] = x; );
+ma_tmp = make_array(MA_LW);
+// the setting k is one of those of the cells of values of the type t (mb_ValK)
+function mb_ValKOk(t, k) local(c, r) ( r = 0; c = 8; loop(8, ((k >= 0) && (mb_ValK(t, c) === k)) ? (r = 1); c += 1;); r; );
+function ma_M(m) ( ma_lib + max(0, min(MA_N - 1, m|0)) * MA_S; );
+function ma_L(m, j) ( ma_M(m) + MA_L0 + max(0, min(MA_LN - 1, j|0)) * MA_LW; );
+function ma_O(m, i) ( ma_M(m) + MA_O0 + max(0, min(MA_ON - 1, i|0)) * MA_OW; );
+function ma_I(m, i) ( ma_M(m) + MA_I0 + max(0, min(MA_IN - 1, i|0)) * MA_IW; );
+function ma_P(m, i) ( ma_M(m) + MA_P0 + max(0, min(MA_PN - 1, i|0)) * MA_PW; );
+
+// A name of n characters at a (numbers, 0 : the end) into dst ; set from the string s
+function ma_GetName(a, n, dst) local(i, c)
+(
+    strcpy(dst, ""); i = 0;
+    while ((i < n) && ((c = a[i]) > 0)) ( sprintf(#ma_ch, "%c", c); strcat(dst, #ma_ch); i += 1; );
+    dst;
+);
+function ma_SetName(a, n, s) local(k, i)
+(
+    k = min(n - 1, strlen(s));
+    i = 0; loop(k, a[i] = str_getchar(s, i, 'cu'); i += 1;);
+    memset(a + k, 0, n - k);
+);
+// the two names (n characters) are equal
+function ma_SameName(a, b, n) local(i, r)
+(
+    r = 1; i = 0;
+    while (r && (i < n)) ( (a[i] !== b[i]) ? r = 0 : (a[i] === 0) ? i = n; i += 1; );
+    r;
+);
+function ma_Name(m, dst) ( ma_GetName(ma_M(m) + 32, 32, dst); );
+function ma_LName(m, j, dst) ( ma_GetName(ma_L(m, j) + 8, 24, dst); );
+function ma_OName(m, i, dst) ( ma_GetName(ma_O(m, i) + 4, 16, dst); );
+function ma_PName(m, i, dst) ( ma_GetName(ma_P(m, i) + 24, 16, dst); );
+function ma_IName(m, i, dst) ( ma_GetName(ma_I(m, i) + 8, 16, dst); );
+
+// the count of the lines used of the meta m ; of its outputs (the first ones)
+function ma_NL(m) local(n) ( n = 0; while ((n < MA_LN) && ma_At(ma_L(m, n), 0)) (n += 1); n; );
+function ma_NIn(m) local(n) ( n = 0; while ((n < MA_IN) && ma_At(ma_I(m, n), 0)) (n += 1); n; );
+function ma_NO(m) local(n) ( n = 0; while ((n < MA_ON) && ma_At(ma_O(m, n), 1)) (n += 1); n; );
+
+// The parameters of the meta m : the lines of the same name are one parameter (ma_pl : the first line of each one, ma_pi :
+// the parameter of each line) ; returns their count (ma_np)
+function ma_Params(m) local(n, j, i, f)
+(
+    ma_np = 0; n = ma_NL(m); j = 0;
+    loop(n,
+        f = -1; i = 0;
+        while ((f < 0) && (i < ma_np)) ( ma_SameName(ma_L(m, ma_pl[i]) + 8, ma_L(m, j) + 8, 24) ? (f = i); i += 1; );
+        (f < 0) ? (ma_pl[ma_np] = j; f = ma_np; ma_np += 1;);
+        ma_pi[j] = f;
+        j += 1;
+    );
+    ma_np;
+);
+
+// The target of the line L (its block, its setting) : valid, the range and the kind of the setting in mb_lo, mb_hi, mb_fl
+function ma_TgtOk(L) local(s)
+(
+    s = L[1];
+    (s >= 1) && (s <= MB_N) && (mb_Get(s - 1, mb_kType) > 0) && (mb_ValKOk(mb_Get(s - 1, mb_kType), L[2])) && mb_SDesc(L[2]);
+);
+// the value of the target of the line L at the position u ; the position of the value v
+function ma_Val(L, u) local(lo, hi, v)
+(
+    lo = L[3]; hi = L[4]; u = max(0, min(1, u));
+    v = ((mb_fl & 1) && (lo > 0) && (hi > 0)) ? lo * (hi / lo) ^ u : lo + u * (hi - lo);
+    (mb_fl & 2) ? floor(v + 0.5) : v;
+);
+function ma_Pos(L, v) local(lo, hi)
+(
+    lo = L[3]; hi = L[4];
+    (abs(hi - lo) < 10^-12) ? 0 :
+    ((mb_fl & 1) && (lo > 0) && (hi > 0) && (v > 0)) ? max(0, min(1, log(v / lo) / log(hi / lo))) : max(0, min(1, (v - lo) / (hi - lo)));
+);
+// The line j of the meta m applied : its target takes the value of its position
+function ma_Apply(m, j) local(L, b)
+(
+    L = ma_L(m, j);
+    ma_TgtOk(L) ? ( b = mb_B(L[1] - 1); b[L[2]] = max(mb_lo, min(mb_hi, ma_Val(L, L[6]))); );
+);
+// The parameter p of the meta m at the position u : all its lines (ma_Params must have been called)
+function ma_SetParam(m, p, u) local(n, j, L)
+(
+    n = ma_NL(m); j = 0;
+    loop(n, (ma_pi[j] === p) ? ( L = ma_L(m, j); L[6] = max(0, min(1, u)); ma_Apply(m, j); ); j += 1;);
+);
+
+// A preset of the meta m : saved (i : its slot ; the positions of the parameters), loaded (the parameters at its positions)
+function ma_PSave(m, i) local(pr, p)
+(
+    ma_Params(m); pr = ma_P(m, i); pr[0] = 1;
+    p = 0; loop(MA_LN, pr[1 + p] = (p < ma_np) ? ma_At(ma_L(m, ma_pl[p]), 6) : 0; p += 1;);
+    (pr[24] === 0) ? (sprintf(#ma_t2, "Preset %d", i + 1); ma_SetName(pr + 24, 16, #ma_t2););
+    ma_Put(ma_M(m), 1, i + 1);
+);
+function ma_PLoad(m, i) local(pr, p)
+(
+    pr = ma_P(m, i);
+    pr[0] ? (
+        ma_Params(m);
+        p = 0; loop(ma_np, ma_SetParam(m, p, pr[1 + p]); p += 1;);
+        ma_Put(ma_M(m), 1, i + 1);
+    );
+);
+// the next preset used after the slot i (d 1 ; -1 : before), around ; -1 : none
+function ma_PNext(m, i, d) local(k, r)
+(
+    r = -1; k = 0;
+    while ((r < 0) && (k < MA_PN)) ( i = (i + d + MA_PN) % MA_PN; ma_At(ma_P(m, i), 0) ? (r = i); k += 1; );
+    r;
+);
+// the first free preset slot, or -1
+function ma_PFree(m) local(i, r) ( r = -1; i = 0; while ((r < 0) && (i < MA_PN)) ( !ma_At(ma_P(m, i), 0) ? (r = i); i += 1; ); r; );
+
+// A new line of the meta m (a new parameter "P<n>"), or -1
+function ma_AddLine(m) local(n, L, k)
+(
+    n = ma_NL(m);
+    (n < MA_LN) ? (
+        L = ma_L(m, n); memset(L, 0, MA_LW); L[0] = 1; L[3] = 0; L[4] = 1; L[6] = 0;
+        ma_Params(m); k = ma_np + 1;
+        sprintf(#ma_t2, "P%d", k); ma_SetName(L + 8, 24, #ma_t2);
+        ma_Put(ma_M(m), 0, 1);
+        n;
+    ) : -1;
+);
+// the line j removed (the next ones move up)
+function ma_DelLine(m, j) local(n)
+(
+    n = ma_NL(m);
+    (j < n - 1) ? memcpy(ma_L(m, j), ma_L(m, j + 1), (n - 1 - j) * MA_LW);
+    memset(ma_L(m, n - 1), 0, MA_LW);
+);
+// the target of the line j : the block s (0 ...) and its setting k ; its range, its default and its position from the
+// current value of the setting
+function ma_SetTgt(m, j, s, k) local(L, b)
+(
+    L = ma_L(m, j); L[1] = s + 1; L[2] = k;
+    ma_TgtOk(L) ? (
+        b = mb_B(s); L[3] = mb_lo; L[4] = mb_hi; L[5] = b[k]; L[6] = ma_Pos(L, b[k]);
+    );
+);
+
+/*
+    (2026-12-01, step 4c) The input i of the meta m written into its target block : a setting, one of the inputs of the block
+    (the one it had, else a free one) gets the source, the depth, the law ; A, B, trig : the source. ma_InFree : the input
+    of the block given back (the setting of the input kept)
+*/
+function ma_InApply(m, i) local(inp, g, b, j, p)
+(
+    inp = ma_I(m, i); g = inp[1] - 1;
+    ((g >= 0) && (g < MB_N) && (mb_Get(g, mb_kType) > 0)) ? (
+        b = mb_B(g);
+        (inp[2] >= 0) ? (
+            j = inp[6];
+            !((j >= 0) && (j < MB_NI) && (b[MB_IN0 + 4 * j] === inp[2])) ? (
+                j = 0; while ((j < MB_NI) && (b[MB_IN0 + 4 * j] > 0)) (j += 1);
+            );
+            (j < MB_NI) ? (
+                p = b + MB_IN0 + 4 * j; p[0] = inp[2]; p[1] = inp[5]; p[2] = inp[3]; p[3] = inp[4]; inp[6] = j;
+            ) : (inp[6] = -1);
+        ) :
+        (inp[2] === -1) ? (b[mb_kA] = inp[5]) : (inp[2] === -2) ? (b[mb_kB] = inp[5]) : (inp[2] === -3) ? (b[mb_kTrig] = inp[5]);
+    );
+);
+function ma_InFree(m, i) local(inp, g, b, j)
+(
+    inp = ma_I(m, i); g = inp[1] - 1;
+    ((g >= 0) && (g < MB_N)) ? (
+        b = mb_B(g); j = inp[6];
+        ((inp[2] >= 0) && (j >= 0) && (j < MB_NI) && (b[MB_IN0 + 4 * j] === inp[2])) ? ( b[MB_IN0 + 4 * j] = 0; b[MB_IN0 + 4 * j + 1] = 0; ) :
+        (inp[2] === -1) ? (b[mb_kA] = 0) : (inp[2] === -2) ? (b[mb_kB] = 0) : (inp[2] === -3) ? (b[mb_kTrig] = 0);
+    );
+    inp[6] = -1;
+);
+// the name of the target of the input inp (its setting ; A, B, trig)
+function ma_InTgt(I) ( (I[2] === -1) ? "A" : (I[2] === -2) ? "B" : (I[2] === -3) ? "trig" : mb_SName(I[2]); );
+
+// The prompt of a name (kind : 1 the meta, 2 a parameter : its lines, 3 an output, 4 a preset ; x : the item)
+function ma_Prompt(kind, m, x, title)
+(
+    ma_pend = kind; ma_pm = m; ma_px = x;
+    (kind === 1) ? ma_Name(m, #ma_prm) : (kind === 2) ? ma_LName(m, x, #ma_prm) :
+    (kind === 3) ? ma_OName(m, x, #ma_prm) : (kind === 5) ? ma_IName(m, x, #ma_prm) : ma_PName(m, x, #ma_prm);
+    ui_screen_open("control.prompt");
+    ui_screen_arg(0, #ma_prm);
+    ui_screen_arg(1, title);
+);
+function ma_Prompted() local(n, j, a)
+(
+    ((ma_pend > 0) && !(ui_screen() == "control.prompt")) ? (
+        (ma_pend === 1) ? ( ma_SetName(ma_M(ma_pm) + 32, 32, #ma_prm); ma_Put(ma_M(ma_pm), 0, 1); ) :
+        (ma_pend === 2) ? (
+            // all the lines of the parameter take the new name
+            ma_Params(ma_pm); a = ma_pi[ma_px]; n = ma_NL(ma_pm); j = 0;
+            loop(n, (ma_pi[j] === a) ? ma_SetName(ma_L(ma_pm, j) + 8, 24, #ma_prm); j += 1;);
+        ) :
+        (ma_pend === 3) ? ma_SetName(ma_O(ma_pm, ma_px) + 4, 16, #ma_prm) :
+        (ma_pend === 4) ? ma_SetName(ma_P(ma_pm, ma_px) + 24, 16, #ma_prm) :
+        (ma_pend === 5) ? ma_SetName(ma_I(ma_pm, ma_px) + 8, 16, #ma_prm);
+        ma_pend = 0;
+        prv_dirty = 1; prv_dirtyT = time_precise();
+    );
+);
+
+// The menu of the metas (cur checked) : the meta chosen, or -1
+function ma_MetaMenu(ttl, cur) local(i, m, c)
+(
+    strcpy(#ma_mnu, ttl);
+    i = 0;
+    loop(MA_N,
+        c = ma_At(ma_M(i), 0);
+        sprintf(#ma_it, "|%sM%d  %s", (i === cur) ? "!" : "", i + 1, c ? ma_Name(i, #ma_t1) : "(empty)");
+        strcat(#ma_mnu, #ma_it);
+        i += 1;
+    );
+    gfx_x = mouse_x; gfx_y = mouse_y;
+    m = gfx_showmenu(#ma_mnu); uix_menu_end(m > 0);
+    ((m >= 2) && (m < 2 + MA_N)) ? m - 2 : -1;
+);
+// The menu of the presets of the meta m (title, then the presets used, then the actions) : the preset loaded or the
+// action done
+function ma_PresetMenu(m) local(cur, i, k, n, it, m2, fr)
+(
+    cur = ma_At(ma_M(m), 1) - 1;
+    strcpy(#ma_mnu, "#Presets"); n = 0;
+    i = 0;
+    loop(MA_PN,
+        ma_At(ma_P(m, i), 0) ? (
+            sprintf(#ma_it, "|%s%d  %s", (i === cur) ? "!" : "", i + 1, ma_PName(m, i, #ma_t1)); strcat(#ma_mnu, #ma_it);
+            ma_pl[n] = i; n += 1;
+        );
+        i += 1;
+    );
+    (n === 0) ? strcat(#ma_mnu, "|#(no preset)");
+    sprintf(#ma_it, "||%sSave into the preset %d|Save as a new preset|%sRename the preset|%sDelete the preset",
+        (cur >= 0) ? "" : "#", cur + 1, (cur >= 0) ? "" : "#", (cur >= 0) ? "" : "#");
+    strcat(#ma_mnu, #ma_it);
+    gfx_x = mouse_x; gfx_y = mouse_y;
+    m2 = gfx_showmenu(#ma_mnu); uix_menu_end(m2 > 0);
+    // (the items : 1 the title, 2 ... n + 1 the presets (or 2 "no preset"), then Save, Save as new, Rename, Delete)
+    it = (n === 0) ? 3 : 2 + n;
+    ((n > 0) && (m2 >= 2) && (m2 < 2 + n)) ? ( k = ma_pl[m2 - 2]; ma_PLoad(m, k); ) :
+    ((m2 === it) && (cur >= 0)) ? ma_PSave(m, cur) :
+    (m2 === it + 1) ? ( ((fr = ma_PFree(m)) >= 0) ? (memset(ma_P(m, fr), 0, MA_PW); ma_PSave(m, fr)); ) :
+    ((m2 === it + 2) && (cur >= 0)) ? ma_Prompt(4, m, cur, "The name of the preset") :
+    ((m2 === it + 3) && (cur >= 0)) ? ( memset(ma_P(m, cur), 0, MA_PW); ma_Put(ma_M(m), 1, 0); );
+    prv_dirty = 1; prv_dirtyT = time_precise();
+);
+// The menu of the settings of the type t (those of the cells of values of the modules "Meta") : the setting chosen, or -1
+function ma_SetMenu(t, cur) local(c, k, n, m)
+(
+    strcpy(#ma_mnu, "#The setting driven"); n = 0; c = 8;
+    loop(8, ((k = mb_ValK(t, c)) >= 0) ? (sprintf(#ma_it, "|%s%s", (k === cur) ? "!" : "", mb_SName(k)); strcat(#ma_mnu, #ma_it); ma_pl[n] = k; n += 1;); c += 1;);
+    (n === 0) ? strcat(#ma_mnu, "|#(no setting : choose the block first)");
+    gfx_x = mouse_x; gfx_y = mouse_y;
+    m = gfx_showmenu(#ma_mnu); uix_menu_end(m > 0);
+    ((m >= 2) && (m < 2 + n)) ? ma_pl[m - 2] : -1;
+);
+
+// the block src (+ 1) is the source of an input of the meta m : outside the meta (not one of its blocks)
+function ma_IsExt(m, src) local(i, n, r) ( r = 0; n = ma_NIn(m); i = 0; loop(n, (ma_At(ma_I(m, i), 5) === src) ? (r = 1); i += 1;); r; );
+// (2026-12-01, step 4c) The blocks of the meta m in ma_bm : those it owns, those of its lines, outputs and inputs, then the
+// blocks they read (inputs, trigger, A, B) ; the others 0
+function ma_Mark(m) local(hd, i, g, n, L, O, inp, b, t, k, p, ch)
+(
+    hd = ma_M(m);
+    memset(ma_bm, 0, MB_N);
+    i = 0; loop(16, ((g = hd[4 + i]) >= 1) ? ma_bm[g - 1] = 1; i += 1;);
+    n = ma_NL(m); i = 0; loop(n, L = ma_L(m, i); ((L[1] >= 1) && (L[1] <= MB_N)) ? ma_bm[L[1] - 1] = 1; i += 1;);
+    n = ma_NO(m); i = 0; loop(n, O = ma_O(m, i); ((O[0] >= 1) && (O[0] <= MB_N)) ? ma_bm[O[0] - 1] = 1; i += 1;);
+    n = ma_NIn(m); i = 0; loop(n, inp = ma_I(m, i); ((inp[1] >= 1) && (inp[1] <= MB_N)) ? ma_bm[inp[1] - 1] = 1; i += 1;);
+    ch = 1;
+    while (ch) (
+        ch = 0; g = 0;
+        loop(MB_N,
+            (ma_bm[g] && (mb_Get(g, mb_kType) > 0)) ? (
+                b = mb_B(g); t = b[0];
+                k = 0; loop(MB_NI, p = b + MB_IN0 + 4 * k; ((p[0] > 0) && (p[1] >= 1) && !ma_bm[p[1] - 1] && !ma_IsExt(m, p[1])) ? (ma_bm[p[1] - 1] = 1; ch = 1;); k += 1;);
+                ((t === mb_TyRandom) && (b[mb_kTrig] >= 1) && !ma_bm[b[mb_kTrig] - 1] && !ma_IsExt(m, b[mb_kTrig])) ? (ma_bm[b[mb_kTrig] - 1] = 1; ch = 1;);
+                (t === mb_TyMath) ? (
+                    ((b[mb_kA] >= 1) && !ma_bm[b[mb_kA] - 1] && !ma_IsExt(m, b[mb_kA])) ? (ma_bm[b[mb_kA] - 1] = 1; ch = 1;);
+                    ((b[mb_kB] >= 1) && !ma_bm[b[mb_kB] - 1] && !ma_IsExt(m, b[mb_kB])) ? (ma_bm[b[mb_kB] - 1] = 1; ch = 1;);
+                );
+            );
+            g += 1;
+        );
+    );
+    g = 0; loop(MB_N, (mb_Get(g, mb_kType) <= 0) ? (ma_bm[g] = 0); g += 1;);
+);
+
+/*
+    (2026-12-01, step 4b) A meta read in the settings (mta_Tb, the work area qi) becomes a meta : that of the same name
+    (its owned blocks freed), else the first empty one ; its blocks taken among the free ones of the pool (type none) :
+    their defaults, the settings given, their inputs, triggers, A and B from the local numbers ; its lines, outputs,
+    presets (the values of a preset : in the units of the first target of each parameter) ; the parameters at their
+    defaults. Errors (in the log) : 2434 no meta free, not enough free blocks.
+*/
+function ma_Take(qi) local(q, m, hd, i, g, img, b, k, p, L, O, pr, n, ok)
+(
+    q = mta_tw + qi * MTA_S;
+    m = -1; i = 0;
+    while ((m < 0) && (i < MA_N)) ( (ma_At(ma_M(i), 0) && ma_SameName(ma_M(i) + 32, q + 8, 32)) ? (m = i); i += 1; );
+    i = 0; while ((m < 0) && (i < MA_N)) ( !ma_At(ma_M(i), 0) ? (m = i); i += 1; );
+    ma_GetName(q + 8, 32, #ma_t1);
+    (m < 0) ? (
+        sprintf(#ma_w, "ERR: 2434    Meta \"%s\" : no meta free (16 at most)", #ma_t1); mSL_log(SysLogBox, #ma_w); mSL_ErrNote(2434, #ma_w);
+    ) : (
+        hd = ma_M(m);
+        // its former blocks freed
+        hd[0] ? ( i = 0; loop(16, ((g = hd[4 + i]) >= 1) ? mb_Clear(g - 1); i += 1;); );
+        // the blocks : free ones of the pool
+        ok = 1; i = 0; g = 0;
+        while (ok && (i < q[1])) (
+            while ((g < MB_N) && (mb_Get(g, mb_kType) > 0)) (g += 1);
+            (g < MB_N) ? ( ma_map[i] = g; mb_Set(g, mb_kType, 9); g += 1; ) : (ok = 0); // (9 : reserved for now)
+            i += 1;
+        );
+        !ok ? (
+            k = 0; loop(i - 1, mb_Clear(ma_map[k]); k += 1;);
+            sprintf(#ma_w, "ERR: 2434    Meta \"%s\" : not enough free blocks (%d needed)", #ma_t1, q[1]); mSL_log(SysLogBox, #ma_w); mSL_ErrNote(2434, #ma_w);
+        ) : (
+            memset(hd, 0, MA_S); hd[0] = 1; memcpy(hd + 32, q + 8, 32);
+            i = 0;
+            loop(q[1],
+                img = q + MTA_B0 + i * MB_BS; g = ma_map[i];
+                mb_Clear(g); mb_Defaults(g, img[0]); b = mb_B(g);
+                k = 2; loop(30, (img[MB_BS - 1] & (2 ^ k)) ? (b[k] = img[k]); k += 1;);
+                ((img[0] === mb_TyRandom) && (img[mb_kTrig] >= 1)) ? b[mb_kTrig] = ma_map[img[mb_kTrig] - 1] + 1;
+                (img[0] === mb_TyMath) ? (
+                    (img[mb_kA] >= 1) ? b[mb_kA] = ma_map[img[mb_kA] - 1] + 1;
+                    (img[mb_kB] >= 1) ? b[mb_kB] = ma_map[img[mb_kB] - 1] + 1;
+                );
+                k = 0;
+                loop(MB_NI,
+                    p = img + MB_IN0 + 4 * k;
+                    (p[0] > 0) ? ( L = b + MB_IN0 + 4 * k; L[0] = p[0]; L[1] = ma_map[p[1] - 1] + 1; L[2] = p[2]; L[3] = p[3]; );
+                    k += 1;
+                );
+                hd[4 + i] = g + 1;
+                i += 1;
+            );
+            // the lines, the outputs (the blocks of the pool)
+            memcpy(hd + MA_L0, q + MTA_L0, MA_LN * MA_LW);
+            n = ma_NL(m); i = 0;
+            loop(n, L = ma_L(m, i); L[1] = ma_map[L[1] - 1] + 1; ma_TgtOk(L) ? (L[6] = ma_Pos(L, L[5])); i += 1;);
+            memcpy(hd + MA_O0, q + MTA_O0, MA_ON * MA_OW);
+            i = 0; loop(q[3], O = ma_O(m, i); O[0] = ma_map[O[0] - 1] + 1; i += 1;);
+            // (2026-12-01, step 4c) the inputs : their target blocks ; no source yet (outside the meta)
+            memcpy(hd + MA_I0, q + MTA_I0, MA_IN * MA_IW);
+            i = 0; loop(q[5], L = ma_I(m, i); L[1] = ma_map[L[1] - 1] + 1; L[5] = 0; L[6] = -1; ma_InApply(m, i); i += 1;);
+            // the presets : their values as positions
+            memcpy(hd + MA_P0, q + MTA_P0, MA_PN * MA_PW);
+            ma_Params(m);
+            i = 0;
+            loop(MA_PN,
+                pr = ma_P(m, i);
+                pr[0] ? (
+                    n = pr[17]; pr[17] = 0; k = 0;
+                    loop(MA_LN,
+                        L = ma_L(m, ma_pl[min(k, ma_np - 1)]);
+                        pr[1 + k] = (k >= ma_np) ? 0 : !ma_TgtOk(L) ? 0 : (k < n) ? ma_Pos(L, pr[1 + k]) : ma_Pos(L, L[5]);
+                        k += 1;
+                    );
+                );
+                i += 1;
+            );
+            // the parameters at their defaults
+            i = 0; loop(ma_NL(m), ma_Apply(m, i); i += 1;);
+            strcpy(#ma_t2, ""); i = 0; loop(q[1], sprintf(#ma_it, " B%d", ma_map[i] + 1); strcat(#ma_t2, #ma_it); i += 1;);
+            sprintf(#ma_w, "Meta \"%s\" : M%d, %d blocks (%s ), %d params, %d outputs", #ma_t1, m + 1, q[1], #ma_t2, ma_np, q[3]);
+            (q[5] > 0) ? ( sprintf(#ma_it, ", %d inputs", q[5]); strcat(#ma_w, #ma_it); );
+            mSL_log(SysLogBox, #ma_w);
+            prv_dirty = 1; prv_dirtyT = time_precise();
+        );
+    );
+);
+
+// The name of the setting k of a block of type t, as the key of the format (mta_SetK)
+function ma_KeyName(t, k)
+(
+    (k === mb_kAmp) ? "amp" : (k === mb_kOffset) ? "offset" :
+    ((k === mb_kRate) || (k === mb_kRRate)) ? "rate" : (k === mb_kPhase) ? "phase" : (k === mb_kJitter) ? "jitter" :
+    (k === mb_kGlide) ? "glide" : (k === mb_kSteps) ? "steps" : (k === mb_kWalk) ? "walk" : (k === mb_kThresh) ? "thresh" :
+    (k === mb_kValue) ? "value" : (k === mb_kAttack) ? "attack" : (k === mb_kRelease) ? "release" : "?";
+);
+// the letter of the labels of the blocks of type t (the export)
+function ma_TyL(t) ( (t === mb_TyLFO) ? "l" : (t === mb_TyRandom) ? "r" : "m"; );
+// a number written for the format
+function ma_Num(x, s) ( sprintf(s, "%.6g", x); s; );
+
+/*
+    (2026-12-01, step 4b) The export of the meta m : an mSL file (Data, "name-esp-meta-date.mSL", written by
+    CMGS-auxiliary.eel) that settings reads back : its blocks (those it owns, those of its lines and outputs, and the blocks
+    they read : inputs, trigger, A, B), their links, its lines, outputs, presets. Errors 2435 (in the log)
+*/
+function ma_Export(m) local(hd, i, k, g, t, b, p, n, c, nl, nr, nm, L, O, pr, ch)
+(
+    hd = ma_M(m);
+    ma_Name(m, #ma_t1);
+    ((c = xpt_Ready()) !== 0) ? (
+        sprintf(#ma_w, "ERR: 2435    Meta \"%s\" : export : %s", #ma_t1, (c === 1) ? "no auxiliary script (CMGS-auxiliary.eel)" :
+            (c === 2) ? "the auxiliary script CMGS-auxiliary.eel must be started again (an old version)" : "the auxiliary script is busy : try again");
+        mSL_log(SysLogBox, #ma_w); mSL_ErrNote(2435, #ma_w);
+    ) : (
+        // the blocks of the meta (ma_Mark)
+        ma_Mark(m);
+        // their labels : l1, r1, m1 ... (ma_bl : the number of each block in its type)
+        nl = nr = nm = 0; g = 0;
+        loop(MB_N,
+            t = mb_Get(g, mb_kType);
+            (ma_bm[g] && (t > 0)) ? ( ma_bl[g] = (t === mb_TyLFO) ? (nl += 1) : (t === mb_TyRandom) ? (nr += 1) : (nm += 1); ) : (ma_bm[g] = 0);
+            g += 1;
+        );
+        xpt_FileName(#ma_xf, xpt_Clean(strcpy(#ma_t3, #ma_t1)), "esp", "meta");
+        xpt_Begin();
+        sprintf(#ma_xt, "print(\"Meta-algorithme %s, exporte le %s.\");", #ma_t3, xpt_Date(#ma_xd, 1)); xpt_Line(#ma_xt);
+        xpt_Line("");
+        xpt_Line("var mta = data(");
+        sprintf(#ma_xt, "Meta \"%s\"", #ma_t1); xpt_Line(#ma_xt);
+        // the blocks
+        g = 0;
+        loop(MB_N,
+            ma_bm[g] ? (
+                b = mb_B(g); t = b[0];
+                sprintf(#ma_xt, "    block %s%d %s", (t === mb_TyLFO) ? "l" : (t === mb_TyRandom) ? "r" : "m", ma_bl[g], mb_TyName(t));
+                (t === mb_TyLFO) ? (
+                    sx_Nth("Sine|Triangle|SawUp|SawDown|Square|Curve", max(0, min(5, b[mb_kShape])), #ma_it);
+                    sprintf(#ma_t2, " shape %s curve %d rate %s", #ma_it, b[mb_kCurve] + 1, ma_Num(b[mb_kRate], #ma_n1)); strcat(#ma_xt, #ma_t2);
+                    sprintf(#ma_t2, " phase %s", ma_Num(b[mb_kPhase], #ma_n1)); strcat(#ma_xt, #ma_t2);
+                ) :
+                (t === mb_TyRandom) ? (
+                    sx_Nth("Step|Smooth|Walk", max(0, min(2, b[mb_kMode])), #ma_it); sprintf(#ma_t2, " mode %s", #ma_it); strcat(#ma_xt, #ma_t2);
+                    sx_Nth("Uniform|Gauss|Binary|Curve", max(0, min(3, b[mb_kLaw])), #ma_it);
+                    sprintf(#ma_t2, " law %s curve %d rate %s", #ma_it, b[mb_kRCurve] + 1, ma_Num(b[mb_kRRate], #ma_n1)); strcat(#ma_xt, #ma_t2);
+                    sprintf(#ma_t2, " jitter %s glide %s", ma_Num(b[mb_kJitter], #ma_n1), ma_Num(b[mb_kGlide], #ma_n2)); strcat(#ma_xt, #ma_t2);
+                    sprintf(#ma_t2, " steps %d walk %s", b[mb_kSteps], ma_Num(b[mb_kWalk], #ma_n1)); strcat(#ma_xt, #ma_t2);
+                    sprintf(#ma_t2, " thresh %s detect %s", ma_Num(b[mb_kThresh], #ma_n1), b[mb_kDetect] ? "Env" : "Wave"); strcat(#ma_xt, #ma_t2);
+                ) : (
+                    sx_Nth("Scale|Mul|Add|Sub|Min|Max|Abs|Env|Gate|Slew|Log|Exp", max(0, min(11, b[mb_kOp])), #ma_it);
+                    sprintf(#ma_t2, " op %s value %s", #ma_it, ma_Num(b[mb_kValue], #ma_n1)); strcat(#ma_xt, #ma_t2);
+                    sprintf(#ma_t2, " attack %s release %s", ma_Num(b[mb_kAttack], #ma_n1), ma_Num(b[mb_kRelease], #ma_n2)); strcat(#ma_xt, #ma_t2);
+                );
+                sprintf(#ma_t2, " amp %s offset %s", ma_Num(b[mb_kAmp], #ma_n1), ma_Num(b[mb_kOffset], #ma_n2)); strcat(#ma_xt, #ma_t2);
+                xpt_Line(#ma_xt);
+            );
+            g += 1;
+        );
+        // the links : the inputs, the triggers, A and B
+        g = 0;
+        loop(MB_N,
+            ma_bm[g] ? (
+                b = mb_B(g); t = b[0];
+                k = 0;
+                loop(MB_NI,
+                    p = b + MB_IN0 + 4 * k;
+                    ((p[0] > 0) && (p[1] >= 1) && ma_bm[p[1] - 1]) ? (
+                        i = p[1] - 1;
+                        sprintf(#ma_xt, "    link %s%d > %s%d %s depth %s", ma_TyL(mb_Get(i, mb_kType)), ma_bl[i], ma_TyL(t), ma_bl[g], ma_KeyName(t, p[0]),
+                            ma_Num(p[2], #ma_n1));
+                        (p[3] > 0) ? ( sx_Nth("Default|Add|Scale|Oct|dB", max(0, min(4, p[3])), #ma_it); strcat(#ma_xt, " law "); strcat(#ma_xt, #ma_it); );
+                        xpt_Line(#ma_xt);
+                    );
+                    k += 1;
+                );
+                ((t === mb_TyRandom) && ((i = b[mb_kTrig] - 1) >= 0) && ma_bm[i]) ? (
+                    sprintf(#ma_xt, "    link %s%d > %s%d trig", ma_TyL(mb_Get(i, mb_kType)), ma_bl[i], ma_TyL(t), ma_bl[g]); xpt_Line(#ma_xt); );
+                ((t === mb_TyMath) && ((i = b[mb_kA] - 1) >= 0) && ma_bm[i]) ? (
+                    sprintf(#ma_xt, "    link %s%d > %s%d A", ma_TyL(mb_Get(i, mb_kType)), ma_bl[i], ma_TyL(t), ma_bl[g]); xpt_Line(#ma_xt); );
+                ((t === mb_TyMath) && ((i = b[mb_kB] - 1) >= 0) && ma_bm[i]) ? (
+                    sprintf(#ma_xt, "    link %s%d > %s%d B", ma_TyL(mb_Get(i, mb_kType)), ma_bl[i], ma_TyL(t), ma_bl[g]); xpt_Line(#ma_xt); );
+            );
+            g += 1;
+        );
+        // the lines, the outputs, the presets
+        n = ma_NL(m); i = 0;
+        loop(n,
+            L = ma_L(m, i);
+            ma_TgtOk(L) ? (
+                g = L[1] - 1; t = mb_Get(g, mb_kType);
+                sprintf(#ma_xt, "    param \"%s\" > %s%d %s %s", ma_LName(m, i, #ma_it), ma_TyL(t), ma_bl[g], ma_KeyName(t, L[2]), ma_Num(L[3], #ma_n1));
+                sprintf(#ma_t2, " %s %s", ma_Num(L[4], #ma_n1), ma_Num(L[5], #ma_n2)); strcat(#ma_xt, #ma_t2);
+                xpt_Line(#ma_xt);
+            );
+            i += 1;
+        );
+        // (2026-12-01, step 4c) the inputs (their sources : outside the meta, not written)
+        n = ma_NIn(m); i = 0;
+        loop(n,
+            L = ma_I(m, i); g = L[1] - 1;
+            ((g >= 0) && ma_bm[g]) ? (
+                t = mb_Get(g, mb_kType);
+                sprintf(#ma_xt, "    input \"%s\" > %s%d %s", ma_IName(m, i, #ma_it), ma_TyL(t), ma_bl[g],
+                    (L[2] === -1) ? "A" : (L[2] === -2) ? "B" : (L[2] === -3) ? "trig" : ma_KeyName(t, L[2]));
+                (L[2] >= 0) ? (
+                    sprintf(#ma_t2, " depth %s", ma_Num(L[3], #ma_n1)); strcat(#ma_xt, #ma_t2);
+                    (L[4] > 0) ? ( sx_Nth("Default|Add|Scale|Oct|dB", max(0, min(4, L[4])), #ma_it); strcat(#ma_xt, " law "); strcat(#ma_xt, #ma_it); );
+                );
+                xpt_Line(#ma_xt);
+            );
+            i += 1;
+        );
+        n = ma_NO(m); i = 0;
+        loop(n,
+            O = ma_O(m, i);
+            ((O[0] >= 1) && ma_bm[O[0] - 1]) ? (
+                sprintf(#ma_xt, "    output \"%s\" %s%d", ma_OName(m, i, #ma_it), ma_TyL(mb_Get(O[0] - 1, mb_kType)), ma_bl[O[0] - 1]); xpt_Line(#ma_xt);
+            );
+            i += 1;
+        );
+        ma_Params(m); i = 0;
+        loop(MA_PN,
+            pr = ma_P(m, i);
+            pr[0] ? (
+                sprintf(#ma_xt, "    preset %d \"%s\"", i + 1, ma_PName(m, i, #ma_it));
+                k = 0;
+                loop(ma_np, L = ma_L(m, ma_pl[k]); ma_TgtOk(L) ? ( strcat(#ma_xt, " "); strcat(#ma_xt, ma_Num(ma_Val(L, pr[1 + k]), #ma_n1)); ); k += 1;);
+                xpt_Line(#ma_xt);
+            );
+            i += 1;
+        );
+        xpt_Line("End");
+        xpt_Line(");");
+        xpt_Line("var r = settings(mta);");
+        xpt_Line("mfree(mta);");
+        xpt_Ov ? (
+            sprintf(#ma_w, "ERR: 2435    Meta \"%s\" : export : the text is too long", #ma_t1); mSL_log(SysLogBox, #ma_w); mSL_ErrNote(2435, #ma_w);
+        ) : (
+            xpt_Who = 'mta'; xpt_Send(#ma_xf);
+            sprintf(#ma_w, "Meta \"%s\" : export : %s", #ma_t1, #ma_xf); mSL_log(SysLogBox, #ma_w);
+        );
+    );
+);
+
+// Each run of @gfx : the metas read in the settings taken ; the export written, or not
+/*
+    (2026-12-02, step 5) The MetaSurfaces of presets (see Espaces-MetaSurface : ms_IsMeta, ms_ownm, ms_mown) : each @gfx run
+    after ms_Frame, a view that drives a meta and sounds (fade-in, on) gives to each parameter of the meta the mean of its
+    positions in the presets of the points, weighted by their shares under the brush (ms_sh : the law of the Hyper Slider ;
+    the positions are in the scale of the parameter, geometric for a logarithmic setting : ma_Val ; rounded for an integer
+    one) ; the points whose preset is not defined do not count ; no share (the brush outside) : the values stay. The
+    fade-in (Attack) goes from the values the meta had at the start (ma_u0, captured when ms_mcap is set ; ma_ue the
+    envelope then) to those of the brush ; the fade-out and Off : the values stay where they are.
+*/
+ma_u0 = make_array(MS_NVM * MA_LN); ma_ue = make_array(MS_NVM); ma_acc = make_array(MA_LN);
+// the values of the meta of the entry e saved as a new preset (place : placed at the brush of the view v too)
+function ma_MsSave(v, e, place) local(m, fr, i)
+(
+    m = ms_MetaOf(e);
+    (!ms_IsMeta(e) || !ma_At(ma_M(m), 0)) ? (
+        sprintf(#ma_t2, "MetaSurface MS%d : its meta M%d is not defined", e + 1, m + 1); mSL_log(SysLogBox, #ma_t2);
+    ) : ((fr = ma_PFree(m)) < 0) ? (
+        sprintf(#ma_t2, "Meta M%d : no free preset (%d at most)", m + 1, MA_PN); mSL_log(SysLogBox, #ma_t2);
+    ) : (
+        memset(ma_P(m, fr), 0, MA_PW); ma_PSave(m, fr);
+        sprintf(#ma_t2, "Meta M%d : the preset %d saved", m + 1, fr + 1);
+        place ? (
+            ((i = ms_Add(e, fr + 1, ms_bx[v], ms_by[v])) >= 0) ? ( ms_VSet(v, ms_vSel, i); strcat(#ma_t2, ", placed at the brush"); ) :
+                strcat(#ma_t2, sprintf(#ma_t1, ", not placed (%d points at most)", MS_MAXC));
+        );
+        mSL_log(SysLogBox, #ma_t2);
+        prv_dirty = 1; prv_dirtyT = time_precise();
+    );
+);
+function ma_MsDrive() local(v, m, e, n, sh, i, c, pr, sw, p, u, w, L, np, f, u0)
+(
+    v = 0;
+    loop(MS_NVM,
+        e = ms_VGet(v, ms_vE);
+        ms_mreq[v] ? ( ma_MsSave(v, e, ms_mreq[v] === 2); ms_mreq[v] = 0; );
+        m = ms_ownm[v] - 1;
+        ((m >= 0) && ((ms_st[v] === 1) || (ms_st[v] === 2)) && ma_At(ma_M(m), 0)) ? (
+            np = ma_Params(m);
+            u0 = ma_u0 + v * MA_LN;
+            ms_mcap[v] ? (
+                p = 0; loop(np, u0[p] = ma_At(ma_L(m, ma_pl[p]), 6); p += 1;);
+                ma_ue[v] = (ms_st[v] === 1) ? min(0.99, ms_env[v]) : 0;
+                ms_mcap[v] = 0;
+            );
+            sh = ms_sh + v * MS_MAXC; n = ms_N(e);
+            memset(ma_acc, 0, MA_LN); sw = 0;
+            i = 0;
+            loop(n,
+                c = ms_Cv(e, i, 0); w = sh[i];
+                ((w > 0) && ms_PrOk(m, c)) ? (
+                    pr = ms_MaPr(m, c); sw += w;
+                    p = 0; loop(np, ma_acc[p] += w * pr[1 + p]; p += 1;);
+                );
+                i += 1;
+            );
+            (sw > 0.000001) ? (
+                // (the fade-in : from the values at the start, the envelope then counted from 0)
+                f = (ms_st[v] === 1) ? max(0, min(1, (ms_env[v] - ma_ue[v]) / (1 - ma_ue[v]))) : 1;
+                p = 0;
+                loop(np,
+                    u = ma_acc[p] / sw;
+                    u = u0[p] + f * (u - u0[p]);
+                    L = ma_L(m, ma_pl[p]);
+                    (abs(L[6] - u) > 0.000001) ? ma_SetParam(m, p, u);
+                    p += 1;
+                );
+            );
+        );
+        v += 1;
+    );
+);
+// The metas named by the settings of the MetaSurfaces (ms_mpn, ms_mpt) : found (the target of the entry), or an error after
+// 3 s (the metas of the same settings, read later, taken meanwhile)
+function ma_MsNames() local(e, m, f, n, i, c, k)
+(
+    e = 0;
+    loop(MS_NLIB,
+        (ms_mpt[e] > 0) ? (
+            f = -1; m = 0;
+            while ((f < 0) && (m < MA_N)) ( (ma_At(ma_M(m), 0) && ma_SameName(ma_M(m) + 32, ms_mpn + e * 32, 32)) ? (f = m); m += 1; );
+            (f >= 0) ? (
+                ms_mpt[e] = 0;
+                ms_SSet(e, ms_sProj, MS_PMETA + f + 1); ms_seq[e] += 1;
+                sprintf(#ma_t2, "MetaSurface MS%d : its target, the meta M%d \"%s\"", e + 1, f + 1, ma_Name(f, #ma_t1));
+                // its points : presets of the meta
+                n = ms_N(e); c = 0; i = 0; strcpy(#ma_t1, "");
+                loop(n, k = ms_Cv(e, i, 0); !ms_PrOk(f, k) ? ( c += 1; (c <= 12) ? strcat(#ma_t1, sprintf(#ma_ch, " %d", k)); ); i += 1;);
+                (c > 0) ? ( strcat(#ma_t2, " ; presets not defined :"); strcat(#ma_t2, #ma_t1); (c > 12) ? strcat(#ma_t2, " ..."); );
+                mSL_log(SysLogBox, #ma_t2);
+                ui_GFXdoNow |= 4;
+            ) : (time_precise() - ms_mpt[e] > 3) ? (
+                ms_mpt[e] = 0;
+                ms_ChName(ms_mpn + e * 32, 32, #ma_t1);
+                sprintf(#ma_t2, "ERR: 2437    MetaSurface MS%d : no meta named \"%s\"", e + 1, #ma_t1); mSL_log(SysLogBox, #ma_t2); mSL_ErrNote(2437, #ma_t2);
+            );
+        );
+        e += 1;
+    );
+);
+
+function ma_Frame() local(i, r)
+(
+    i = 0; loop(MTA_Q, mta_rdy[i] ? ( mta_rdy[i] = 0; ma_Take(i); ); i += 1;);
+    ma_MsNames(); ma_MsDrive(); // (2026-12-02, step 5 : the MetaSurfaces of presets)
+    ((r = xpt_PollFor('mta')) !== 0) ? mSL_log(SysLogBox, (r > 0) ? "Meta : the export is written" : "ERR: 2435    Meta : the export could not be written");
+);
+
+/*
+    The editors "Meta-Edit A" ... "D" : the pad (shared, its labels set before each drawing), 8 columns : line 0 the header (the
+    meta, its name, the preset, + Param, + Output, -, Actions, -), then one line per adjustable setting (its name, the
+    block, the setting, min, max, default, the value, Remove), then the line of the outputs
+*/
+MA_EL = 1 + MA_LN + 2; // (2026-12-01, step 4c : the line of the inputs)
+MA_ESIZ = MA_EL * 8;
+pad_EMA = make_jpad(ui_jpad_ty_act | ui_jpad_mk_labs | ui_jpad_mk_colors, MA_EL, 8, MA_ESIZ);
+ui_jpad_label(pad_EMA, "Meta-Edit", 0);
+pad_EMA_Labs = pad_EMA + pad_EMA[ui_jpad_labs];
+pad_EMA_Colrs = pad_EMA + pad_EMA[ui_jpad_clrs];
+i__k = 0; loop(MA_ESIZ, pad_EMA_Colrs[i__k] = Col_Inactive; pad_EMA_Labs[i__k] = ""; i__k += 1;);
+
+// the value of the cell c (a line : 3 min, 4 max, 5 default, 6 the value) of the meta m set to x
+function ma_ESet(m, c, x) local(r, j, L, k)
+(
+    r = floor(c / 8); k = c % 8; j = r - 1;
+    ((j >= 0) && (j < ma_NL(m))) ? (
+        L = ma_L(m, j);
+        ma_TgtOk(L) ? (
+            x = max(mb_lo, min(mb_hi, (mb_fl & 2) ? floor(x + 0.5) : x));
+            (k === 3) ? (L[3] = x; ma_Apply(m, j);) : (k === 4) ? (L[4] = x; ma_Apply(m, j);) : (k === 5) ? (L[5] = x) :
+            (k === 6) ? ( ma_Params(m); ma_SetParam(m, ma_pi[j], ma_Pos(L, x)); );
+        );
+        prv_dirty = 1; prv_dirtyT = time_precise();
+    );
+);
+// The drags of the pad (the rule Std : the cells min, max, default, the value of the lines) ; the flags of ui_jdrag
+function ma_EDrag(blockId, m, c) local(o, r, j, k, L, v)
+(
+    o = blockId + 0.5; r = floor(c / 8); k = c % 8; j = r - 1;
+    ((c >= 0) && (j >= 0) && (j < ma_NL(m)) && (k >= 3) && (k <= 6) && ma_TgtOk(L = ma_L(m, j))) ? (
+        v = (k === 6) ? ma_Val(L, L[6]) : L[k];
+        ui_jdrag_can_start() ? ui_jdrag_start(o, c, v, mb_lo, mb_hi, mb_px, mb_fl);
+        ui_jtype_can_start_std() ? ui_jtype_start(o, c, v, mb_lo, mb_hi, mb_SName(L[2]));
+    );
+    r = ui_jdrag(o);
+    (r & 1) ? ma_ESet(m, ui_jdrag_cell, ui_jdrag_v);
+    ui_jtype(o) ? ma_ESet(m, ui_jtype_cell, ui_jtype_v);
+    r;
+);
+
+// (2026-12-01, step 4c) The menu of the target setting of the input I (the settings of its block ; A, B for a Math, trig for
+// a Random) : the setting (-1 A, -2 B, -3 trig), or -9
+function ma_InSetMenu(I) local(t, c, k, n, m)
+(
+    t = mb_Get(I[1] - 1, mb_kType);
+    strcpy(#ma_mnu, "#The setting of the block driven by the input"); n = 0; c = 8;
+    loop(8, ((k = mb_ValK(t, c)) >= 0) ? (sprintf(#ma_it, "|%s%s", (k === I[2]) ? "!" : "", mb_SName(k)); strcat(#ma_mnu, #ma_it); ma_pl[n] = k; n += 1;); c += 1;);
+    (t === mb_TyMath) ? ( sprintf(#ma_it, "|%sA|%sB", (I[2] === -1) ? "!" : "", (I[2] === -2) ? "!" : ""); strcat(#ma_mnu, #ma_it); ma_pl[n] = -1; ma_pl[n + 1] = -2; n += 2; );
+    (t === mb_TyRandom) ? ( sprintf(#ma_it, "|%strig", (I[2] === -3) ? "!" : ""); strcat(#ma_mnu, #ma_it); ma_pl[n] = -3; n += 1; );
+    (n === 0) ? strcat(#ma_mnu, "|#(choose the block first)");
+    gfx_x = mouse_x; gfx_y = mouse_y;
+    m = gfx_showmenu(#ma_mnu); uix_menu_end(m > 0);
+    ((m >= 2) && (m < 2 + n)) ? ma_pl[m - 2] : -9;
+);
+// The cell of the definition of the input i of the meta m : left, rename ; right, the menu (rename, the block, the setting,
+// the depth, the law, remove)
+function ma_InDefCell(m, i, rc) local(inp, x, s, k, a)
+(
+    inp = ma_I(m, i);
+    !rc ? ma_Prompt(5, m, i, "The name of the input") : (
+        a = inp[4];
+        sprintf(#ma_mnu, "#The input %s|Rename|The block driven ...|The setting driven ...|>Depth (%g)|", ma_IName(m, i, #ma_t1), inp[3]);
+        k = 0; loop(pmi_DCnt, pmi_Nth(pmi_DList, k, #ma_t2); sprintf(#ma_it, "%s%s%s", (k > 0) ? "|" : "", (k === pmi_DCnt - 1) ? "<" : "", #ma_t2); strcat(#ma_mnu, #ma_it); k += 1;);
+        sprintf(#ma_it, "|>Law|%sDefault|%sAdd|%sScale|%sOctaves|<%sDecibels||Remove the input", (a === 0) ? "!" : "", (a === 1) ? "!" : "",
+            (a === 2) ? "!" : "", (a === 3) ? "!" : "", (a === 4) ? "!" : "");
+        strcat(#ma_mnu, #ma_it);
+        gfx_x = mouse_x; gfx_y = mouse_y;
+        x = gfx_showmenu(#ma_mnu); uix_menu_end(x > 0);
+        // (the items : 1 the title, 2 Rename, 3 the block, 4 the setting, 5 ... the depths, then the 5 laws, Remove)
+        (x === 2) ? ma_Prompt(5, m, i, "The name of the input") :
+        (x === 3) ? (
+            ((s = mb_BlockMenu("#The block driven by the input", inp[1] - 1, 0)) >= 0) ? (
+                ma_InFree(m, i); inp[1] = s + 1;
+                k = mb_Get(s, mb_kType);
+                !(((inp[2] >= 0) && mb_ValKOk(k, inp[2])) || ((inp[2] === -3) && (k === mb_TyRandom)) || ((inp[2] >= -2) && (inp[2] < 0) && (k === mb_TyMath))) ? (inp[2] = mb_ValK(k, 8));
+                ma_InApply(m, i);
+            );
+        ) :
+        (x === 4) ? ( ((inp[1] >= 1) && ((k = ma_InSetMenu(inp)) !== -9)) ? ( ma_InFree(m, i); inp[2] = k; ma_InApply(m, i); ); ) :
+        ((x >= 5) && (x < 5 + pmi_DCnt)) ? ( pmi_Nth(pmi_DList, x - 5, #ma_t2); inp[3] = ui_parsenumber(#ma_t2, inp[3]); ma_InApply(m, i); ) :
+        ((x >= 5 + pmi_DCnt) && (x < 10 + pmi_DCnt)) ? ( inp[4] = x - 5 - pmi_DCnt; ma_InApply(m, i); ) :
+        (x === 10 + pmi_DCnt) ? (
+            ma_InFree(m, i);
+            (i < MA_IN - 1) ? memcpy(inp, inp + MA_IW, (MA_IN - 1 - i) * MA_IW);
+            memset(ma_I(m, MA_IN - 1), 0, MA_IW);
+        );
+    );
+);
+// The cell of the source of the input i of the meta m : left, the next block with a type (Shift : the previous one) ; right,
+// the menu (none, the blocks) ; Cmd + Shift + left : none
+function ma_InSrcCell(m, i, ev) local(inp, s, k, sh)
+(
+    inp = ma_I(m, i); sh = mouse_cap & 8;
+    ui_jreset_std(ev) ? (inp[5] = 0) :
+    (ev & ui_jpad_ev_rmc) ? (
+        ((s = mb_BlockMenu("#The source of the input (outside the meta)", inp[5] - 1, 1)) !== -1) ? (inp[5] = (s === -2) ? 0 : s + 1);
+    ) : !(mouse_cap & 4) ? (
+        s = inp[5] - 1; k = 0;
+        while (k < MB_N) ( s = (s + (sh ? MB_N - 1 : 1) + MB_N) % MB_N; (mb_Get(s, mb_kType) > 0) ? (k = MB_N) : (k += 1); );
+        (mb_Get(s, mb_kType) > 0) ? (inp[5] = s + 1);
+    );
+    ma_InApply(m, i);
+);
+// The label of the source of the input inp into dst
+function ma_InSrcLab(I, dst)
+(
+    (I[5] >= 1) ? ( pmi_OutLab(I[5] - 1, #ma_t3) ? sprintf(dst, "< %s", #ma_t3) : sprintf(dst, "< B%d %s", I[5], mb_TyName(mb_Get(I[5] - 1, mb_kType))); ) :
+    strcpy(dst, "< none");
+    dst;
+);
+
+// (2026-12-01, step 4c) The block g shown by a module Meta-Block of the tab (the first one), else by a module "Meta-Block A"
+// added to the current pane (as ms_OpenCurves)
+function ma_OpenBlock(g) local(f, i, j, bd)
+(
+    f = -1; i = 0;
+    loop(studDispPCnt,
+        bd = dcbBlocksAll + (TabIdt * dcbPannelsMax + i) * dcbWSize;
+        j = 0; loop(dcbMSize, ((f < 0) && (bd[j] >= blockMB0) && (bd[j] < blockMB0 + MB_NV)) ? (f = bd[j] - blockMB0); j += 1;);
+        i += 1;
+    );
+    (f < 0) ? (
+        bd = dcbBlocksAll + PanIdt * dcbWSize;
+        j = 0; while ((j < dcbMSize - 1) && (bd[j] != 0)) (j += 1);
+        (bd[j] == 0) ? (bd[j] = blockMB0; bd[j + 1] = 0;);
+        f = 0;
+    );
+    mb_vB[f] = g;
+    ui_GFXdoNow |= 4;
+);
+
+// (2026-12-01, step 4c) The graph of the meta m in x, y, w, h (screen pixels) : its blocks in columns (a block after the
+// blocks it reads), the links (their setting near the arrival), the inputs of the meta coming from the left ; the outputs
+// framed in orange ; a clic on a block : it is shown in a module Meta-Block (ma_OpenBlock)
+function ma_Graph(m, x, y, w, h) local(g, k, p, b, t, src, pass, nc, nr, cnt, bw, bh, lt, tr, x1, y1, x2, y2, tw, th, n, inp, i, O, hit)
+(
+    ma_Mark(m);
+    g = 0; loop(MB_N, ma_col[g] = 0; g += 1;);
+    pass = 0;
+    loop(8,
+        g = 0;
+        loop(MB_N,
+            ma_bm[g] ? (
+                b = mb_B(g); t = b[0];
+                k = 0; loop(MB_NI, p = b + MB_IN0 + 4 * k; ((p[0] > 0) && ((src = p[1]) >= 1) && ma_bm[src - 1]) ? ma_col[g] = max(ma_col[g], min(7, ma_col[src - 1] + 1)); k += 1;);
+                ((t === mb_TyRandom) && ((src = b[mb_kTrig]) >= 1) && ma_bm[src - 1]) ? ma_col[g] = max(ma_col[g], min(7, ma_col[src - 1] + 1));
+                (t === mb_TyMath) ? (
+                    (((src = b[mb_kA]) >= 1) && ma_bm[src - 1]) ? ma_col[g] = max(ma_col[g], min(7, ma_col[src - 1] + 1));
+                    (((src = b[mb_kB]) >= 1) && ma_bm[src - 1]) ? ma_col[g] = max(ma_col[g], min(7, ma_col[src - 1] + 1));
+                );
+            );
+            g += 1;
+        );
+    );
+    nc = 1; nr = 1;
+    memset(ma_row, 0, MB_N); memset(ma_pl, 0, MA_LN);
+    g = 0; loop(MB_N, ma_bm[g] ? ( nc = max(nc, ma_col[g] + 1); ma_row[g] = ma_pl[ma_col[g]]; ma_pl[ma_col[g]] += 1; nr = max(nr, ma_pl[ma_col[g]]); ); g += 1;);
+    uix_jbg_color(); lt = (0.299 * uix_jbg_r + 0.587 * uix_jbg_g + 0.114 * uix_jbg_b) > 0.5; tr = lt ? 0.12 : 0.9;
+    gfx_set(lt ? 0 : 1, lt ? 0 : 1, lt ? 0 : 1, 0.04); gfx_rect(x, y, w, h);
+    gfx_set(tr, tr, tr, 0.3); gfx_rect(x, y, w, h, 0);
+    ui_font(); gfx_measurestr("Ag", tw, th);
+    cnt = 0; g = 0; loop(MB_N, ma_bm[g] ? (cnt += 1); g += 1;);
+    (cnt === 0) ? (
+        gfx_set(tr, tr, tr, 0.7); gfx_x = x + 6; gfx_y = y + 4; gfx_drawstr("No block : the lines, the outputs, the inputs name them");
+    ) : (
+        bw = max(40, min(w / nc * 0.62, 12 * tw)); bh = max(th + 6, min(h / nr * 0.6, 2 * th + 10));
+        g = 0;
+        loop(MB_N,
+            ma_bm[g] ? ( ma_gx[g] = x + 24 + (ma_col[g] + 0.5) * (w - 24) / nc; ma_gy[g] = y + (ma_row[g] + 0.5) * h / nr; );
+            g += 1;
+        );
+        // the links
+        g = 0;
+        loop(MB_N,
+            ma_bm[g] ? (
+                b = mb_B(g); t = b[0];
+                k = 0;
+                loop(MB_NI + 3,
+                    src = (k < MB_NI) ? ((b[MB_IN0 + 4 * k] > 0) ? b[MB_IN0 + 4 * k + 1] : 0) :
+                          (k === MB_NI) ? ((t === mb_TyRandom) ? b[mb_kTrig] : 0) : (t === mb_TyMath) ? b[(k === MB_NI + 1) ? mb_kA : mb_kB] : 0;
+                    ((src >= 1) && ma_bm[src - 1]) ? (
+                        x1 = ma_gx[src - 1] + bw / 2; y1 = ma_gy[src - 1]; x2 = ma_gx[g] - bw / 2; y2 = ma_gy[g] + (k - 3) * 3;
+                        lt ? gfx_set(0.2, 0.4, 0.8, 0.8) : gfx_set(0.5, 0.75, 1, 0.8);
+                        gfx_line(x1, y1, x2, y2, 1);
+                        gfx_line(x2, y2, x2 - 6, y2 - 4, 1); gfx_line(x2, y2, x2 - 6, y2 + 4, 1);
+                    );
+                    k += 1;
+                );
+            );
+            g += 1;
+        );
+        // the inputs of the meta, from the left
+        n = ma_NIn(m); i = 0;
+        loop(n,
+            inp = ma_I(m, i); g = inp[1] - 1;
+            ((g >= 0) && ma_bm[g]) ? (
+                x2 = ma_gx[g] - bw / 2; y2 = ma_gy[g] - bh / 2 + 4 + i * 3;
+                lt ? gfx_set(0.6, 0.2, 0.6, 0.85) : gfx_set(1, 0.55, 1, 0.85);
+                gfx_line(x + 2, y2, x2, y2, 1);
+                gfx_x = x + 4; gfx_y = y2 - th - 1; gfx_drawstr(ma_IName(m, i, #ma_t2));
+            );
+            i += 1;
+        );
+        // the blocks
+        g = 0;
+        loop(MB_N,
+            ma_bm[g] ? (
+                x1 = ma_gx[g] - bw / 2; y1 = ma_gy[g] - bh / 2;
+                gfx_set(lt ? 1 : 0.15, lt ? 1 : 0.15, lt ? 1 : 0.15, 0.9); gfx_rect(x1, y1, bw, bh);
+                hit = 0; O = 0; i = 0; loop(ma_NO(m), (ma_At(ma_O(m, i), 0) === g + 1) ? (hit = 1); i += 1;);
+                hit ? (lt ? gfx_set(0.85, 0.33, 0, 1) : gfx_set(1, 0.6, 0.15, 1)) : gfx_set(tr, tr, tr, 0.6);
+                gfx_rect(x1, y1, bw, bh, 0); hit ? gfx_rect(x1 + 1, y1 + 1, bw - 2, bh - 2, 0);
+                gfx_set(tr, tr, tr, 0.95);
+                sprintf(#ma_t2, "B%d %s", g + 1, mb_TyName(mb_Get(g, mb_kType)));
+                gfx_x = x1 + 4; gfx_y = y1 + 3; gfx_drawstr(#ma_t2);
+                (pmi_OutLab(g, #ma_t3) && (bh >= 2 * th + 6)) ? ( gfx_x = x1 + 4; gfx_y = y1 + 3 + th; gfx_drawstr(#ma_t3); );
+            );
+            g += 1;
+        );
+        // a clic on a block
+        ui_mouse_down(1) ? (
+            g = 0; hit = -1;
+            loop(MB_N, (ma_bm[g] && (abs(mouse_x - ma_gx[g]) <= bw / 2) && (abs(mouse_y - ma_gy[g]) <= bh / 2)) ? (hit = g); g += 1;);
+            (hit >= 0) ? ma_OpenBlock(hit);
+        );
+    );
+);
+
+// A clic on the cell c of the editor v (ev : the event of the pad)
+function ma_ECell(v, c, ev) local(m, hd, rc, sh, r, k, j, n, L, s, x, t, i, O)
+(
+    m = ma_eV[v]; hd = ma_M(m);
+    rc = ev & ui_jpad_ev_rmc; sh = mouse_cap & 8;
+    r = floor(c / 8); k = c % 8; n = ma_NL(m);
+    (r === 0) ? (
+        (k === 0) ? (
+            rc ? ( ((x = ma_MetaMenu("#The meta edited", m)) >= 0) ? ma_eV[v] = x; ) : (ma_eV[v] = (m + (sh ? MA_N - 1 : 1)) % MA_N);
+        ) :
+        (k === 1) ? ma_Prompt(1, m, 0, "The name of the meta-algorithm") :
+        (k === 2) ? (
+            rc ? ma_PresetMenu(m) : ( ((x = ma_PNext(m, hd[1] - 1, sh ? -1 : 1)) >= 0) ? ma_PLoad(m, x); );
+        ) :
+        (k === 3) ? ma_AddLine(m) :
+        (k === 4) ? ( ((i = ma_NO(m)) < MA_ON) ? (O = ma_O(m, i); memset(O, 0, MA_OW); sprintf(#ma_t2, "out%d", i + 1); ma_SetName(O + 4, 16, #ma_t2); O[0] = 0; O[1] = 1; hd[0] = 1;); ) :
+        (k === 5) ? (
+            // (2026-12-01, step 4c) a new input of the meta (its block, its setting, its source : its cells)
+            ((i = ma_NIn(m)) < MA_IN) ? (O = ma_I(m, i); memset(O, 0, MA_IW); O[0] = 1; O[3] = 1; O[6] = -1;
+                sprintf(#ma_t2, "in%d", i + 1); ma_SetName(O + 8, 16, #ma_t2); hd[0] = 1;);
+        ) :
+        (k === 6) ? (
+            sprintf(#ma_mnu, "#Actions (M%d)|%sGraph of the meta|>Duplicate into", m + 1, ma_eG[v] ? "!" : "");
+            i = 0; loop(MA_N, sprintf(#ma_it, "|%s%sM%d  %s", (i === MA_N - 1) ? "<" : "", (i === m) ? "#" : "", i + 1,
+                ma_At(ma_M(i), 0) ? ma_Name(i, #ma_t1) : "(empty)"); strcat(#ma_mnu, #ma_it); i += 1;);
+            strcat(#ma_mnu, "||Export (.mSL)||Clear the meta");
+            gfx_x = mouse_x; gfx_y = mouse_y;
+            x = gfx_showmenu(#ma_mnu); uix_menu_end(x > 0);
+            (x === 2) ? (ma_eG[v] = !ma_eG[v]) :
+            ((x >= 3) && (x < 3 + MA_N) && (x - 3 !== m)) ? memcpy(ma_M(x - 3), hd, MA_S) :
+            (x === 3 + MA_N) ? ma_Export(m) :
+            (x === 4 + MA_N) ? memset(hd, 0, MA_S);
+        );
+    ) :
+    ((r >= 1) && (r <= n)) ? (
+        j = r - 1; L = ma_L(m, j);
+        (k === 0) ? (
+            rc ? (
+                // the name : rename the parameter, join another parameter (its name), move, remove
+                ma_Params(m);
+                strcpy(#ma_mnu, "#The parameter|Rename (all its lines)|>The same parameter as");
+                i = 0; loop(ma_np, sprintf(#ma_it, "|%s%s", (i === ma_np - 1) ? "<" : "", ma_LName(m, ma_pl[i], #ma_t1)); strcat(#ma_mnu, #ma_it); i += 1;);
+                strcat(#ma_mnu, "||Move up|Move down|Remove the line");
+                gfx_x = mouse_x; gfx_y = mouse_y;
+                x = gfx_showmenu(#ma_mnu); uix_menu_end(x > 0);
+                (x === 2) ? ma_Prompt(2, m, j, "The name of the parameter (its lines : the same name)") :
+                ((x >= 3) && (x < 3 + ma_np)) ? ( memcpy(L + 8, ma_L(m, ma_pl[x - 3]) + 8, 24); L[6] = ma_At(ma_L(m, ma_pl[x - 3]), 6); ma_Apply(m, j); ) :
+                ((x === 3 + ma_np) && (j > 0)) ? ( memcpy(ma_tmp, L - MA_LW, MA_LW); memcpy(L - MA_LW, L, MA_LW); memcpy(L, ma_tmp, MA_LW); ) :
+                ((x === 4 + ma_np) && (j < n - 1)) ? ( memcpy(ma_tmp, L + MA_LW, MA_LW); memcpy(L + MA_LW, L, MA_LW); memcpy(L, ma_tmp, MA_LW); ) :
+                (x === 5 + ma_np) ? ma_DelLine(m, j);
+            ) : ma_Prompt(2, m, j, "The name of the parameter (its lines : the same name)");
+        ) :
+        (k === 1) ? (
+            // the block : left, the next one with a type (Shift : the previous one) ; right, the menu
+            rc ? ( ((x = mb_BlockMenu("#The block driven", L[1] - 1, 0)) >= 0) ? (s = x) : (s = -1); ) : (
+                s = L[1] - 1; i = 0;
+                while (i < MB_N) ( s = (s + (sh ? MB_N - 1 : 1) + MB_N) % MB_N; (mb_Get(s, mb_kType) > 0) ? (i = MB_N) : (i += 1); );
+                (mb_Get(s, mb_kType) <= 0) ? (s = -1);
+            );
+            (s >= 0) ? (
+                t = mb_Get(s, mb_kType);
+                ma_SetTgt(m, j, s, mb_ValKOk(t, L[2]) ? L[2] : mb_ValK(t, 8));
+            );
+        ) :
+        (k === 2) ? (
+            ((L[1] >= 1) && ((t = mb_Get(L[1] - 1, mb_kType)) > 0)) ? (
+                rc ? (x = ma_SetMenu(t, L[2])) : (
+                    // the next setting of the type (Shift : the previous one)
+                    i = 8; x = -1; s = 15;
+                    loop(8, (mb_ValK(t, i) === L[2]) ? (s = i); i += 1;);
+                    i = 0;
+                    while ((x < 0) && (i < 8)) ( s = 8 + ((s - 8 + (sh ? 7 : 1)) % 8); x = mb_ValK(t, s); i += 1; );
+                );
+                (x >= 0) ? ma_SetTgt(m, j, L[1] - 1, x);
+            );
+        ) :
+        ((k >= 3) && (k <= 6)) ? (
+            // the cells of values (the rule Std : the drags, a value typed : ma_EDrag) : Cmd + Shift + left, the default ;
+            // right, a menu (the range of the setting, its default) ; 6 (the value) : left, the default of the line
+            ma_TgtOk(L) ? (
+                (rc && ui_jtype_recent()) ? 0 :
+                ui_jreset_std(ev) ? (
+                    (k === 3) ? (L[3] = mb_lo) : (k === 4) ? (L[4] = mb_hi) : (k === 5) ? (L[5] = mb_def) :
+                    ( ma_Params(m); ma_SetParam(m, ma_pi[j], ma_Pos(L, L[5])); );
+                    ma_Apply(m, j);
+                ) :
+                rc ? (
+                    !(mouse_cap & 4) ? (
+                        sprintf(#ma_mnu, "#%s|The whole range (%.3g ... %.3g)|The default of the line (%.3g)|The current value of the block", mb_SName(L[2]), mb_lo, mb_hi, L[5]);
+                        gfx_x = mouse_x; gfx_y = mouse_y;
+                        x = gfx_showmenu(#ma_mnu); uix_menu_end(x > 0);
+                        (x === 2) ? ( (k === 3) ? (L[3] = mb_lo) : (k === 4) ? (L[4] = mb_hi) : (L[3] = mb_lo; L[4] = mb_hi;); ma_Apply(m, j); ) :
+                        (x === 3) ? ( (k === 5) ? 0 : (ma_Params(m); ma_SetParam(m, ma_pi[j], ma_Pos(L, L[5])););) :
+                        (x === 4) ? ( (k === 5) ? (L[5] = ma_At(mb_B(L[1] - 1), L[2])) : 0; );
+                    );
+                ) :
+                ((k === 6) && !(mouse_cap & 4) && !sh) ? ( ma_Params(m); ma_SetParam(m, ma_pi[j], ma_Pos(L, L[5])); );
+            );
+        ) :
+        (k === 7) ? (
+            gfx_x = mouse_x; gfx_y = mouse_y;
+            x = gfx_showmenu("#This line|Remove it"); uix_menu_end(x > 0);
+            (x === 2) ? ma_DelLine(m, j);
+        );
+    ) :
+    (r === n + 1) ? (
+        // (2026-12-01, step 4c) the inputs : two cells each (its definition, its source)
+        ((i = k >> 1) < ma_NIn(m)) ? ( (k & 1) ? ma_InSrcCell(m, i, ev) : ma_InDefCell(m, i, rc); );
+    ) :
+    (r === n + 2) ? (
+        // the outputs : right, the menu (the block, rename, remove) ; left, the next block with a type
+        ((i = k) < ma_NO(m)) ? (
+            O = ma_O(m, i);
+            rc ? (
+                sprintf(#ma_mnu, "#The output %s|The block ...|Rename|Remove", ma_OName(m, i, #ma_t1));
+                gfx_x = mouse_x; gfx_y = mouse_y;
+                x = gfx_showmenu(#ma_mnu); uix_menu_end(x > 0);
+                (x === 2) ? ( ((s = mb_BlockMenu("#The block of the output", O[0] - 1, 0)) >= 0) ? O[0] = s + 1; ) :
+                (x === 3) ? ma_Prompt(3, m, i, "The name of the output") :
+                (x === 4) ? ( (i < MA_ON - 1) ? memcpy(O, O + MA_OW, (MA_ON - 1 - i) * MA_OW); memset(ma_O(m, MA_ON - 1), 0, MA_OW); );
+            ) : (
+                s = max(0, O[0] - 1); i = 0;
+                while (i < MB_N) ( s = (s + (sh ? MB_N - 1 : 1) + MB_N) % MB_N; (mb_Get(s, mb_kType) > 0) ? (i = MB_N) : (i += 1); );
+                (mb_Get(s, mb_kType) > 0) ? (O[0] = s + 1);
+            );
+        );
+    );
+    prv_dirty = 1; prv_dirtyT = time_precise();
+    ui_GFXdoNow |= 4;
+);
+
+// The module "Meta-Edit A" ... "D" (v : 0 ... 3)
+function show_EMA_Pad(blockId, v) local(m, hd, n, no, ni, nl, h1, hg, hneed, zzmi, zz, c, dr, j, L, b, i, O, rl, p, inp)
+(
+    ma_Prompted();
+    m = ma_eV[v] = max(0, min(MA_N - 1, ma_eV[v]|0)); hd = ma_M(m);
+    n = ma_NL(m); no = ma_NO(m); ni = ma_NIn(m); nl = n + 3;
+    h1 = uix_jpadHeight(nl);
+    // (2026-12-01, step 4c) the graph of the meta on demand (Actions) : the height of the module (the line under it dragged)
+    hg = ma_eG[v] ? ui_jheight(blockId, h1 + ui_jd_ctgr + 8 + 180, h1 + ui_jd_ctgr + 8 + 60, ui_height()) - h1 - ui_jd_ctgr - 8 : 0;
+    hneed = h1 + ui_jd_ctgr + 8 + hg;
+    (ui_height() >= hneed) ? (
+        ui_split_top(hneed);
+            zzmi = ui_hover();
+            keepBlockInfos(blockId);
+            zzmi ? (ui_push(); ui_color(Col_Frame); ui_border(); ui_pop(););
+            sprintf(#ma_ttl, "Meta-Edit %c", 'A' + v);
+            control_group(#ma_ttl);
+            ui_pad(0, ui_cg_pad_top, 0, ui_cg_pad_bottom);
+            hg ? ui_split_top(h1 + 4) : ui_push(); // (the graph below the pad)
+            ui_pad(1, 2, 2, 2);
+            mSL_setStrArray(pad_EMA_Labs, MA_ESIZ);
+            ma_Params(m);
+            // the header
+            sprintf(pad_EMA_Labs[0], "Meta M%d", m + 1);
+            hd[0] ? (ma_Name(m, #ma_t1); (strlen(#ma_t1) > 0) ? strcpy(pad_EMA_Labs[1], #ma_t1) : strcpy(pad_EMA_Labs[1], "(no name)");) :
+                strcpy(pad_EMA_Labs[1], "(empty : name it)");
+            (hd[1] > 0) ? sprintf(pad_EMA_Labs[2], "Preset %d %s", hd[1], ma_PName(m, hd[1] - 1, #ma_t1)) : strcpy(pad_EMA_Labs[2], "Preset : none");
+            strcpy(pad_EMA_Labs[3], (n < MA_LN) ? "+ Param" : "");
+            strcpy(pad_EMA_Labs[4], (no < MA_ON) ? "+ Output" : "");
+            strcpy(pad_EMA_Labs[5], (ni < MA_IN) ? "+ Input" : "");
+            strcpy(pad_EMA_Labs[6], "Actions");
+            pad_EMA_Colrs[0] = Col_P1; pad_EMA_Colrs[1] = hd[0] ? Col_P2 : Col_P1; pad_EMA_Colrs[2] = (hd[1] > 0) ? Col_P2 : Col_P1;
+            pad_EMA_Colrs[3] = pad_EMA_Colrs[4] = Col_InfoA; pad_EMA_Colrs[5] = Col_InfoA; pad_EMA_Colrs[6] = Col_InfoA; pad_EMA_Colrs[7] = Col_Inactive;
+            sprintf(pad_EMA_Labs[7], "%d param%s", ma_np, (ma_np > 1) ? "s" : "");
+            pad_EMA_Colrs[7] = Col_InfoA;
+            ui_jpad_roles_set(pad_EMA, 0, "nccaaaai");
+            // the lines
+            j = 0;
+            loop(n,
+                L = ma_L(m, j); c = 8 * (j + 1);
+                ma_LName(m, j, #ma_t1); sprintf(pad_EMA_Labs[c], "%d: %s", ma_pi[j] + 1, #ma_t1);
+                ((L[1] >= 1) && (L[1] <= MB_N)) ? sprintf(pad_EMA_Labs[c + 1], "B%d %s", L[1], mb_TyName(mb_Get(L[1] - 1, mb_kType))) :
+                    strcpy(pad_EMA_Labs[c + 1], "Block : none");
+                ma_TgtOk(L) ? (
+                    strcpy(pad_EMA_Labs[c + 2], mb_SName(L[2]));
+                    sprintf(pad_EMA_Labs[c + 3], "min %.3g", L[3]); sprintf(pad_EMA_Labs[c + 4], "max %.3g", L[4]);
+                    sprintf(pad_EMA_Labs[c + 5], "def %.3g", L[5]);
+                    b = mb_B(L[1] - 1); sprintf(pad_EMA_Labs[c + 6], "= %.3g", b[L[2]]);
+                ) : (
+                    strcpy(pad_EMA_Labs[c + 2], (L[1] >= 1) ? "Setting : none" : "");
+                    strcpy(pad_EMA_Labs[c + 3], ""); strcpy(pad_EMA_Labs[c + 4], ""); strcpy(pad_EMA_Labs[c + 5], ""); strcpy(pad_EMA_Labs[c + 6], "");
+                );
+                strcpy(pad_EMA_Labs[c + 7], "Remove");
+                i = 0; loop(7, pad_EMA_Colrs[c + i] = (strlen(pad_EMA_Labs[c + i]) > 0) ? Col_P1 : Col_Inactive; i += 1;);
+                pad_EMA_Colrs[c] = Col_P2; pad_EMA_Colrs[c + 6] = ma_TgtOk(L) ? Color_Limegreen : Col_Inactive; pad_EMA_Colrs[c + 7] = Col_P6;
+                ui_jpad_roles_set(pad_EMA, c, "occvvvvd");
+                j += 1;
+            );
+            // (2026-12-01, step 4c) the inputs : the definition (name > block setting), the source
+            c = 8 * (n + 1);
+            i = 0;
+            loop(4,
+                (i < ni) ? (
+                    inp = ma_I(m, i); ma_IName(m, i, #ma_t1);
+                    ((inp[1] >= 1) && (mb_Get(inp[1] - 1, mb_kType) > 0)) ? sprintf(pad_EMA_Labs[c + 2 * i], "%s > B%d %s", #ma_t1, inp[1], ma_InTgt(inp)) :
+                        sprintf(pad_EMA_Labs[c + 2 * i], "%s > none", #ma_t1);
+                    ma_InSrcLab(inp, pad_EMA_Labs[c + 2 * i + 1]);
+                    pad_EMA_Colrs[c + 2 * i] = (inp[1] >= 1) ? Col_P2 : Col_P6; pad_EMA_Colrs[c + 2 * i + 1] = (inp[5] >= 1) ? Color_Limegreen : Col_P1;
+                ) : (
+                    strcpy(pad_EMA_Labs[c + 2 * i], (i === 0) ? "Inputs : none" : ""); strcpy(pad_EMA_Labs[c + 2 * i + 1], "");
+                    pad_EMA_Colrs[c + 2 * i] = pad_EMA_Colrs[c + 2 * i + 1] = Col_Inactive;
+                );
+                i += 1;
+            );
+            ui_jpad_roles_set(pad_EMA, c, "cccccccc");
+            // the outputs
+            c = 8 * (n + 2);
+            i = 0;
+            loop(8,
+                (i < no) ? (
+                    O = ma_O(m, i); ma_OName(m, i, #ma_t1);
+                    (O[0] >= 1) ? sprintf(pad_EMA_Labs[c + i], "%s < B%d", #ma_t1, O[0]) : sprintf(pad_EMA_Labs[c + i], "%s < none", #ma_t1);
+                    pad_EMA_Colrs[c + i] = (O[0] >= 1) ? Col_P2 : Col_P6;
+                ) : (
+                    strcpy(pad_EMA_Labs[c + i], (i === 0) ? "Outputs : none" : ""); pad_EMA_Colrs[c + i] = Col_Inactive;
+                );
+                i += 1;
+            );
+            ui_jpad_roles_set(pad_EMA, c, "cccccccc");
+            d3_Pad_Modes(pad_EMA, pad_EMA_Labs, pad_EMA_Colrs, 8 * nl);
+            zz = control_jpad(pad_EMA, nl, 8, 0);
+            c = ui_jpad_cell_at();
+            dr = ma_EDrag(blockId, m, c);
+            (zz > 0) ? (
+                ui_GFXdoNow |= 4;
+                ((zz & (ui_jpad_ev_lmc | ui_jpad_ev_rmc)) && !((zz & ui_jpad_ev_lmc) && (dr & 2))) ? ma_ECell(v, pad_EMA[ui_jpad_last] - 1, zz);
+            );
+            uix_janim = 1; // (the values of the blocks move)
+            ui_pop();
+            // (2026-12-01, step 4c) the graph
+            hg ? (
+                ui_pad(2, 2, 2, 2);
+                ma_Graph(m, ui_left_retina(), ui_top_retina(), ui_width_retina(), ui_height_retina());
+            );
+        ui_pop();
+    );
+);
+
+/*
+    The user modules "Meta-Set A" ... "D" : a pad of one line (the meta, the preset, Save, Save as new, Rename, Delete, Edit,
+    the count of parameters), then one fader per parameter (its position ; the label : its name and the value of its
+    first target ; right clic : its default)
+*/
+pad_MAU = make_jpad(ui_jpad_ty_act | ui_jpad_mk_labs | ui_jpad_mk_colors, 2, 8, 16); // (2026-12-01, step 4c : line 2, the inputs)
+ui_jpad_label(pad_MAU, "Meta-Set", 0);
+pad_MAU_Labs = pad_MAU + pad_MAU[ui_jpad_labs];
+pad_MAU_Colrs = pad_MAU + pad_MAU[ui_jpad_clrs];
+i__k = 0; loop(16, pad_MAU_Colrs[i__k] = Col_Inactive; pad_MAU_Labs[i__k] = ""; i__k += 1;);
+
+function ma_UCell(v, c, ev) local(m, hd, rc, sh, x, fr, cur)
+(
+    m = ma_uV[v]; hd = ma_M(m); cur = hd[1] - 1;
+    rc = ev & ui_jpad_ev_rmc; sh = mouse_cap & 8;
+    (c === 0) ? (
+        rc ? ( ((x = ma_MetaMenu("#The meta commanded", m)) >= 0) ? ma_uV[v] = x; ) : (
+            // the next meta defined (Shift : the previous one)
+            x = m; fr = 0;
+            while (fr < MA_N) ( x = (x + (sh ? MA_N - 1 : 1)) % MA_N; ma_At(ma_M(x), 0) ? (fr = MA_N) : (fr += 1); );
+            ma_At(ma_M(x), 0) ? ma_uV[v] = x;
+        );
+    ) :
+    (c === 1) ? ( rc ? ma_PresetMenu(m) : ( ((x = ma_PNext(m, cur, sh ? -1 : 1)) >= 0) ? ma_PLoad(m, x); ); ) :
+    (c === 2) ? ( (cur >= 0) ? ma_PSave(m, cur) : ( ((fr = ma_PFree(m)) >= 0) ? (memset(ma_P(m, fr), 0, MA_PW); ma_PSave(m, fr)); ); ) :
+    (c === 3) ? ( ((fr = ma_PFree(m)) >= 0) ? (memset(ma_P(m, fr), 0, MA_PW); ma_PSave(m, fr)); ) :
+    (c === 4) ? ( (cur >= 0) ? ma_Prompt(4, m, cur, "The name of the preset"); ) :
+    (c === 5) ? (
+        (cur >= 0) ? (
+            gfx_x = mouse_x; gfx_y = mouse_y;
+            x = gfx_showmenu("#The preset|Delete it"); uix_menu_end(x > 0);
+            (x === 2) ? ( memset(ma_P(m, cur), 0, MA_PW); hd[1] = 0; );
+        );
+    ) :
+    (c === 6) ? ( ma_eV[v] = m; ) : // (the editor of the same letter shows it)
+    ((c >= 8) && (c < 8 + ma_NIn(m))) ? ma_InSrcCell(m, c - 8, ev); // (2026-12-01, step 4c : the source of an input)
+    prv_dirty = 1; prv_dirtyT = time_precise();
+    ui_GFXdoNow |= 4;
+);
+
+// The module "Meta-Set A" ... "D" (v : 0 ... 3)
+function show_MA_Pad(blockId, v) local(m, hd, h1, hs, hneed, zzmi, zz, p, L, r, u, cur, npar, ni, nl, i, inp)
+(
+    ma_Prompted();
+    m = ma_uV[v] = max(0, min(MA_N - 1, ma_uV[v]|0)); hd = ma_M(m); cur = hd[1] - 1;
+    npar = ma_Params(m);
+    ni = ma_NIn(m); nl = (ni > 0) ? 2 : 1; // (2026-12-01, step 4c : the inputs of the meta, if any)
+    h1 = uix_jpadHeight(nl);
+    hs = ui_jsl_h(blockId, npar, 6); // (2026-12-02 : or dials)
+    hneed = h1 + hs + ui_jd_ctgr + 8;
+    (ui_height() >= hneed) ? (
+        ui_split_top(hneed);
+            zzmi = ui_hover();
+            keepBlockInfos(blockId);
+            zzmi ? (ui_push(); ui_color(Col_Frame); ui_border(); ui_pop(););
+            hd[0] ? (ma_Name(m, #ma_t1); sprintf(#ma_ttl, "Meta-Set %c : %s", 'A' + v, #ma_t1);) : sprintf(#ma_ttl, "Meta-Set %c", 'A' + v);
+            control_group(#ma_ttl);
+            ui_pad(0, ui_cg_pad_top, 0, ui_cg_pad_bottom);
+            ui_split_top(h1 + 4);
+                ui_pad(1, 2, 2, 2);
+                mSL_setStrArray(pad_MAU_Labs, 16);
+                hd[0] ? sprintf(pad_MAU_Labs[0], "M%d %s", m + 1, ma_Name(m, #ma_t1)) : sprintf(pad_MAU_Labs[0], "M%d (empty)", m + 1);
+                (cur >= 0) ? sprintf(pad_MAU_Labs[1], "%d %s", cur + 1, ma_PName(m, cur, #ma_t1)) : strcpy(pad_MAU_Labs[1], "Preset : none");
+                strcpy(pad_MAU_Labs[2], "Save"); strcpy(pad_MAU_Labs[3], "Save as new");
+                strcpy(pad_MAU_Labs[4], (cur >= 0) ? "Rename" : ""); strcpy(pad_MAU_Labs[5], (cur >= 0) ? "Delete" : "");
+                sprintf(pad_MAU_Labs[6], "Edit (Meta-Edit %c)", 'A' + v);
+                sprintf(pad_MAU_Labs[7], "%d param%s", npar, (npar > 1) ? "s" : "");
+                // (2026-12-02, step 5) driven by a MetaSurface of presets
+                (ms_mown[m] > 0) ? ( sprintf(#ma_t2, " : MetaSurface %c", 'A' + ms_mown[m] - 1); strcat(pad_MAU_Labs[7], #ma_t2); );
+                pad_MAU_Colrs[0] = hd[0] ? Col_P2 : Col_P1; pad_MAU_Colrs[1] = (cur >= 0) ? Col_P2 : Col_P1;
+                pad_MAU_Colrs[2] = pad_MAU_Colrs[3] = Col_InfoA;
+                pad_MAU_Colrs[4] = (cur >= 0) ? Col_InfoA : Col_Inactive; pad_MAU_Colrs[5] = (cur >= 0) ? Col_P6 : Col_Inactive;
+                pad_MAU_Colrs[6] = Col_InfoA; pad_MAU_Colrs[7] = Col_InfoA;
+                ui_jpad_roles_set(pad_MAU, 0, "ncaaadai");
+                // (2026-12-01, step 4c) line 2 : the inputs of the meta (their names, their sources)
+                i = 0;
+                loop(8,
+                    (i < ni) ? (
+                        inp = ma_I(m, i); ma_InSrcLab(inp, #ma_t2); sprintf(pad_MAU_Labs[8 + i], "%s %s", ma_IName(m, i, #ma_t1), #ma_t2);
+                        pad_MAU_Colrs[8 + i] = (inp[5] >= 1) ? Color_Limegreen : Col_P1;
+                    ) : ( strcpy(pad_MAU_Labs[8 + i], ""); pad_MAU_Colrs[8 + i] = Col_Inactive; );
+                    i += 1;
+                );
+                ui_jpad_roles_set(pad_MAU, 8, "cccccccc");
+                d3_Pad_Modes(pad_MAU, pad_MAU_Labs, pad_MAU_Colrs, 8 * nl);
+                zz = control_jpad(pad_MAU, nl, 8, 0);
+                (zz > 0) ? (
+                    ui_GFXdoNow |= 4;
+                    (zz & (ui_jpad_ev_lmc | ui_jpad_ev_rmc)) ? ma_UCell(v, pad_MAU[ui_jpad_last] - 1, zz);
+                );
+            ui_pop();
+            // the faders : the position of each parameter ; the label shows the value of its first target
+            ui_pad(1, 3, 1, 0);
+            ui_jdials_begin(blockId);
+            p = 0;
+            loop(npar,
+                L = ma_L(m, ma_pl[p]);
+                ma_LName(m, ma_pl[p], #ma_t1);
+                ma_TgtOk(L) ? sprintf(#ma_sl, "%s: %.3g", #ma_t1, ma_Val(L, L[6])) : sprintf(#ma_sl, "%s: (no target)", #ma_t1);
+                u = L[6];
+                r = slider_ctl(#ma_sl, u, 0, 1, 0, ma_TgtOk(L) ? ma_Pos(L, L[5]) : 0, 0.001);
+                (r & 8) ? ( ma_TgtOk(L) ? ma_SetParam(m, p, ma_Pos(L, L[5])); prv_dirty = 1; prv_dirtyT = time_precise(); ) :
+                (r != 0) ? ( ma_SetParam(m, p, uix_jsl_val); prv_dirty = 1; prv_dirtyT = time_precise(); );
+                p += 1;
+            );
+            ui_jdials_end();
+        ui_pop();
+    );
+);
+
+// Save / load with the project : the metas, the views (record 'mta1', the last one : older projects end before it)
+function ma_Serialize() local(k)
+(
+    (file_avail(0) >= 0) ? (
+        (file_avail(0) > 0) ? (
+            memset(ma_hdr, 0, 4);
+            load_mem(0, ma_hdr, 4);
+            ((ma_hdr[0] === 'mta1') && (ma_hdr[1] === MA_N) && ((ma_hdr[2] === MA_S) || (ma_hdr[2] === MA_S0)) && (ma_hdr[3] === MA_NV)) ? (
+                (ma_hdr[2] === MA_S) ? load_mem(0, ma_lib, MA_N * MA_S) : (
+                    // (2026-12-01) a meta of the steps 4a, 4b : without its inputs
+                    memset(ma_lib, 0, MA_N * MA_S);
+                    k = 0; loop(MA_N, load_mem(0, ma_M(k), MA_S0); k += 1;);
+                );
+                load_mem(0, ma_eV, MA_NV); load_mem(0, ma_uV, MA_NV);
+                mSL_log(SysLogBox, "The meta-algorithms loaded");
+            );
+        );
+    ) : (
+        ma_hdr[0] = 'mta1'; ma_hdr[1] = MA_N; ma_hdr[2] = MA_S; ma_hdr[3] = MA_NV;
+        save_mem(0, ma_hdr, 4);
+        save_mem(0, ma_lib, MA_N * MA_S);
+        save_mem(0, ma_eV, MA_NV); save_mem(0, ma_uV, MA_NV);
+    );
+);

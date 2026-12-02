@@ -20,7 +20,9 @@
     9 the geometry of the speakers (2026-11-18 : hp_Geo, the frame and the size of hppos, then hp_Act, their
     activations ; an older project has none : no frame, no size, all active), 10 the weights and the name of a
     configuration (2026-11-20 : its index ; its block cf_wts, see cf_W ; an older project has none : its weights are
-    found again from its gains when needed, cf_WGains) ; 0 : the end.
+    found again from its gains when needed, cf_WGains) ; (2026-12-01) 11 the sources that are images of the speakers
+    (sp_srcSpk), 12 a named layout of the speakers (its slot ; its name, frame / size / activations, count, positions),
+    13 the named layout in use (hpl_cur) ; 0 : the end.
 
     The module "Configurations" (show_Configurations_Pad) : the configurations defined, or the sources (cell 0), by pages
     of 128 (cell 1) ; one cell each : its number, its sources > its outputs (or its points) ; colors : green used by a
@@ -141,6 +143,20 @@ local(i, b, n, k, p, pp, ok)
             );
             i += 1;
         );
+        cg_Rec(11, 0, sp_srcSpk, SP_NSRC); // (2026-12-01 : the sources that are images of the speakers)
+        // (2026-12-01) the named layouts of the speakers : name, frame / size / activations, count, positions ; the one in use
+        i = 0;
+        loop(HPL_N,
+            hpl_def[i] ? (
+                memcpy(cg_tmp, hpl_nm + i * HPL_NL, HPL_NL);
+                memcpy(cg_tmp + HPL_NL, hpl_geo + i * HPL_GW, HPL_GW);
+                cg_tmp[HPL_NL + HPL_GW] = hpl_cnt[i];
+                memcpy(cg_tmp + HPL_NL + HPL_GW + 1, hpl_pos + i * HPL_PW, hpl_cnt[i]);
+                cg_Rec(12, i, cg_tmp, HPL_NL + HPL_GW + 1 + hpl_cnt[i]);
+            );
+            i += 1;
+        );
+        cg_tmp[0] = hpl_cur; cg_Rec(13, 0, cg_tmp, 1);
         cg_Rec(6, 0, groupdefs, groupdefsize);
         cg_tmp[0] = defaultconf; cg_tmp[1] = cg_bgSet; cg_tmp[2] = cg_bg1; cg_tmp[3] = cg_bg2;
         cg_Rec(7, 0, cg_tmp, 4);
@@ -197,6 +213,21 @@ local(pos, kd, idx, n, body, b, pp, j, v, nc, np, ns)
             memcpy(sp_srcP + idx * SP_MAXP * 3, body + 1, min(n - 1, SP_MAXP * 3));
             sp_srcN[idx] = min(SP_MAXP, body[0]);
             ns += 1;
+        ) :
+        ((kd === 12) && (idx >= 0) && (idx < HPL_N) && (n >= HPL_NL + HPL_GW + 1)) ? (
+            // (2026-12-01) a named layout of the speakers
+            hpl_def[idx] = 1;
+            memcpy(hpl_nm + idx * HPL_NL, body, HPL_NL);
+            memcpy(hpl_geo + idx * HPL_GW, body + HPL_NL, HPL_GW);
+            hpl_cnt[idx] = max(0, min(HPL_PW, min(n - HPL_NL - HPL_GW - 1, body[HPL_NL + HPL_GW])));
+            memset(hpl_pos + idx * HPL_PW, 0, HPL_PW);
+            memcpy(hpl_pos + idx * HPL_PW, body + HPL_NL + HPL_GW + 1, hpl_cnt[idx]);
+        ) :
+        ((kd === 13) && (n >= 1)) ? (
+            hpl_cur = ((body[0] >= 0) && (body[0] < HPL_N)) ? body[0] : -1; // (its layout : already in records 4 and 9)
+        ) :
+        (kd === 11) ? (
+            memcpy(sp_srcSpk, body, min(n, SP_NSRC)); // (2026-12-01 : their points, record 5, are already those of the speakers)
         ) :
         (kd === 6) ? (
             memcpy(groupdefs, body, min(n, groupdefsize));
@@ -317,6 +348,8 @@ local(b, q, s, g0, eq, k)
     strcpy(#cg_txt, ""); strcpy(#cg_t2, "");
     cg_view ? (
         (sp_srcN[n] > 0) ? (
+            (sp_srcSpk[n] > 0) ? sprintf(#cg_txt, "Source %d : the image of the speakers %d ... %d, %d points :", n, sp_srcSpk[n] % 256,
+                floor(sp_srcSpk[n] / 256), sp_srcN[n]) :
             sprintf(#cg_txt, "Source %d : %d points :", n, sp_srcN[n]);
             k = 0;
             while ((k < sp_srcN[n]) && (strlen(#cg_txt) < 150)) (
@@ -382,8 +415,9 @@ local(b, c, sz, k, p, pp, cnt)
         (sp_srcN[m] > 0) ? cg_Err(2462, sprintf(#cg_t3, "the source %d is already defined : delete it first", m)) : (
             memcpy(sp_srcP + m * SP_MAXP * 3, sp_srcP + n * SP_MAXP * 3, SP_MAXP * 3);
             sp_srcN[m] = sp_srcN[n];
+            sp_srcSpk[m] = sp_srcSpk[n]; // (2026-12-01 : an image of the speakers stays one)
             ren ? (
-                sp_srcN[n] = 0; cnt = 0;
+                sp_srcN[n] = 0; sp_srcSpk[n] = 0; cnt = 0;
                 p = 0; loop(SP_NP, ((0|serialBlock[Pr7_PrjSpace + p]) === n) ? (serialBlock[Pr7_PrjSpace + p] = m; cnt += 1;); p += 1;);
                 sprintf(#cg_w, "Configurations : the source %d renumbered %d (%d projector(s) follow)", n, m, cnt);
             ) : sprintf(#cg_w, "Configurations : the source %d copied as %d", n, m);
@@ -452,7 +486,7 @@ function cg_Delete(n)
 local(b, p, pp, k)
 (
     cg_view ? (
-        sp_srcN[n] = 0; sp_defSeq += 1;
+        sp_srcN[n] = 0; sp_srcSpk[n] = 0; sp_defSeq += 1;
         sprintf(#cg_w, "Configurations : the source %d deleted", n);
     ) : (
         b = conflist[n];
@@ -515,6 +549,80 @@ local(m, p, k)
 // weights as written (2026-11-20 : the library of the configurations, cf_W) ; without them, from its gains : weights (their
 // squares, normalized again when it is read) and a global volume (dB) ; a configuration whose sources have different
 // volumes (invert) is approximated (a comment says so). Not exported : the actions.
+// (2026-12-01) A layout of the speakers written as an hppos (the export) : its name (nm, "" : none), its positions P (4
+// words per speaker number, c words), its frame and size G (as hp_Geo), its activations A (as hp_Act) ; the frame and the
+// size first, if any ; Off after an inactive speaker ; a layout without speakers : "hppos "name" ;"
+function cg_XpHp(nm, P, c, G, A)
+local(i, k, n, first)
+(
+    (strlen(nm) > 0) ? sprintf(#cg_hn, "hppos \"%s\"", nm) : strcpy(#cg_hn, "hppos");
+    n = 0; i = 0; while (i < c) ( (P[i] >= 1) ? (n += 1); i += 4; );
+    ((G[0] > 0) || (G[3] > 0)) ? (
+        sprintf(#cg_xt, "%s  ", #cg_hn);
+        (G[0] > 0) ? (strcat(#cg_xt, " frame "); strcat(#cg_xt, hp_FrText(#cg_t2, G)););
+        (G[3] > 0) ? (
+            strcat(#cg_xt, " size ");
+            strcat(#cg_xt, sprintf(#cg_t2, "%s %s %s", ed_Fmt(#ed_f1, G[3]), ed_Fmt(#ed_f2, G[4]), ed_Fmt(#ed_f3, G[5])));
+        );
+        (n === 0) ? strcat(#cg_xt, " ;");
+        xpt_Line(#cg_xt);
+        first = 0;
+    ) : (
+        first = 1; // (the first speaker on the line of hppos)
+        (n === 0) ? (sprintf(#cg_xt, "%s ;", #cg_hn); xpt_Line(#cg_xt););
+    );
+    k = 0; i = 0;
+    while (i < c) (
+        (P[i] >= 1) ? (
+            k += 1;
+            ((k === 1) && first) ? sprintf(#cg_t3, "%s   ", #cg_hn) : strcpy(#cg_t3, "        ");
+            sprintf(#cg_xt, "%s%d < %s %s %s%s%s", #cg_t3, P[i],
+                ed_Fmt(#ed_f1, P[i+1]), ed_Fmt(#ed_f2, P[i+2]), ed_Fmt(#ed_f3, P[i+3]),
+                (A[P[i]] === 0) ? " Off" : "", (k < n) ? "," : " ;");
+            xpt_Line(#cg_xt);
+        );
+        i += 4;
+    );
+);
+
+// (2026-12-01) The cell Speakers (ev : the event of the pad) : the layout in use among the named ones ; left, the next one
+// (Shift : the previous one) ; right, the menu (the layouts, their speakers)
+function cg_SpkCell(ev)
+local(i, k, m, n, c)
+(
+    n = 0; i = 0; loop(HPL_N, hpl_def[i] ? (n += 1); i += 1;);
+    (n === 0) ? (
+        (ev & ui_jpad_ev_rmc) ? (
+            gfx_x = mouse_x; gfx_y = mouse_y;
+            m = gfx_showmenu("#One layout of the speakers, without a name|#(several : hppos \"name\" ... ; in the configuration)");
+            prv_MenuEnd(m > 0);
+        );
+    ) : (ev & ui_jpad_ev_rmc) ? (
+        strcpy(#cg_mnu, "#The layout of the speakers in use");
+        i = 0;
+        loop(HPL_N,
+            hpl_def[i] ? (
+                c = 0; k = 0; while (k < hpl_cnt[i]) ( (hpl_pos[i * HPL_PW + k] >= 1) ? (c += 1); k += 4; );
+                sprintf(#cg_w, "|%s%s  (%d speakers)", (i === hpl_cur) ? "!" : "", hpl_Name(i, #cg_nm), c);
+            ) : sprintf(#cg_w, "|#");
+            strcat(#cg_mnu, #cg_w);
+            i += 1;
+        );
+        gfx_x = mouse_x; gfx_y = mouse_y;
+        m = gfx_showmenu(#cg_mnu); prv_MenuEnd(m > 0);
+        ((m >= 2) && (m < 2 + HPL_N) && hpl_def[m - 2] && (m - 2 !== hpl_cur)) ? hpl_Use(m - 2);
+    ) : (
+        // the next defined one
+        k = hpl_cur; c = 0;
+        while (c < HPL_N) (
+            k = (k + ((mouse_cap & 8) ? HPL_N - 1 : 1) + HPL_N) % HPL_N;
+            hpl_def[k] ? (c = HPL_N) : (c += 1);
+        );
+        (hpl_def[k] && (k !== hpl_cur)) ? hpl_Use(k);
+    );
+    prv_dirty = 1; prv_dirtyT = time_precise();
+);
+
 function cg_Export()
 local(c, i, b, q, k, s, v, vs, ap, eq, g, sc, gr, first, n, w, wb)
 (
@@ -538,37 +646,26 @@ local(c, i, b, q, k, s, v, vs, ap, eq, g, sc, gr, first, n, w, wb)
         xpt_Line("var cfg = data(");
         xpt_Line("clear");
         cg_bgSet ? (sprintf(#cg_xt, "bgcolor 0x%06X 0x%06X ;", cg_bg1, cg_bg2); xpt_Line(#cg_xt););
-        // the speakers
-        // (2026-11-18 : the frame and the size first, if any ; Off after an inactive speaker)
-        (HP_Positions > 0) ? (
-            n = 0; i = 0; while (i < HP_Positions[-1]) ( (HP_Positions[i] >= 1) ? (n += 1); i += 4; );
-            ((hp_Geo[0] > 0) || (hp_Geo[3] > 0)) ? (
-                strcpy(#cg_xt, "hppos  ");
-                (hp_Geo[0] > 0) ? (strcat(#cg_xt, " frame "); strcat(#cg_xt, hp_FrText(#cg_t2, hp_Geo)););
-                (hp_Geo[3] > 0) ? (
-                    strcat(#cg_xt, " size ");
-                    strcat(#cg_xt, sprintf(#cg_t2, "%s %s %s", ed_Fmt(#ed_f1, hp_Geo[3]), ed_Fmt(#ed_f2, hp_Geo[4]), ed_Fmt(#ed_f3, hp_Geo[5])));
-                );
-                xpt_Line(#cg_xt);
-                first = 0;
-            ) : (
-                first = 1; // (the first speaker on the line of hppos)
-            );
-            k = 0; i = 0;
-            while (i < HP_Positions[-1]) (
-                (HP_Positions[i] >= 1) ? (
-                    k += 1;
-                    sprintf(#cg_xt, "%s%d < %s %s %s%s%s", ((k === 1) && first) ? "hppos   " : "        ", HP_Positions[i],
-                        ed_Fmt(#ed_f1, HP_Positions[i+1]), ed_Fmt(#ed_f2, HP_Positions[i+2]), ed_Fmt(#ed_f3, HP_Positions[i+3]),
-                        (hp_Act[HP_Positions[i]] === 0) ? " Off" : "", (k < n) ? "," : " ;");
-                    xpt_Line(#cg_xt);
-                );
-                i += 4;
-            );
+        // the speakers (2026-12-01 : cg_XpHp ; the named layouts, then the one in use)
+        (hpl_cur < 0) ? (
+            (HP_Positions > 0) ? cg_XpHp("", HP_Positions, HP_Positions[-1], hp_Geo, hp_Act);
         );
+        i = 0;
+        loop(HPL_N,
+            hpl_def[i] ? (
+                (i === hpl_cur) ? hpl_Store(i); // (the layout in use : as it is now)
+                cg_XpHp(hpl_Name(i, #cg_nm), hpl_pos + i * HPL_PW, hpl_cnt[i], hpl_geo + i * HPL_GW, hpl_geo + i * HPL_GW + 8);
+            );
+            i += 1;
+        );
+        (hpl_cur >= 0) ? (sprintf(#cg_xt, "hppos use \"%s\" ;", hpl_Name(hpl_cur, #cg_nm)); xpt_Line(#cg_xt););
         // the sources
         s = 1;
         loop(SP_NSRC - 1,
+            (sp_srcSpk[s] > 0) ? (
+                // (2026-12-01) an image of the speakers : written as it was given (its points follow the speakers)
+                sprintf(#cg_xt, "source %d : speakers %d %d ;", s, sp_srcSpk[s] % 256, floor(sp_srcSpk[s] / 256)); xpt_Line(#cg_xt);
+            ) :
             (sp_srcN[s] > 0) ? (
                 sprintf(#cg_xt, "source %d :", s); xpt_Line(#cg_xt);
                 k = 0;
@@ -748,13 +845,17 @@ local(h1, h2, h3, hneed, zzmi, i, n, np, zz, e, hk, c, it, us)
                 strcpy(pad_CGT_Labs[3], "Export (.mSL)");
                 strcpy(pad_CGT_Labs[4], "Load a file");
                 strcpy(pad_CGT_Labs[5], "Saved with the project");
-                strcpy(pad_CGT_Labs[6], ""); strcpy(pad_CGT_Labs[7], "");
+                // (2026-12-01) the layout of the speakers in use (named layouts : "hppos "name" ...", see hpl_ in Espaces-Set-Table)
+                n = 0; i = 0; loop(HPL_N, hpl_def[i] ? (n += 1); i += 1;);
+                (hpl_cur >= 0) ? sprintf(pad_CGT_Labs[6], "Speakers: %s", hpl_Name(hpl_cur, #cg_nm)) :
+                (n > 0) ? strcpy(pad_CGT_Labs[6], "Speakers: (unnamed)") : strcpy(pad_CGT_Labs[6], "Speakers: one layout");
+                strcpy(pad_CGT_Labs[7], "");
                 pad_CGT_Colrs[0] = Col_P1; pad_CGT_Colrs[1] = (np > 1) ? Col_P1 : Col_Inactive;
                 pad_CGT_Colrs[2] = Col_InfoA; pad_CGT_Colrs[3] = pad_CGT_Colrs[4] = Col_P2;
-                pad_CGT_Colrs[5] = Col_InfoA; pad_CGT_Colrs[6] = pad_CGT_Colrs[7] = Col_Inactive;
+                pad_CGT_Colrs[5] = Col_InfoA; pad_CGT_Colrs[6] = (n > 0) ? Col_P2 : Col_P1; pad_CGT_Colrs[7] = Col_Inactive;
                 // (2026-11-23) the roles (GUI rubric) : the view (Choice), the page (Navigation : one page, drawn
                 // disabled), the count (Information), Export, Load (Action), the saving (Information)
-                ui_jpad_roles_set(pad_CGT, 0, "cniaai..");
+                ui_jpad_roles_set(pad_CGT, 0, "cniaaic.");
                 d3_Pad_Modes(pad_CGT, pad_CGT_Labs, pad_CGT_Colrs, pad_CGT_Siz);
                 ui_jpad_mark(pad_CGT, 3, 0, 0); ui_jpad_mark(pad_CGT, 4, 0, 0);
                 zz = control_jpad(pad_CGT);
@@ -774,6 +875,7 @@ local(h1, h2, h3, hneed, zzmi, i, n, np, zz, e, hk, c, it, us)
                         );
                     ) :
                     (c === 3) ? cg_Export() :
+                    (c === 6) ? cg_SpkCell(zz) :
                     (c === 4) ? (
                         i = prv_Menu(prv_Files, 9, cconf - 1);
                         (i >= 0) ? prv_Request(prv_rFile, 0, i + 1);

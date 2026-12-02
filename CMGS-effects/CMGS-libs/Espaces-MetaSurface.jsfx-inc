@@ -248,6 +248,40 @@ function ms_Wrap360(d) ( d - 360 * floor(d / 360); );
 // The settings of the entry e (the value k)
 function ms_S(e, k) local(b) ( b = ms_E(e); b[ms_eSet + k]; );
 function ms_SSet(e, k, x) local(b) ( b = ms_E(e); b[ms_eSet + k] = x; b[ms_eUsed] = 1; );
+
+/*
+    (2026-12-02, step 5 of "Modulations, méta-algorithmes et réverbération") A MetaSurface of presets : its target (ms_sProj)
+    a meta instead of a projector (MS_PMETA + m + 1, m : 0 ... MS_NMETA - 1, the metas M1 ... M16 of Espaces-Algo) ; its
+    points are then presets of the meta (their numbers : 1 ... MA_PN), not configurations. A view in Play drives the meta
+    while it sounds (ms_ownm[v] : the meta + 1 ; ms_mown[m] : the view + 1 ; from its first start until it leaves Play or
+    chooses another target), the values computed by Espaces-Algo (ma_MsDrive, after ms_Frame) : the position of each
+    parameter, the mean of its positions in the presets weighted by their shares ; the Attack, from the values the meta
+    had (captured at the start : ms_mcap) to those of the brush ; the Release, the values stay. The Sound Brushes : never.
+    The metas are data of Espaces-Algo (included after this file : read here through ma_lib, MA_S, MA_P0, MA_PW, MA_PN)
+*/
+MS_PMETA = 100; MS_NMETA = 16;
+ms_ownm = make_array(MS_NV); ms_mown = make_array(MS_NMETA); ms_mcap = make_array(MS_NV);
+ms_mreq = make_array(MS_NV); // (Actions : 1 the values of the meta saved as a new preset, 2 placed at the brush too ; ma_MsDrive)
+// (the settings : a meta named, resolved by ma_MsNames once the metas of the same settings are taken ; its name, the time)
+ms_mpn = make_array(MS_NLIB * 32); ms_mpt = make_array(MS_NLIB);
+mst_mw = make_array(MS_NLIB * 32); mst_ms = make_array(MS_NLIB * 32); // (the names read, staged : Espaces-Set-Table, mst_Meta)
+function ms_IsMeta(e) ( (e < MS_NLIB) && (ms_S(e, ms_sProj) > MS_PMETA); );
+function ms_MetaOf(e) ( max(0, min(MS_NMETA - 1, ms_S(e, ms_sProj) - MS_PMETA - 1)); );
+function ms_MaDef(m) local(a) ( a = ma_lib + m * MA_S; a[0]; );
+function ms_MaPr(m, c) ( ma_lib + m * MA_S + MA_P0 + (c - 1) * MA_PW; );
+function ms_PrOk(m, c) local(a) ( (c >= 1) && (c <= MA_PN) && (a = ms_MaPr(m, c); a[0]); );
+// a name of n characters at a (their codes, 0 at the end) into dst
+function ms_ChName(a, n, dst) local(i, c)
+(
+    strcpy(dst, ""); i = 0;
+    while ((i < n) && ((c = a[i]) > 0)) ( sprintf(#ms_ch, "%c", c); strcat(dst, #ms_ch); i += 1; );
+    dst;
+);
+function ms_MaName(m, dst) ( ms_ChName(ma_lib + m * MA_S + 32, 32, dst); );
+function ms_PrName(m, c, dst) ( ms_ChName(ms_MaPr(m, c) + 24, 16, dst); );
+// the name of the point i of the entry e (a configuration, or a preset of its meta) into dst ; ms_PtOk : it is defined
+function ms_PtName(e, c, dst) ( ms_IsMeta(e) ? (ms_PrOk(ms_MetaOf(e), c) ? ms_PrName(ms_MetaOf(e), c, dst) : strcpy(dst, "")) : cf_Name(c, dst); );
+function ms_PtOk(e, c) ( ms_IsMeta(e) ? ms_PrOk(ms_MetaOf(e), c) : (c > 0) && (c < conflsize) && (conflist[c] > 0); );
 // (2026-11-30) the color of the path of the entry e (ms_sPCol) in ms_pcr, ms_pcg, ms_pcb : darker on a light background (lt),
 // lighter on a dark one (seen on all the themes)
 function ms_PCol(e, lt) local(k)
@@ -1542,13 +1576,13 @@ function ms_Draw(v, x, y, w, h) local(vw, e, b, n, k, i, p, px, py, rs, sz, lt, 
         gfx_set(lt ? 0.15 : 0.9, lt ? 0.15 : 0.9, lt ? 0.15 : 0.9, 0.9);
         gfx_rect(px - sz, py - sz, 2 * sz + 1, 2 * sz + 1, 0);
         sprintf(#ms_lbl, "%d", c);
-        (strlen(cf_Name(c, #ms_t2)) > 0) ? (strcat(#ms_lbl, " "); strcat(#ms_lbl, #ms_t2););
+        (strlen(ms_PtName(e, c, #ms_t2)) > 0) ? (strcat(#ms_lbl, " "); strcat(#ms_lbl, #ms_t2);); // (2026-12-02 : or a preset)
         (abs(p[3] - 1) > 0.001) ? (sprintf(#ms_t2, " x%.2f", p[3]); strcat(#ms_lbl, #ms_t2););
         // (Play) its share under the brush
         (ms_Shown(v) && (ms_sh[v * MS_MAXC + i] >= 0.005)) ? (
             sprintf(#ms_t2, "  %d %%", floor(100 * ms_sh[v * MS_MAXC + i] + 0.5)); strcat(#ms_lbl, #ms_t2);
         );
-        (conflist[c] <= 0) ? strcat(#ms_lbl, " (undefined)");
+        !ms_PtOk(e, c) ? strcat(#ms_lbl, " (undefined)");
         gfx_measurestr(#ms_lbl, tw, th);
         gfx_x = min(px + sz + 4 * rs, x + w - tw - 2); gfx_y = py - th / 2;
         gfx_drawstr(#ms_lbl);
@@ -1568,6 +1602,7 @@ function ms_Draw(v, x, y, w, h) local(vw, e, b, n, k, i, p, px, py, rs, sz, lt, 
     ms_Shown(v) ? ms_DrawBrush(v, e);
     // an empty surface : what to do
     (n === 0) ? (
+        ms_IsMeta(e) ? strcpy(#ms_lbl, (vw[ms_vMode] === 0) ? "Right clic : add a preset of the meta here" : "Edit : place presets of the meta here") :
         strcpy(#ms_lbl, (vw[ms_vMode] === 0) ? "Right clic : add a configuration here" : "Edit : place configurations here");
         gfx_set(lt ? 0.2 : 0.85, lt ? 0.2 : 0.85, lt ? 0.2 : 0.85, 0.85);
         gfx_measurestr(#ms_lbl, tw, th);
@@ -1654,12 +1689,36 @@ function ms_LibMenu(ttl, cur) local(e, m)
     (m >= 2) ? m - 2 : -1;
 );
 
-// The menu of the configuration i of the view v (right clic on it)
-function ms_CfMenu(v, e, i) local(p, m, c, w)
+// (2026-12-02, step 5) The menu of the presets of the meta m (the preset cur checked) after the title ttl : the preset
+// chosen (1 ... MA_PN), or 0
+function ms_PrMenu(ttl, m, cur) local(c, i, k)
 (
-    p = ms_C(e, i); w = p[3];
-    cf_Name(p[0], #ms_t2);
-    sprintf(#ms_mnu, "#Configuration %d  %s|Another configuration...|>Weight (the extent of its zone)", p[0], #ms_t2);
+    strcpy(#ms_mnu, ttl); i = 2; k = 0;
+    c = 1;
+    loop(MA_PN,
+        ms_PrOk(m, c) ? (
+            ms_PrName(m, c, #ms_t2);
+            sprintf(#ms_it, "|%s%d  %s", (c === cur) ? "!" : "", c, #ms_t2);
+            strcat(#ms_mnu, #ms_it); ms_map[i] = c; i += 1; k += 1;
+        );
+        c += 1;
+    );
+    (k === 0) ? ( sprintf(#ms_it, "|#The meta M%d has no preset (Meta-Set : Save as new)", m + 1); strcat(#ms_mnu, #ms_it); ms_map[i] = 0; i += 1; );
+    gfx_x = mouse_x; gfx_y = mouse_y;
+    c = gfx_showmenu(#ms_mnu);
+    prv_MenuEnd(c > 0);
+    ((c >= 2) && (c < i)) ? ms_map[c] : 0;
+);
+// a point of the entry e : a configuration (the menu of the library), or a preset of its meta (title ttl, cur checked)
+function ms_PtMenu(e, ttl, cur) ( ms_IsMeta(e) ? ms_PrMenu(ttl, ms_MetaOf(e), cur) : ms_ConfMenu(ttl, cur); );
+
+// The menu of the configuration i of the view v (right clic on it ; 2026-12-02 : or of the preset)
+function ms_CfMenu(v, e, i) local(p, m, c, w, mt)
+(
+    p = ms_C(e, i); w = p[3]; mt = ms_IsMeta(e);
+    ms_PtName(e, p[0], #ms_t2);
+    sprintf(#ms_mnu, mt ? "#Preset %d  %s|Another preset...|>Weight (the extent of its zone)" :
+        "#Configuration %d  %s|Another configuration...|>Weight (the extent of its zone)", p[0], #ms_t2);
     sprintf(#ms_it, "|%s0.25|%s0.5|%s0.75|%s1|%s1.5|%s2|%s3|<%s4||Remove", (w === 0.25) ? "!" : "", (w === 0.5) ? "!" : "",
         (w === 0.75) ? "!" : "", (w === 1) ? "!" : "", (w === 1.5) ? "!" : "", (w === 2) ? "!" : "", (w === 3) ? "!" : "",
         (w === 4) ? "!" : "");
@@ -1668,7 +1727,7 @@ function ms_CfMenu(v, e, i) local(p, m, c, w)
     m = gfx_showmenu(#ms_mnu);
     prv_MenuEnd(m > 0);
     (m === 2) ? (
-        ((c = ms_ConfMenu("#Another configuration here", p[0])) > 0) ? (p[0] = c; ms_seq[e] += 1;);
+        ((c = ms_PtMenu(e, mt ? "#Another preset here" : "#Another configuration here", p[0])) > 0) ? (p[0] = c; ms_seq[e] += 1;);
     ) :
     ((m >= 3) && (m <= 10)) ? (
         p[3] = (m === 3) ? 0.25 : (m === 4) ? 0.5 : (m === 5) ? 0.75 : (m === 6) ? 1 : (m === 7) ? 1.5 : (m === 8) ? 2 :
@@ -1909,21 +1968,51 @@ function ms_Release(v) local(p)
         (ms_pL[v] > 0) ? (cf_Retire(ms_pL[v]); ms_pL[v] = 0;);
         ms_lk[4 * v] = -1;
     );
+    // (2026-12-02, step 5) a meta : released (its values stay)
+    (ms_ownm[v] > 0) ? ( ms_mown[ms_ownm[v] - 1] = 0; ms_ownm[v] = 0; );
     ms_st[v] = 0; ms_env[v] = 0;
 );
-// Start (fade 1 : with a fade-in ; 0 : at once) and stop (fade 1 : with a fade-out ; 0 : at once) the view v
-function ms_Start(v, e, fade) local(p)
+// (2026-12-02, step 5) The view v takes the meta m (refused if another view drives it) ; returns 1
+function ms_TakeM(v, m) local(o)
 (
-    p = ms_S(e, ms_sProj);
-    ((ms_N(e) > 0) && (p >= 1) && (p <= MS_NPRJ)) ? (
-        ms_Take(v, p) ? (
-            fade ? (ms_st[v] = 1; ms_e0[v] = ms_env[v]; ms_et0[v] = time_precise();) : (ms_st[v] = 2; ms_env[v] = 1; ms_imm[v] = 1;);
-            ms_PauseSet(v, 0); // (2026-11-23 : a start ends the pause)
-            ms_S(e, ms_sPath) ? ms_MoveStart(v); // (step 5 : the brush on the path, from its start unless it already moves)
+    o = ms_mown[m] - 1;
+    ((o >= 0) && (o !== v)) ? (
+        sprintf(#ms_msg, "MetaSurface %c : the meta M%d is driven by the view MetaSurface %c", 'A' + v, m + 1, 'A' + o);
+        mSL_log(SysLogBox, #ms_msg);
+        ms_alK[v] = 4; ms_alP[v] = m + 1; ms_alO[v] = o;
+        0;
+    ) : (
+        ms_mown[m] = v + 1; ms_ownm[v] = m + 1; ms_alK[v] = 0;
+        1;
+    );
+);
+// the target of the entry e can be taken by the view v (a projector, or a meta : ms_TakeM) ; else a message, an alert
+function ms_TakeT(v, e) local(p, m, r)
+(
+    r = 0; p = ms_S(e, ms_sProj);
+    (p > MS_PMETA) ? (
+        m = ms_MetaOf(e);
+        ((ms_N(e) > 0) && ms_MaDef(m)) ? (r = ms_TakeM(v, m)) : (
+            sprintf(#ms_msg, "MetaSurface MS%d : no preset, or the meta M%d is not defined", e + 1, m + 1); mSL_log(SysLogBox, #ms_msg);
+            ms_alK[v] = 5; ms_alP[v] = m + 1;
         );
+    ) : ((ms_N(e) > 0) && (p >= 1) && (p <= MS_NPRJ)) ? (
+        r = ms_Take(v, p);
     ) : (
         sprintf(#ms_msg, "MetaSurface MS%d : no configuration, or no projector", e + 1); mSL_log(SysLogBox, #ms_msg);
         ms_alK[v] = 2;
+    );
+    r;
+);
+// Start (fade 1 : with a fade-in ; 0 : at once) and stop (fade 1 : with a fade-out ; 0 : at once) the view v
+function ms_Start(v, e, fade)
+(
+    // (2026-12-02, step 5 : the target a projector or a meta, ms_TakeT ; a meta : its values at the start captured, ms_mcap)
+    ms_TakeT(v, e) ? (
+        fade ? (ms_st[v] = 1; ms_e0[v] = ms_env[v]; ms_et0[v] = time_precise();) : (ms_st[v] = 2; ms_env[v] = 1; ms_imm[v] = 1;);
+        ms_mcap[v] = 1;
+        ms_PauseSet(v, 0); // (2026-11-23 : a start ends the pause)
+        ms_S(e, ms_sPath) ? ms_MoveStart(v); // (step 5 : the brush on the path, from its start unless it already moves)
     );
 );
 function ms_Stop(v, fade)
@@ -1940,10 +2029,8 @@ function ms_Bypass(v, e, play) local(t, p)
     play ? (
         ms_bpM[v] ? (ms_mv[v] = 1; ms_msim[v] = ms_bpI[v]; ms_mx[v] = ms_bpE[v]; ms_mlt[v] = t;);
         ms_bpS[v] ? (
-            p = ms_S(e, ms_sProj);
-            ((ms_N(e) > 0) && (p >= 1) && (p <= MS_NPRJ)) ? (
-                ms_Take(v, p) ? (ms_st[v] = 2; ms_env[v] = 1; ms_imm[v] = 1;);
-            );
+            // (2026-12-02 : a projector or a meta)
+            ms_TakeT(v, e) ? (ms_st[v] = 2; ms_env[v] = 1; ms_imm[v] = 1;);
         );
         ms_bpS[v] = ms_bpM[v] = ms_bpI[v] = 0;
     ) : (
@@ -2339,6 +2426,8 @@ function ms_TbTake(e) local(b, s, g, k, n, i, c, v, vw)
         memset(b + ms_eCf, 0, 4 * MS_MAXC); memcpy(b + ms_eCf, s + ms_eCf, 4 * n);
     );
     b[ms_eUsed] = 1;
+    // (2026-12-02, step 5) a meta named : looked for by ma_MsNames (Espaces-Algo), the metas of the same settings taken first
+    g[MS_NS + 9] ? ( memcpy(ms_mpn + e * 32, mst_ms + e * 32, 32); ms_mpt[e] = time_precise(); );
     ms_ClampAll(e);
     n = b[ms_eN];
     v = 0; loop(MS_NV, vw = ms_vw + v * MS_VS; ((vw[ms_vE] === e) && (vw[ms_vSel] >= n)) ? (vw[ms_vSel] = -1); v += 1;);
@@ -2352,6 +2441,8 @@ function ms_TbTake(e) local(b, s, g, k, n, i, c, v, vw)
         (ms_CfBlk(k) <= 0) ? ( c += 1; (c <= 12) ? strcat(#ms_xm, sprintf(#ms_xv, " %d", k)); );
         i += 1;
     );
+    // (2026-12-02 : a MetaSurface of presets, they are checked by ma_MsNames or seen on the surface)
+    (g[MS_NS + 9] || ms_IsMeta(e)) ? c = 0;
     (c > 0) ? (
         sprintf(#ms_xv, "MetaSurface MS%d : configuration%s not defined :%s%s", e + 1, (c > 1) ? "s" : "", #ms_xm, (c > 12) ? " ..." : "");
         mSL_log(SysLogBox, #ms_xv);
@@ -2440,8 +2531,15 @@ function ms_XpEntry(e) local(s, i, n, p, t, k, j, sbk, c)
         );
         xpt_Block(#ms_xt, 8);
     );
-    sprintf(#ms_xt, "aspect %s  surface %s  band %s  proj %d", ed_Fmt(#ed_f1, s[ms_sAspect]), s[ms_sSurf] ? "Disk" : "Rect",
-        ed_Fmt(#ed_f2, s[ms_sBand]), s[ms_sProj]);
+    sprintf(#ms_xt, "aspect %s  surface %s  band %s", ed_Fmt(#ed_f1, s[ms_sAspect]), s[ms_sSurf] ? "Disk" : "Rect", ed_Fmt(#ed_f2, s[ms_sBand]));
+    // (2026-12-02, step 5) the target : a projector, or a meta (its "name" : the export of the meta, Meta-Edit, gives it again)
+    (s[ms_sProj] > MS_PMETA) ? (
+        ms_MaName(ms_MetaOf(e), #ms_xw);
+        (strlen(#ms_xw) > 0) ? (
+            i = 0; loop(strlen(#ms_xw), (str_getchar(#ms_xw, i, 'cu') === '"') ? str_setchar(#ms_xw, i, 39, 'cu'); i += 1;);
+            strcat(#ms_xt, sprintf(#ms_xv, "  meta \"%s\"", #ms_xw));
+        ) : strcat(#ms_xt, sprintf(#ms_xv, "  meta %d", ms_MetaOf(e) + 1));
+    ) : strcat(#ms_xt, sprintf(#ms_xv, "  proj %d", s[ms_sProj]));
     xpt_Block(#ms_xt, 8);
     sprintf(#ms_xt, "spread %s  power %s  shape %s  stretch %s  offset %s  rotation %s  angle %s", ed_Fmt(#ed_f1, s[ms_sSpread]),
         ed_Fmt(#ed_f2, s[ms_sPower]), ed_Fmt(#ed_f3, s[ms_sShape]), ed_Fmt(#ed_f4, s[ms_sStretch]), ed_Fmt(#ed_f5, s[ms_sOffset]),
@@ -2628,6 +2726,8 @@ function ms_Frame() local(v, vw, e, p, t)
         ms_lm[v] = vw[ms_vMode];
         p = ms_ownp[v];
         ((p > 0) && (!vw[ms_vMode] || (ms_S(e, ms_sProj) !== p))) ? ms_Release(v);
+        // (2026-12-02, step 5) the meta driven : released when the view leaves Play or chooses another target
+        ((ms_ownm[v] > 0) && (!vw[ms_vMode] || (ms_S(e, ms_sProj) !== MS_PMETA + ms_ownm[v]))) ? ms_Release(v);
         ms_Env(v, e, t);
         ms_ModStep(v, e, t); // (2026-11-24, step 3)
         // (step 5) the brush on the path (the mode Path : while it sounds, or simulated) ; the recording
@@ -2836,8 +2936,9 @@ function ms_Mouse(v, x, y, w, h, wheel) local(vw, e, b, mx, my, inside, p, c, i,
                 (b[ms_eN] >= MS_MAXC) ? (
                     sprintf(#ms_msg, "MetaSurface MS%d : %d configurations at most", e + 1, MS_MAXC); mSL_log(SysLogBox, #ms_msg);
                 ) : (
-                    sprintf(#ms_t3, "#Add a configuration here (MS%d)", e + 1);
-                    ((c = ms_ConfMenu(#ms_t3, 0)) > 0) ? (vw[ms_vSel] = ms_Add(e, c, u, q));
+                    ms_IsMeta(e) ? sprintf(#ms_t3, "#Add a preset of the meta M%d here (MS%d)", ms_MetaOf(e) + 1, e + 1) :
+                        sprintf(#ms_t3, "#Add a configuration here (MS%d)", e + 1);
+                    ((c = ms_PtMenu(e, #ms_t3, 0)) > 0) ? (vw[ms_vSel] = ms_Add(e, c, u, q));
                 );
             );
             ui_GFXdoNow |= 4;
@@ -3001,7 +3102,11 @@ function ms_ModLbl(str, e, j) local(k, cy)
 (
     k = ms_S(e, ms_ModQ(j)) - 1; cy = ms_S(e, ms_ModQ(j) + 1); // (2026-12-01 : j up to 6, see ms_ModQ)
     (k < 0) ? sprintf(str, "%s ~ off", ms_ModNm(j)) :
-    (k >= 100) ? ( sprintf(str, ms_BlkOk(k - 100) ? "%s ~ B%d" : "%s ~ B%d (none)", ms_ModNm(j), k - 99); ) : (
+    (k >= 100) ? (
+        // (2026-12-01) the named output of a meta (Espaces-Algo), else the block
+        (ms_BlkOk(k - 100) && pmi_OutLab(k - 100, #ms_t4)) ? sprintf(str, "%s ~ %s", ms_ModNm(j), #ms_t4) :
+        sprintf(str, ms_BlkOk(k - 100) ? "%s ~ B%d" : "%s ~ B%d (none)", ms_ModNm(j), k - 99);
+    ) : (
         crv_Name(#ms_t2, k);
         (strlen(crv_nm[k]) > 0) ? strcpy(#ms_t4, #ms_t2) : sprintf(#ms_t4, "C%s", #ms_t2);
         (cy > 0) ? sprintf(str, "%s ~ %s / %.3g s", ms_ModNm(j), #ms_t4, cy) :
@@ -3050,12 +3155,13 @@ function ms_ModCell(e, j, rc, sh) local(q, k, m, i, cy, b0)
             i += 1;
         );
         // (2026-12-01) the blocks of modulation (the modules Meta A ... H) : B1 ... B64
-        strcat(#ms_mnu, "||>Meta blocks");
+        strcat(#ms_mnu, "||>Meta-Blocks");
         i = 0;
         loop(MB_N,
             ((i % 16) === 0) ? (sprintf(#ms_it, "|>B%d ... B%d", i + 1, i + 16); strcat(#ms_mnu, #ms_it););
             sprintf(#ms_it, "|%s%s%sB%d  %s", ((i % 16) === 15) ? "<" : "", ms_BlkOk(i) ? "" : "#",
                 (k === 100 + i) ? "!" : "", i + 1, ms_BlkOk(i) ? ((mb_lib[i * MB_BS] === 1) ? "LFO" : (mb_lib[i * MB_BS] === 2) ? "Random" : "Math") : "-");
+            pmi_OutLab(i, #ms_t4) ? (strcat(#ms_it, "  "); strcat(#ms_it, #ms_t4);); // (2026-12-01 : the named output of a meta)
             strcat(#ms_mnu, #ms_it);
             i += 1;
         );
@@ -3101,6 +3207,41 @@ function ms_RecToggle(v, e) local(vw)
     ui_GFXdoNow |= 4;
 );
 // The cell c of the pad of the view v clicked (ev : the event of the pad)
+// (2026-12-02, step 5) The menu of the target of the entry e (the cell Projector) : a projector P1 ... ; or a meta M1 ...
+// (defined), its presets then on the surface
+function ms_TgtMenu(e) local(cur, i, k, n, m)
+(
+    cur = ms_S(e, ms_sProj);
+    sprintf(#ms_mnu, "#The target of MS%d", e + 1); i = 2;
+    k = 1; loop(projucnt, sprintf(#ms_it, "|%sP%d", (cur === k) ? "!" : "", k); strcat(#ms_mnu, #ms_it); ms_map[i] = k; i += 1; k += 1;);
+    n = 0; k = 0; loop(MS_NMETA, ms_MaDef(k) ? n += 1; k += 1;);
+    strcat(#ms_mnu, "|>Meta (the points : its presets)");
+    (n === 0) ? ( strcat(#ms_mnu, "|<#No meta defined (Meta-Edit)"); ms_map[i] = 0; i += 1; ) : (
+        k = 0; m = 0;
+        loop(MS_NMETA,
+            ms_MaDef(k) ? (
+                m += 1; ms_MaName(k, #ms_t2);
+                sprintf(#ms_it, "|%s%sM%d  %s", (m === n) ? "<" : "", (cur === MS_PMETA + k + 1) ? "!" : "", k + 1, #ms_t2);
+                strcat(#ms_mnu, #ms_it); ms_map[i] = MS_PMETA + k + 1; i += 1;
+            );
+            k += 1;
+        );
+    );
+    gfx_x = mouse_x; gfx_y = mouse_y;
+    m = gfx_showmenu(#ms_mnu);
+    prv_MenuEnd(m > 0);
+    ((m >= 2) && (m < i) && (ms_map[m] > 0)) ? (
+        ((ms_map[m] > MS_PMETA) !== (cur > MS_PMETA)) ? (
+            // (the points stay : configurations read as presets, or the reverse ; said in the log)
+            (ms_N(e) > 0) ? (
+                sprintf(#ms_msg, "MetaSurface MS%d : its %d points are now read as %s", e + 1, ms_N(e),
+                    (ms_map[m] > MS_PMETA) ? "presets of the meta" : "configurations"); mSL_log(SysLogBox, #ms_msg);
+            );
+        );
+        ms_SSet(e, ms_sProj, ms_map[m]); ms_seq[e] += 1;
+    );
+);
+
 function ms_PadCell(v, c, ev) local(vw, e, b, s, rc, sh, m, k, i, p)
 (
     vw = ms_vw + v * MS_VS; e = vw[ms_vE]; b = ms_E(e); s = b + ms_eSet;
@@ -3371,9 +3512,11 @@ function ms_PadCell(v, c, ev) local(vw, e, b, s, rc, sh, m, k, i, p)
     ) :
     (c === 5) ? (
         // the projector driven (from step 3)
-        rc ? (
-            strcpy(#ms_t3, ""); i = 1; loop(projucnt, sprintf(#ms_it, (i === 1) ? "P%d" : "|P%d", i); strcat(#ms_t3, #ms_it); i += 1;);
-            ((m = prv_Menu(#ms_t3, projucnt, s[ms_sProj] - 1)) >= 0) ? (s[ms_sProj] = m + 1);
+        // (2026-12-02, step 5 : or a meta, the points then its presets ; the left clic : the next target of the same kind)
+        rc ? ms_TgtMenu(e) : (s[ms_sProj] > MS_PMETA) ? (
+            k = ms_MetaOf(e); i = 0;
+            while (i < MS_NMETA) ( k = (k + (sh ? MS_NMETA - 1 : 1)) % MS_NMETA; ms_MaDef(k) ? (i = MS_NMETA + 1) : (i += 1); );
+            (i > MS_NMETA) ? (s[ms_sProj] = MS_PMETA + k + 1; ms_seq[e] += 1;);
         ) : (
             s[ms_sProj] = (sh ? s[ms_sProj] + projucnt - 2 : s[ms_sProj]) % projucnt + 1;
         );
@@ -3406,6 +3549,10 @@ function ms_PadCell(v, c, ev) local(vw, e, b, s, rc, sh, m, k, i, p)
         strcat(#ms_mnu, #ms_it);
         // (2026-12-01, the user) the panels Power and Brush at the right of the surface (this view)
         strcat(#ms_mnu, vw[ms_vPan] ? "||!Panels Power and Brush (at the right, the view wide enough ; key d)" : "||Panels Power and Brush (at the right, the view wide enough ; key d)");
+        // (2026-12-02, step 5) a MetaSurface of presets : the values of its meta saved as a new preset (placed at the brush)
+        sprintf(#ms_it, "||%sSave the values of the meta as a new preset|%sSave them as a new preset placed at the brush",
+            ms_IsMeta(e) ? "" : "#", ms_IsMeta(e) ? "" : "#");
+        strcat(#ms_mnu, #ms_it);
         gfx_x = mouse_x; gfx_y = mouse_y;
         m = gfx_showmenu(#ms_mnu);
         prv_MenuEnd(m > 0);
@@ -3419,7 +3566,8 @@ function ms_PadCell(v, c, ev) local(vw, e, b, s, rc, sh, m, k, i, p)
         (m === 5 + MS_NLIB) ? (ms_Clear(e); vw[ms_vSel] = -1;) :
         (m === 6 + MS_NLIB) ? ms_Export(e) :
         (m === 7 + MS_NLIB) ? ms_Export(-1) :
-        (m === 8 + MS_NLIB) ? (vw[ms_vPan] = !vw[ms_vPan]);
+        (m === 8 + MS_NLIB) ? (vw[ms_vPan] = !vw[ms_vPan]) :
+        ((m === 9 + MS_NLIB) || (m === 10 + MS_NLIB)) ? (ms_mreq[v] = m - 8 - MS_NLIB); // (done by ma_MsDrive)
     );
     ui_GFXdoNow |= 4;
 );
@@ -3697,6 +3845,9 @@ function ms_AlertText(v, str)
     ms_VName(v, #ms_t5);
     (ms_alK[v] === 1) ? (ms_VName(ms_alO[v], #ms_t6); sprintf(str, "%s : the projector %d is driven by %s", #ms_t5, ms_alP[v], #ms_t6);) :
     (ms_alK[v] === 2) ? sprintf(str, "%s : no configuration, or no projector", #ms_t5) :
+    // (2026-12-02, step 5 : a meta driven by another view ; no preset, or the meta not defined)
+    (ms_alK[v] === 4) ? (ms_VName(ms_alO[v], #ms_t6); sprintf(str, "%s : the meta M%d is driven by %s", #ms_t5, ms_alP[v], #ms_t6);) :
+    (ms_alK[v] === 5) ? sprintf(str, "%s : no preset, or the meta M%d is not defined", #ms_t5, ms_alP[v]) :
         sprintf(str, "%s : no projector", #ms_t5);
     strcat(str, "   (clic : hide)");
     str;
@@ -3791,10 +3942,13 @@ function show_MetaSurface_Pad(blockId, v) local(h1, hv, hneed, zzmi, zz, c, dr, 
                 mSL_setStrArray(pad_MSV_Labs, MS_PSIZ);
                 ms_Label(e, pad_MSV_Labs[0]);
                 strcpy(pad_MSV_Labs[1], vw[ms_vMode] ? "Play" : "Edit");
-                sprintf(pad_MSV_Labs[2], (n === 1) ? "1 configuration" : "%d configurations", n);
+                ms_IsMeta(e) ? sprintf(pad_MSV_Labs[2], (n === 1) ? "1 preset" : "%d presets", n) :
+                    sprintf(pad_MSV_Labs[2], (n === 1) ? "1 configuration" : "%d configurations", n);
                 sx_Nth(MS_ASP, ms_AspK(s[ms_sAspect]), #ms_t3); sprintf(pad_MSV_Labs[3], s[ms_sSurf] ? "Aspect %s disk" : "Aspect %s", #ms_t3);
                 sprintf(pad_MSV_Labs[4], "Band %d %%", floor(s[ms_sBand] * 100 + 0.5));
-                sprintf(pad_MSV_Labs[5], "Projector %d", s[ms_sProj]);
+                // (2026-12-02, step 5 : or the meta, its presets on the surface)
+                ms_IsMeta(e) ? sprintf(pad_MSV_Labs[5], "Meta M%d %s", ms_MetaOf(e) + 1, ms_MaName(ms_MetaOf(e), #ms_t3)) :
+                    sprintf(pad_MSV_Labs[5], "Projector %d", s[ms_sProj]);
                 i = vw[ms_vSel];
                 ((i >= 0) && (i < n)) ? sprintf(pad_MSV_Labs[6], "%d : weight %.2f", ms_Cv(e, i, 0), ms_Cv(e, i, 3)) :
                     strcpy(pad_MSV_Labs[6], "No selection");
@@ -3823,6 +3977,7 @@ function show_MetaSurface_Pad(blockId, v) local(h1, hv, hneed, zzmi, zz, c, dr, 
                 sprintf(pad_MSV_Labs[20], "Release %.2f s", s[ms_sRel]);
                 strcpy(pad_MSV_Labs[21], (ms_st[v] === 1) ? "Fade-in" : (ms_st[v] === 2) ? "On" : (ms_st[v] === 3) ? "Fade-out" : "Off");
                 (ms_ownp[v] > 0) ? (sprintf(#ms_t3, " : P%d", ms_ownp[v]); strcat(pad_MSV_Labs[21], #ms_t3););
+                (ms_ownm[v] > 0) ? (sprintf(#ms_t3, " : M%d", ms_ownm[v]); strcat(pad_MSV_Labs[21], #ms_t3););
                 strcpy(pad_MSV_Labs[22], (ms_pz[v] && ms_pzr[v]) ? "Paused" : ms_pz[v] ? "Paused : path" : ms_pzr[v] ? "Paused : rotation" : "Pause"); // (2026-11-23, 11-29, the user)
                 (s[ms_sEdge] <= 0) ? strcpy(pad_MSV_Labs[23], "Edge : fade") : (s[ms_sEdge] >= 1) ? strcpy(pad_MSV_Labs[23], "Edge : full") :
                     sprintf(pad_MSV_Labs[23], "Edge %d %%", floor(100 * s[ms_sEdge] + 0.5)); // (2026-11-29, the user)
@@ -3847,7 +4002,7 @@ function show_MetaSurface_Pad(blockId, v) local(h1, hv, hneed, zzmi, zz, c, dr, 
                 d3_Pad_Modes(pad_MSV, pad_MSV_Labs, pad_MSV_Colrs, MS_PSIZ);
                 ui_jpad_mark(pad_MSV, 1, vw[ms_vMode], 0);
                 ui_jpad_mark(pad_MSV, 15, vw[ms_vMode] ? !ms_att[v] : vw[ms_vBrush], 0); // (Play : held lit ; Edit : shown lit)
-                ui_jpad_mark(pad_MSV, 5, ms_ownp[v] > 0, 0); // (the projector driven : lit)
+                ui_jpad_mark(pad_MSV, 5, (ms_ownp[v] > 0) || (ms_ownm[v] > 0), 0); // (the projector driven : lit ; 2026-12-02 : or the meta)
                 ui_jpad_mark(pad_MSV, 21, ms_st[v] > 0, !vw[ms_vMode]); // (sounding : lit)
                 ui_jpad_mark(pad_MSV, 22, ms_pz[v] || ms_pzr[v], 0); // (paused : lit)
                 ms_Pad47Marks(pad_MSV, v, e); // (lines 4 ... 7)

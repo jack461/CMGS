@@ -24,8 +24,11 @@ CMGS plugins of the test projects once (the mailbox of the requests is new in gm
 - REAPER must not be running. The project is not modified: REAPER opens `<name>-autotest.RPP` (a copy, in the same
   folder), saved before REAPER quits, then removed.
 - REAPER's own settings: after it quits, its last project, its project tabs (reopened at its start) and its list of
-  recent projects (`reaper.ini`) are put back as they were before the run (else REAPER would open the copy, removed, at its next start). With `--keep`, or when
-  REAPER does not quit, open another project before quitting it.
+  recent projects (`reaper.ini`) are put back as they were before the run (else REAPER would open the copy, removed, at its next start).
+  They are saved before the run in `REAPER/CMGS-reaper-ini-before-test.ini`. A run that does not end (no answer of the
+  plug-in, REAPER stopped by a dialog) leaves REAPER open on the copy: quit it, then run `cmgs_test.sh --restore` (the
+  settings put back, the copy removed); a new run refuses to start until then. With `--keep`, open another project
+  before quitting REAPER.
 - Exit status: 0 all the scripts are correct, 1 some are not, 2 the run failed.
 
 Example:
@@ -50,7 +53,9 @@ Example:
         end                            the end (REAPER stays open)
 
 3. The results go to `REAPER/CMGS-run-result.txt`: one line per instruction (`ok`, `timeout`, `no answer`…), `log <file>`
-   for each log, `done` at the end. The shell shows them, then runs `check_scripts.py` on each log.
+   for each log, `done` at the end. The shell shows them, then checks each script in the log exported just after it
+   (`check_scripts.py <log> -s <a folder with that script alone>`, 2026-12-01): the ring of the log may have lost the
+   first scripts of a long series by the end of it.
 
 The requests to the plugins go through a mailbox in gmem (`rmtSeq` … `rmtStr`, `mSL_gmem_map`); each application answers
 them in `@gfx` (`mSL_Remote.jsfx-inc`, `rmt_Poll`): 1 compile and run a file, 2 export the log, 3 tell whether it is idle.
@@ -58,7 +63,8 @@ them in `@gfx` (`mSL_Remote.jsfx-inc`, `rmt_Poll`): 1 compile and run a file, 2 
 ## Limits
 
 - The tests that need the mouse (a file dropped on a module, the round trip of a session into a blank plug-in) stay manual.
-- The log is a ring of about 800 lines: it is exported after each script (a long series stays checkable).
+- The log is a ring of about 800 lines: it is exported after each script, and each script is checked in its own log (a
+  long series stays checkable ; a single script that writes more than 800 lines can not be checked whole).
 - A script that leaves a thread running (waiting for an event that never comes) ends in `timeout`; the series goes on.
 - REAPER starts with `-nosplash -ignoreerrors`; a dialog at its start (an audio device missing…) stops the run: the shell
   gives up after its total delay and leaves REAPER open.

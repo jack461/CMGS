@@ -1,0 +1,407 @@
+/*
+    Espaces-ModInputs.jsfx-inc  (2026-12-01)
+
+    The modulation inputs of the projectors and of their spatial sources (step 3 of the design "Modulations,
+    méta-algorithmes et réverbération", see CMGS-Internals) : each projector p (0 ... akousmax - 1) has PMI_N inputs,
+    the projector (0 Volume, 1 Hyper, 2 Ambitus, 3 Blur, 4 Morph) then its spatial source (5 Speed, 6 X, 7 Y, 8 Yaw,
+    9 Size) ; an input takes the output of a block of modulation (the modules "Meta-Block A" ... "H", see Espaces-Meta ; a
+    curve : a LFO of shape Curve), with a depth (-100 ... 100) and a law (mod_Law of mSL_Modulators : the default action
+    of the setting, or Add, Scale, Octaves, Decibels ; unipolar). The setting saved is not changed : @block computes the
+    value modulated (pmi_V) where the setting acts, and keeps it (pmi_eff) for the cells :
+        Volume   dB (Add : the depth in dB), within the range of the volumes (0 dB at most) ; -inf stays silent
+                 (prv_PVolBlock)
+        Hyper    the position of the Hyper Slider (Add : the depth in % of the whole), held in [0, 1], around in the mode
+                 Circular (computehypconf ; only in the mode Hyper Slider)
+        Ambitus  the configurations of the Hyper Slider (Add : the depth in configurations), 2 ... HYP_AMAX (rebuildhypconf)
+        Blur     0 ... 100 % (Add : the depth in %), its dry and wet parts (prx_blurdry, prx_blurwet)
+        Morph    the time of the morphing (Octaves : the depth in octaves), taken when a morphing starts (buildiff)
+        Speed    the speed of the motion (turns per minute ; Add : the depth in turns per minute ; sp_Motion)
+        X, Y     a displacement of the group of points in the room (Add : the depth in % of the half-room ; sp_Place)
+        Yaw      its rotation around the vertical (Add : the depth in % of a half turn ; sp_Place)
+        Size     its size (Octaves : the depth in octaves ; sp_Place)
+    An input (pmi_tab + (p * PMI_N + j) * PMI_W) : 0 the source (a block + 1 ; 0 : none), 1 the depth, 2 the law (the flags
+    of mod_Law : bits 2 ... 4 the action, 0 the default one ; mod_ModF_Uni unipolar), 3 (free). An input is active when its
+    source is a block with a type.
+
+    Shown (on demand : the menu of the cell of the projector) by a line of 10 cells under the pad of the views "Projector
+    A" ... "H" (the inputs 0 ... 4) and "Space A" ... "D" (5 ... 9) : the source (left : the next block with a type ; Shift :
+    the previous one ; right : the menu, the source, the law) and its depth (the rule Std of the cells of values).
+    Saved with the project : record 'pmi1', the last one (pmi_Serialize).
+
+    Included after mSL_Modulators, before Espaces-Spatial (sp_Motion, sp_Place call pmi_V) ; the blocks (mb_lib, mb_out,
+    MB_N, MB_BS : Espaces-Meta, included later) are only read at run time. pmi_V and the functions of @block are called by
+    @block only (the local variables of a function are shared by its callers).
+*/
+
+PMI_N = 10; PMI_W = 4; PMI_NP = 24; // (akousmax)
+pmi_tab = make_array(PMI_NP * PMI_N * PMI_W);
+pmi_eff = make_array(PMI_NP * PMI_N);   // (@block) the values modulated
+pmi_act = make_array(PMI_NP * PMI_N);   // (@block) 1 : the input is active
+pmi_was = make_array(PMI_NP * PMI_N);   // (@block) it was active (Blur, Morph : the setting given back when it stops)
+pmi_vP = make_array(8);                 // the views "Projector A" ... "H" : the line of the inputs shown
+pmi_vS = make_array(4);                 // the views "Space A" ... "D"
+pmi_hdr = make_array(4);
+pmi_DList = "-100|-50|-25|-10|-5|-2|-1|-0.5|0|0.5|1|2|5|10|25|50|100";
+pmi_DCnt = 17;
+strcpy(#pmi_mnu, ""); strcpy(#pmi_it, ""); strcpy(#pmi_t1, ""); strcpy(#pmi_t2, "");
+
+function pmi_Q(p, j) ( pmi_tab + (max(0, min(PMI_NP - 1, p|0)) * PMI_N + max(0, min(PMI_N - 1, j|0))) * PMI_W; );
+function pmi_Name(j)
+(
+    (j === 0) ? "Vol" : (j === 1) ? "Hyper" : (j === 2) ? "Ambitus" : (j === 3) ? "Blur" : (j === 4) ? "Morph" :
+    (j === 5) ? "Speed" : (j === 6) ? "X" : (j === 7) ? "Y" : (j === 8) ? "Yaw" : "Size";
+);
+function pmi_LName(j)
+(
+    (j === 0) ? "Volume" : (j === 1) ? "Hyper Slider" : (j === 2) ? "Ambitus" : (j === 3) ? "Blur" : (j === 4) ? "Morphing time" :
+    (j === 5) ? "Speed of the motion" : (j === 6) ? "X (displacement)" : (j === 7) ? "Y (displacement)" : (j === 8) ? "Yaw" : "Size";
+);
+// the default action of the input j (mod_ModA_...) ; the unit of its depth (action Add) ; its default depth
+function pmi_DA(j) ( ((j === 4) || (j === 9)) ? mod_ModA_Oct : mod_ModA_Add; );
+function pmi_K(j) ( ((j === 1) || (j === 6) || (j === 7)) ? 0.01 : (j === 8) ? $pi / 100 : 1; );
+function pmi_DefD(j)
+(
+    (j === 0) ? 6 : (j === 1) ? 25 : (j === 2) ? 2 : (j === 3) ? 25 : (j === 4) ? 1 : (j === 5) ? 5 :
+    ((j === 6) || (j === 7)) ? 25 : (j === 8) ? 25 : 0.5;
+);
+// (2026-12-01, step 4b) The named output of the block i (0 ...) : "meta.output" into dst, 1 ; 0 if no meta names it (the
+// outputs of the metas, see Espaces-Algo : included later, its arrays read at run time ; @gfx only)
+function pmi_OutLab(i, dst) local(m, o, a, r, n, c, k)
+(
+    r = 0; m = 0;
+    while (!r && (m < MA_N)) (
+        a = ma_lib + m * MA_S;
+        a[0] ? (
+            o = 0;
+            while (!r && (o < MA_ON)) (
+                n = a + MA_O0 + o * MA_OW;
+                (n[1] && (n[0] === i + 1)) ? (
+                    r = 1; strcpy(dst, ""); k = 0;
+                    while ((k < 32) && ((c = a[32 + k]) > 0)) ( sprintf(#pmi_ch, "%c", c); strcat(dst, #pmi_ch); k += 1; );
+                    strcat(dst, ".");
+                    k = 0; while ((k < 16) && ((c = n[4 + k]) > 0)) ( sprintf(#pmi_ch, "%c", c); strcat(dst, #pmi_ch); k += 1; );
+                );
+                o += 1;
+            );
+        );
+        m += 1;
+    );
+    r;
+);
+// the source of the input q is a block with a type (pmi_Ok : @gfx ; pmi_OkB : @block, the arguments of a function being
+// shared by its callers as its local variables)
+function pmi_Ok(q) ( (q[0] >= 1) && (q[0] <= MB_N) && (mb_lib > 0) && (mb_lib[(q[0] - 1) * MB_BS] > 0); );
+function pmi_OkB(q) ( (q[0] >= 1) && (q[0] <= MB_N) && (mb_lib > 0) && (mb_lib[(q[0] - 1) * MB_BS] > 0); );
+
+// (@block) The setting b of the projector p (0 ...) modulated by its input j : the value kept in pmi_eff ; b if the input
+// is not active
+function pmi_V(p, j, b) local(q, k, da, u)
+(
+    k = p * PMI_N + j; q = pmi_tab + k * PMI_W;
+    ((p >= 0) && (p < PMI_NP) && pmi_OkB(q)) ? (
+        pmi_act[k] = 1;
+        // (as pmi_DA, pmi_K : those are called by @gfx too)
+        da = ((j === 4) || (j === 9)) ? mod_ModA_Oct : mod_ModA_Add;
+        u = ((j === 1) || (j === 6) || (j === 7)) ? 0.01 : (j === 8) ? $pi / 100 : 1;
+        b = mod_Law(mb_out[q[0] - 1], b, q[2], 1, q[1], da, u);
+    ) : (
+        pmi_act[k] = 0;
+    );
+    pmi_eff[k] = b;
+);
+// (@block) the input j of the projector p is active (as computed by the last pmi_V)
+function pmi_On(p, j) ( pmi_act[p * PMI_N + j]; );
+
+// (@block, the loop of the projectors) Blur, Hyper, Ambitus, Morph of the projector pp (its flags f) : the blur applied,
+// returns the flags of the changes of the Hyper Slider (hypslch, hypamch) when its position or its ambitus moved
+function pmi_ProjBlock(pp, f) local(p, k, e, r, o)
+(
+    p = pp[prx_fident] - 1; r = 0;
+    ((p >= 0) && (p < PMI_NP)) ? (
+        k = p * PMI_N;
+        // Blur : its dry and wet parts (given back from the setting when the input stops)
+        e = pmi_V(p, 3, pp[prx_blurval]);
+        pmi_act[k + 3] ? (
+            e = max(0, min(100, e)); pmi_eff[k + 3] = e;
+            pp[prx_blurdry] = sqrt((100 - e) / 100); pp[prx_blurwet] = sqrt(e / 100);
+            pmi_was[k + 3] = 1;
+        ) : pmi_was[k + 3] ? (
+            e = max(0, min(100, pp[prx_blurval]));
+            pp[prx_blurdry] = sqrt((100 - e) / 100); pp[prx_blurwet] = sqrt(e / 100);
+            pmi_was[k + 3] = 0;
+        );
+        // Morph : the value for the next morphing (pmi_Morph)
+        e = pmi_V(p, 4, pp[prx_svmorph]);
+        pmi_act[k + 4] ? (pmi_eff[k + 4] = max(sldconfswtimmin, min(sldconfswtimmax, e)));
+        // Hyper : the position (around in the mode Circular) ; Ambitus
+        o = pmi_eff[k + 1]; // (the position applied : pmi_V writes the new one)
+        e = pmi_V(p, 1, pp[prx_svhypsl]);
+        pmi_act[k + 1] ? (
+            (pp[prx_hypmode] === 1) ? (e -= floor(e)) : (e = max(0, min(1, e))); // (Circular : around)
+            ((abs(e - o) > 0.00001) || !pmi_was[k + 1]) ? (r |= hypslch);
+            pmi_eff[k + 1] = e; pmi_was[k + 1] = 1;
+        ) : pmi_was[k + 1] ? (
+            r |= hypslch; pmi_was[k + 1] = 0;
+        );
+        e = pmi_V(p, 2, pp[prx_svhypam]);
+        pmi_act[k + 2] ? (
+            e = max(2, min(HYP_AMAX, floor(e + 0.5)));
+            (e !== pmi_was[k + 2]) ? (r |= hypamch);
+            pmi_eff[k + 2] = pmi_was[k + 2] = e;
+        ) : pmi_was[k + 2] ? (
+            r |= hypamch; pmi_was[k + 2] = 0;
+        );
+        ((f & hypmodon) === 0) ? (r = 0);
+    );
+    r;
+);
+// (@block) the position of the Hyper Slider of the projector pp (computehypconf), its ambitus (rebuildhypconf)
+function pmi_HypOf(pp) local(p)
+(
+    p = pp[prx_fident] - 1;
+    ((p >= 0) && (p < PMI_NP) && pmi_act[p * PMI_N + 1]) ? pmi_eff[p * PMI_N + 1] : pp[prx_svhypsl];
+);
+function pmi_AmbOf(pp) local(p)
+(
+    p = pp[prx_fident] - 1;
+    ((p >= 0) && (p < PMI_NP) && pmi_act[p * PMI_N + 2]) ? pmi_eff[p * PMI_N + 2] : pp[prx_svhypam];
+);
+// (@block) a morphing starts (before buildiff) : its time from the input Morph when it is active (given back from the
+// setting when the input stops)
+function pmi_Morph(pp) local(p, k, b)
+(
+    p = pp[prx_fident] - 1;
+    ((p >= 0) && (p < PMI_NP)) ? (
+        k = p * PMI_N + 4;
+        pmi_act[k] ? (
+            pp[prx_steps] = b = max(1, pmi_eff[k] * srate);
+            pp[prx_coefinc] = 2 / (b * (b + 1));
+            pmi_was[k] = 1;
+        ) : pmi_was[k] ? (
+            pp[prx_steps] = b = max(1, pp[prx_svmorph] * srate);
+            pp[prx_coefinc] = 2 / (b * (b + 1));
+            pmi_was[k] = 0;
+        );
+    );
+);
+// (@block) an input of the spatial source of the projector p is active : its points placed again at each block
+// (from the inputs themselves : sp_Place, where pmi_V marks them active, runs only when something changed)
+function pmi_SpAct(p) local(j, r)
+(
+    r = 0;
+    ((p >= 0) && (p < PMI_NP)) ? ( j = 5; loop(5, pmi_OkB(pmi_tab + (p * PMI_N + j) * PMI_W) ? (r = 1); j += 1;); );
+    r;
+);
+
+// (@gfx) The label of the value modulated of the input j of the projector p, into s
+function pmi_EffFmt(p, j, s) local(v)
+(
+    v = pmi_eff[p * PMI_N + j];
+    (j === 0) ? sprintf(s, "%.1f", v) : (j === 1) ? sprintf(s, "%.2f", v) : ((j === 2) || (j === 3)) ? sprintf(s, "%d", v) :
+    (j === 4) ? sprintf(s, "%.2fs", v) : (j === 5) ? sprintf(s, "%.1f", v) : ((j === 6) || (j === 7)) ? sprintf(s, "%.2f", v) :
+    (j === 8) ? sprintf(s, "%d°", floor(v * 180 / $pi + 0.5)) : sprintf(s, "%.2f", v);
+    s;
+);
+// (@gfx) The label of the depth d of the input j (its law f), into s : what the output of the block (-1 ... 1) changes
+function pmi_DepthFmt(j, d, f, s) local(a, u, x)
+(
+    a = (f >> 2) & 7; (a === 0) ? (a = pmi_DA(j));
+    u = (f & mod_ModF_Uni) ? ((d < 0) ? "-" : "+") : ((d < 0) ? "∓" : "±");
+    x = abs(d);
+    (a === mod_ModA_Scale) ? sprintf(s, "%s%g %%", u, x * 100) :
+    (a === mod_ModA_Oct) ? sprintf(s, "%s%g oct", u, x) :
+    (a === mod_ModA_dB) ? sprintf(s, "%s%g dB", u, x) :
+    (j === 0) ? sprintf(s, "%s%g dB", u, x) :
+    ((j === 1) || (j === 6) || (j === 7) || (j === 3)) ? sprintf(s, "%s%g %%", u, x) :
+    (j === 2) ? sprintf(s, "%s%g conf", u, x) :
+    (j === 4) ? sprintf(s, "%s%g s", u, x) :
+    (j === 5) ? sprintf(s, "%s%g /m", u, x) :
+    (j === 8) ? sprintf(s, "%s%g°", u, x * 1.8) :
+    sprintf(s, "%s%g", u, x * pmi_K(j));
+    s;
+);
+
+// The pad : one line of 10 cells (the source and the depth of 5 inputs), shared by the views (its labels set before each
+// drawing)
+PMI_PSIZ = 10;
+pad_PMI = make_jpad(ui_jpad_ty_act | ui_jpad_mk_labs | ui_jpad_mk_colors, 1, 10, PMI_PSIZ);
+ui_jpad_label(pad_PMI, "ModInputs", 0);
+pad_PMI_Labs = pad_PMI + pad_PMI[ui_jpad_labs];
+pad_PMI_Colrs = pad_PMI + pad_PMI[ui_jpad_clrs];
+i__k = 0; loop(PMI_PSIZ, pad_PMI_Colrs[i__k] = Col_Inactive; pad_PMI_Labs[i__k] = ""; i__k += 1;);
+
+// The item k (0 ...) of a list "a|b|c" into dst (as sx_Nth, Espaces-Space3D, included later)
+function pmi_Nth(list, k, dst) local(p, len, p0)
+(
+    len = strlen(list); p = 0;
+    while ((k > 0) && (p < len)) ( (str_getchar(list, p) === '|') ? k -= 1; p += 1; );
+    p0 = p;
+    while ((p < len) && (str_getchar(list, p) !== '|')) (p += 1;);
+    strcpy_substr(dst, list, p0, p - p0);
+);
+// the name of the type of the block i (0 ...)
+function pmi_TyName(i) local(t)
+(
+    t = mb_lib[max(0, min(MB_N - 1, i)) * MB_BS];
+    (t === 1) ? "LFO" : (t === 2) ? "Random" : (t === 3) ? "Math" : "-";
+);
+// The next block with a type after the source s (d 1 ; -1 : before), around through "none" (0)
+function pmi_NextSrc(s, d) local(n, r)
+(
+    n = MB_N + 1; r = -1;
+    while ((n > 0) && (r < 0)) (
+        s = (s + d + MB_N + 1) % (MB_N + 1);
+        ((s === 0) || (mb_lib[(s - 1) * MB_BS] > 0)) ? (r = s);
+        n -= 1;
+    );
+    max(0, r);
+);
+// The menu of the source of the input j of the projector p : its source, its law ; changes the input
+function pmi_SrcMenu(p, j) local(q, m, k, a)
+(
+    q = pmi_Q(p, j);
+    sprintf(#pmi_mnu, "#%s : projector %d|%sNone", pmi_LName(j), p + 1, (q[0] === 0) ? "!" : "");
+    k = 0;
+    loop(MB_N,
+        ((k % 16) === 0) ? (sprintf(#pmi_it, "|>B%d ... B%d", k + 1, k + 16); strcat(#pmi_mnu, #pmi_it););
+        sprintf(#pmi_it, "|%s%sB%d  %s", ((k % 16) === 15) ? "<" : "", (q[0] === k + 1) ? "!" : "", k + 1, pmi_TyName(k));
+        pmi_OutLab(k, #pmi_t1) ? (strcat(#pmi_it, "  "); strcat(#pmi_it, #pmi_t1);); // (2026-12-01 : the named output of a meta)
+        strcat(#pmi_mnu, #pmi_it);
+        k += 1;
+    );
+    a = (q[2] >> 2) & 7;
+    sprintf(#pmi_it, "||>Law|%sDefault (%s)|%sAdd|%sScale|%sOctaves|<%sDecibels|%sUnipolar (0 ... the depth)",
+        (a === 0) ? "!" : "", (pmi_DA(j) === mod_ModA_Oct) ? "Octaves" : "Add", (a === 1) ? "!" : "", (a === 2) ? "!" : "",
+        (a === 3) ? "!" : "", (a === 4) ? "!" : "", (q[2] & mod_ModF_Uni) ? "!" : "");
+    strcat(#pmi_mnu, #pmi_it);
+    gfx_x = mouse_x; gfx_y = mouse_y;
+    m = gfx_showmenu(#pmi_mnu); uix_menu_end(m > 0);
+    // (the items : 1 the title, 2 None, 3 ... 66 the blocks, 67 ... 71 the laws, 72 unipolar)
+    (m === 2) ? (q[0] = 0) :
+    ((m >= 3) && (m < 3 + MB_N)) ? (q[0] = m - 2; (q[1] === 0) ? (q[1] = pmi_DefD(j));) :
+    ((m >= 3 + MB_N) && (m < 8 + MB_N)) ? (q[2] = (q[2] - (q[2] & 28)) | ((m - 3 - MB_N) << 2)) :
+    (m === 8 + MB_N) ? (q[2] = q[2] ~ mod_ModF_Uni);
+    prv_dirty = 1; prv_dirtyT = time_precise(); // (the project changed : gl_Gfx)
+);
+// The value of the cell c of the pad (the depths : the odd cells) set to x
+function pmi_SetCell(p, j0, c, x) local(q)
+(
+    ((c >= 0) && (c < PMI_PSIZ) && (c & 1)) ? (
+        q = pmi_Q(p, j0 + (c >> 1)); q[1] = max(-100, min(100, x));
+        prv_dirty = 1; prv_dirtyT = time_precise();
+    );
+);
+// A clic on the cell c of the pad (the inputs j0 ... j0 + 4 of the projector p ; ev : the event of the pad)
+function pmi_Cell(p, j0, c, ev) local(q, j, rc, sh, m, k, x, best)
+(
+    j = j0 + (c >> 1); q = pmi_Q(p, j);
+    rc = ev & ui_jpad_ev_rmc; sh = mouse_cap & 8;
+    ((c & 1) === 0) ? (
+        // the source : left, the next block with a type (Shift : the previous one) ; right, the menu ; Cmd + Shift : none
+        ui_jreset_std(ev) ? (q[0] = 0) :
+        rc ? pmi_SrcMenu(p, j) :
+        !(mouse_cap & 4) ? (
+            q[0] = pmi_NextSrc(q[0], sh ? -1 : 1);
+            ((q[0] > 0) && (q[1] === 0)) ? (q[1] = pmi_DefD(j));
+        );
+    ) : (
+        // the depth (the rule Std : the drags, a value typed : pmi_Drag) : left, the next value of the list (Shift : the
+        // previous one) ; right, the menu ; Cmd + Shift + left, the default
+        (rc && ui_jtype_recent()) ? 0 :
+        ui_jreset_std(ev) ? (q[1] = pmi_DefD(j)) :
+        rc ? (
+            !(mouse_cap & 4) ? (
+                sprintf(#pmi_mnu, "#Depth : %s|Default (%g)|", pmi_LName(j), pmi_DefD(j));
+                strcat(#pmi_mnu, pmi_DList);
+                gfx_x = mouse_x; gfx_y = mouse_y;
+                m = gfx_showmenu(#pmi_mnu); uix_menu_end(m > 0);
+                (m === 2) ? (q[1] = pmi_DefD(j)) :
+                (m >= 3) ? ( pmi_Nth(pmi_DList, m - 3, #pmi_t1); q[1] = max(-100, min(100, ui_parsenumber(#pmi_t1, q[1]))); );
+            );
+        ) :
+        !(mouse_cap & 4) ? (
+            // the next value of the list after the depth (Shift : before it)
+            best = sh ? -100 : 100; k = 0;
+            loop(pmi_DCnt,
+                pmi_Nth(pmi_DList, k, #pmi_t1); x = ui_parsenumber(#pmi_t1, 0);
+                (sh ? ((x < q[1] - 0.000001) && (x > best)) : ((x > q[1] + 0.000001) && (x < best))) ? (best = x);
+                k += 1;
+            );
+            q[1] = best;
+        );
+    );
+    prv_dirty = 1; prv_dirtyT = time_precise();
+    ui_GFXdoNow |= 4;
+);
+// The drags of the pad (the depths : the rule Std, a drag or Cmd + drag, a potentiometer ; Cmd + right, a value typed) ;
+// returns the flags of ui_jdrag (owner : blockId + 0.25)
+function pmi_Drag(blockId, p, j0, c) local(o, q, d)
+(
+    o = blockId + 0.25;
+    ((c >= 0) && (c < PMI_PSIZ) && (c & 1)) ? (
+        q = pmi_Q(p, j0 + (c >> 1));
+        ui_jdrag_can_start() ? ui_jdrag_start(o, c, q[1], -100, 100, 4000, 0);
+        ui_jtype_can_start_std() ? ui_jtype_start(o, c, q[1], -100, 100, "Depth");
+    );
+    d = ui_jdrag(o);
+    (d & 1) ? pmi_SetCell(p, j0, ui_jdrag_cell, ui_jdrag_v);
+    ui_jtype(o) ? pmi_SetCell(p, j0, ui_jtype_cell, ui_jtype_v);
+    d;
+);
+// The line of the inputs j0 ... j0 + 4 of the projector p (0 ...), in the current rectangle (blockId : the module)
+function pmi_Pad(blockId, p, j0) local(j, q, c, zz, dr, an)
+(
+    mSL_setStrArray(pad_PMI_Labs, PMI_PSIZ);
+    an = 0; j = 0;
+    loop(5,
+        q = pmi_Q(p, j0 + j); c = 2 * j;
+        pmi_Ok(q) ? (
+            pmi_EffFmt(p, j0 + j, #pmi_t2);
+            pmi_OutLab(q[0] - 1, #pmi_t1) ? sprintf(pad_PMI_Labs[c], "%s~%s %s", pmi_Name(j0 + j), #pmi_t1, #pmi_t2) :
+                sprintf(pad_PMI_Labs[c], "%s~B%d %s", pmi_Name(j0 + j), q[0], #pmi_t2);
+            pad_PMI_Colrs[c] = Color_Limegreen; an = 1;
+        ) : (q[0] > 0) ? (
+            sprintf(pad_PMI_Labs[c], "%s~B%d (-)", pmi_Name(j0 + j), q[0]);
+            pad_PMI_Colrs[c] = Col_P6;
+        ) : (
+            sprintf(pad_PMI_Labs[c], "%s : none", pmi_Name(j0 + j));
+            pad_PMI_Colrs[c] = Col_P1;
+        );
+        pmi_DepthFmt(j0 + j, q[1], q[2], pad_PMI_Labs[c + 1]);
+        pad_PMI_Colrs[c + 1] = (q[0] > 0) ? Col_P2 : Col_Inactive;
+        j += 1;
+    );
+    // the roles : the sources (Choice ; active : selected), the depths (Value)
+    ui_jpad_roles_set(pad_PMI, 0, "cvcvcvcvcv");
+    d3_Pad_Modes(pad_PMI, pad_PMI_Labs, pad_PMI_Colrs, PMI_PSIZ);
+    j = 0; loop(5, ui_jpad_mark(pad_PMI, 2 * j, pmi_Ok(pmi_Q(p, j0 + j)), 0); j += 1;);
+    zz = control_jpad(pad_PMI);
+    c = ui_jpad_cell_at();
+    dr = pmi_Drag(blockId, p, j0, c);
+    (zz > 0) ? (
+        ui_GFXdoNow |= 4;
+        ((zz & (ui_jpad_ev_lmc | ui_jpad_ev_rmc)) && !((zz & ui_jpad_ev_lmc) && (dr & 2))) ? pmi_Cell(p, j0, pad_PMI[ui_jpad_last] - 1, zz);
+    );
+    an ? (uix_janim = 1); // (the values move : drawn at each run)
+);
+
+// Save / load with the project : the inputs, the lines shown (record 'pmi1', the last one : older projects end before it)
+function pmi_Serialize()
+(
+    (file_avail(0) >= 0) ? (
+        (file_avail(0) > 0) ? (
+            memset(pmi_hdr, 0, 4);
+            load_mem(0, pmi_hdr, 4);
+            ((pmi_hdr[0] === 'pmi1') && (pmi_hdr[1] === PMI_NP) && (pmi_hdr[2] === PMI_N) && (pmi_hdr[3] === PMI_W)) ? (
+                load_mem(0, pmi_tab, PMI_NP * PMI_N * PMI_W);
+                load_mem(0, pmi_vP, 8); load_mem(0, pmi_vS, 4);
+                mSL_log(SysLogBox, "The modulation inputs of the projectors loaded");
+            );
+        );
+    ) : (
+        pmi_hdr[0] = 'pmi1'; pmi_hdr[1] = PMI_NP; pmi_hdr[2] = PMI_N; pmi_hdr[3] = PMI_W;
+        save_mem(0, pmi_hdr, 4);
+        save_mem(0, pmi_tab, PMI_NP * PMI_N * PMI_W);
+        save_mem(0, pmi_vP, 8); save_mem(0, pmi_vS, 4);
+    );
+);

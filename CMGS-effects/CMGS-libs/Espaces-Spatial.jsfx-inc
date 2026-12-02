@@ -757,9 +757,10 @@ function sp_Clear(p)
 // The motion of the projector p : the phase (audio time), the group center on the path and the direction of the path
 // there (sp_wk) ; 1 when they changed
 function sp_Motion(p)
-local(st, w, d, b, m, ph, u, lt, lo, hi, mid, q, r, f, x, y, z, dx, dy, dz, l, mv)
+local(st, w, d, b, m, ph, u, lt, lo, hi, mid, q, r, f, x, y, z, dx, dy, dz, l, mv, spd)
 (
     st = sp_st + p * SP_SS; w = sp_wk + p * SP_WS;
+    spd = pmi_V(p, 5, st[sp_fSpeed]); // (2026-12-01 : the speed modulated, see Espaces-ModInputs)
     b = sp_tAct[p];
     m = sp_pathN[p * 2 + b];
     d = sp_path + (p * 2 + b) * SP_PTS * SP_PW;
@@ -770,8 +771,8 @@ local(st, w, d, b, m, ph, u, lt, lo, hi, mid, q, r, f, x, y, z, dx, dy, dz, l, m
         x = d[0]; y = d[1]; z = d[2];
     ) : (
         ph = w[sp_wPhase];
-        (st[sp_fAnim] && (st[sp_fSpeed] != 0)) ? (
-            ph += st[sp_fSpeed] / 60 * sp_dt;
+        (st[sp_fAnim] && (spd != 0)) ? (
+            ph += spd / 60 * sp_dt;
             ph -= floor(ph);
             w[sp_wPhase] = ph;
         );
@@ -816,14 +817,16 @@ local(st, w, d, b, m, ph, u, lt, lo, hi, mid, q, r, f, x, y, z, dx, dy, dz, l, m
 // pitched (around x), turned (yaw, around z), in the frame of the room or of the trajectory (front = the direction of
 // the motion, reversed when the speed is negative), around the group center ; limited to the room (option)
 function sp_Place(p, n)
-local(st, w, lay, pos, k, x, y, z, a, sc, fx, fy, fz, rx, ry, rz, ux, uy, uz, l, crl, srl, cpt, spt, cyw, syw, cl)
+local(st, w, lay, pos, k, x, y, z, a, sc, fx, fy, fz, rx, ry, rz, ux, uy, uz, l, crl, srl, cpt, spt, cyw, syw, cl, gx, gy)
 (
     st = sp_st + p * SP_SS; w = sp_wk + p * SP_WS;
+    // (2026-12-01) the modulation inputs (see Espaces-ModInputs) : X, Y displace the group in the room, Yaw turns it, Size
+    gx = w[sp_wGx] + pmi_V(p, 6, 0); gy = w[sp_wGy] + pmi_V(p, 7, 0);
     lay = sp_lay + (p * 2 + sp_lAct[p]) * SP_MAXP * 3;
     pos = sp_pos + p * SP_MAXP * 3;
     fx = 0; fy = 1; fz = 0; rx = 1; ry = 0; rz = 0; ux = 0; uy = 0; uz = 1;
     st[sp_fFrame] ? (
-        l = (st[sp_fSpeed] < 0) ? -1 : 1;
+        l = (pmi_eff[p * PMI_N + 5] < 0) ? -1 : 1; // (the speed modulated, sp_Motion)
         fx = l * w[sp_wDx]; fy = l * w[sp_wDy]; fz = l * w[sp_wDz];
         // right = front x vertical ; a vertical motion : front x (0, 1, 0)
         rx = fy; ry = - fx; rz = 0;
@@ -833,10 +836,11 @@ local(st, w, lay, pos, k, x, y, z, a, sc, fx, fy, fz, rx, ry, rz, ux, uy, uz, l,
         // up = right x front
         ux = ry * fz - rz * fy; uy = rz * fx - rx * fz; uz = rx * fy - ry * fx;
     );
-    sc = st[sp_fSpread] * st[sp_fGsc];
+    sc = st[sp_fSpread] * max(0.01, min(20, pmi_V(p, 9, st[sp_fGsc])));
     crl = cos(st[sp_fRoll]); srl = sin(st[sp_fRoll]);
     cpt = cos(st[sp_fPitch]); spt = sin(st[sp_fPitch]);
-    cyw = cos(st[sp_fYaw]); syw = sin(st[sp_fYaw]);
+    a = pmi_V(p, 8, st[sp_fYaw]);
+    cyw = cos(a); syw = sin(a);
     cl = st[sp_fClamp];
     k = 0;
     loop(n,
@@ -844,8 +848,8 @@ local(st, w, lay, pos, k, x, y, z, a, sc, fx, fy, fz, rx, ry, rz, ux, uy, uz, l,
         a = x * crl + z * srl; z = - x * srl + z * crl; x = a;      // roll
         a = y * cpt - z * spt; z = y * spt + z * cpt; y = a;        // pitch
         a = x * cyw - y * syw; y = x * syw + y * cyw; x = a;        // yaw
-        a = w[sp_wGx] + x * rx + y * fx + z * ux; pos[3*k] = cl ? max(-1, min(1, a)) : a;
-        a = w[sp_wGy] + x * ry + y * fy + z * uy; pos[3*k+1] = cl ? max(-1, min(1, a)) : a;
+        a = gx + x * rx + y * fx + z * ux; pos[3*k] = cl ? max(-1, min(1, a)) : a;
+        a = gy + x * ry + y * fy + z * uy; pos[3*k+1] = cl ? max(-1, min(1, a)) : a;
         a = w[sp_wGz] + x * rz + y * fz + z * uz; pos[3*k+2] = cl ? max(-1, min(1, a)) : a;
         k += 1;
     );
@@ -946,6 +950,7 @@ local(p, pp, n, chg, nspk)
             ((n > 0) && (nspk > 0)) ? (
                 (pp[prx_spv] <= 0) ? (sp_Clear(p); chg = 1;); // it becomes spatial : the gains rise from 0
                 sp_Motion(p) ? (chg = 1);
+                pmi_SpAct(p) ? (chg = 1); // (2026-12-01 : modulated, see Espaces-ModInputs ; pmi_V in sp_Motion, sp_Place)
                 chg ? (
                     sp_Place(p, n);
                     sp_Gains(p, n);

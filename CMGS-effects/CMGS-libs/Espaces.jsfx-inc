@@ -954,6 +954,17 @@ SP_MAXP = 128;  // their points 1 ... 128
 sp_srcN = make_array(SP_NSRC);
 sp_srcP = make_array(SP_NSRC * SP_MAXP * 3);
 sp_defSeq = 0;
+// (2026-12-01) the sources that are an image of the speakers ("source n : speakers [first [last]] ;") : first + 256 * last
+// (0 : an ordinary source) ; their points are made again from the speakers at each change of these (sp_SrcSpk)
+sp_srcSpk = make_array(SP_NSRC);
+// (2026-12-01) the named layouts of the speakers ("hppos "name" ... ;", "hppos use "name" ;", see hpl_ in Espaces-Set-Table) :
+// HPL_N layouts, each its name (characters), its positions (as HP_Positions : 4 words per speaker number), the count of
+// their words, its frame and size (hp_Geo, 8 words) then its activations (hp_Act, 129) ; the active one is in HP_Positions,
+// hp_Geo, hp_Act, and copied in its slot hpl_cur (-1 : the active layout has no name)
+HPL_N = 8; HPL_NL = 32; HPL_PW = 129 * 4; HPL_GW = 8 + 129;
+hpl_def = make_array(HPL_N); hpl_nm = make_array(HPL_N * HPL_NL); hpl_pos = make_array(HPL_N * HPL_PW);
+hpl_cnt = make_array(HPL_N); hpl_geo = make_array(HPL_N * HPL_GW); hpl_tG = make_array(HPL_GW);
+hpl_cur = -1; hpl_tgt = -1; hpl_umode = 0; hpl_used = 0; hpl_quiet = 0; hpl_lgk = -1;
 historywa = make_array(historysiz); // Area for history keeping
 firstgroup = groupdefs = make_array(groupdefsize); // contents of groups
 paddef = firstgroup;
@@ -1484,6 +1495,48 @@ local(m)
         q[0] = 1; q[1] = 1; q[2] = 1;
     );
 );
+/*
+    (2026-12-01) The source s, an image of the speakers (sp_srcSpk[s] : first + 256 * last) : its points are the speakers
+    first ... last of the layout (HP_Positions), by increasing numbers (the point k receives the channel k), their
+    positions brought into the cube [-1, 1] as the spatial laws see them (hp_Cube) : with the trajectory Central Point at
+    the center, spread 100 % and size 1, each point is on its speaker ; moved, turned, enlarged, it is the image of the room
+    that moves. Made again at each change of the speakers (hp_End) and when the source is defined (Espaces-Set-Table) ;
+    no speaker : the source is empty (0 points)
+*/
+function sp_SrcSpk(s)
+local(f, l, c, i, n, k, m, q)
+(
+    f = sp_srcSpk[s] % 256; l = floor(sp_srcSpk[s] / 256); k = 0;
+    q = sp_srcP + s * SP_MAXP * 3;
+    memset(q, 0, SP_MAXP * 3);
+    ((f >= 1) && (HP_Positions > 0)) ? (
+        c = HP_Positions[-1]; m = hp_Old();
+        i = 0;
+        while ((i < c) && (k < SP_MAXP)) (
+            n = HP_Positions[i];
+            ((n >= f) && (n <= l)) ? (hp_Cube(i, m, q + 3 * k); k += 1;);
+            i += 4;
+        );
+    );
+    sp_srcN[s] = k;
+    k;
+);
+// all the sources that are images of the speakers (after a change of the speakers)
+function sp_SrcSpkAll()
+local(s)
+(
+    s = 1;
+    loop(SP_NSRC - 1,
+        (sp_srcSpk[s] > 0) ? (
+            sp_SrcSpk(s);
+            sprintf(#sp_spkw, "source %d : the image of the speakers %d ... %d, %d points", s, sp_srcSpk[s] % 256,
+                floor(sp_srcSpk[s] / 256), sp_srcN[s]);
+            mSL_log(SysLogBox, #sp_spkw);
+        );
+        s += 1;
+    );
+    sp_defSeq += 1;
+);
 HP_Tagets = make_array(129);
 HP_Power = make_array(129);
 HP_Model = make_array(129);
@@ -1703,6 +1756,8 @@ local (sik, pp)
     cf_reload = 1;
     // the sources of the spatial projectors (their numbers in the projectors stay : a source defined again is used)
     memset(sp_srcN, 0, SP_NSRC);
+    memset(sp_srcSpk, 0, SP_NSRC);
+    memset(hpl_def, 0, HPL_N); hpl_cur = -1; // (2026-12-01 : the named layouts of the speakers)
     // (2026-11-18) the speakers too (hppos : their positions, frame, size, activations ; before, "clear" kept them)
     HP_Positions = 0;
     (mm_usr_prot_hpps > 0) ? mm_usr_prot[mm_usr_prot_hpps] = 0;
@@ -1762,6 +1817,8 @@ kxw_actions = mSL_symbol("actions");
 kxw_color = mSL_symbol("color");
 kxw_hppos = mSL_symbol("hppos");
 kxw_source = mSL_symbol("source"); // the sources of the spatial projectors (Espaces-Spatial)
+kxw_use = mSL_symbol("use");           // (2026-12-01) "hppos use "name" ;" : the named layout of the speakers in use
+kxw_speakers = mSL_symbol("speakers"); // (2026-12-01) "source n : speakers [first [last]] ;" : an image of the speakers
 kxw_space = mSL_symbol("space");   // the source of a projector preset
 kxw_trajectory = mSL_symbol("trajectory"); // the library of trajectories of the spatial projectors (Espaces-Spatial)
 kxw_closed = mSL_symbol("closed");
@@ -3006,12 +3063,23 @@ function pns_Host_Modules(itdsp)
     blockDispNames[(itdsp += 1)] = "Sound Brush C";
     blockDispNames[(itdsp += 1)] = "Sound Brush D";
     pns_GrpTtl[6] = ">Sound Brush"; pns_GrpSum[6] = 0; pns_GrpFst[6] = blockSB0; pns_GrpNb[6] = 4;
-    // the modules "Meta A" ... "H" (2026-12-01, see Espaces-Meta : the blocks of modulation ; after "Sound Brush D" : the
+    // the modules "Meta-Block A" ... "H" (2026-12-01, see Espaces-Meta : the blocks of modulation ; after "Sound Brush D" : the
     // numbers of the modules are saved), in the sub-menu "Meta"
     blockMB0 = itdsp + 1;
-    i__k = 0; loop(8, blockDispNames[(itdsp += 1)] = (i__k === 0) ? "Meta A" : (i__k === 1) ? "Meta B" : (i__k === 2) ? "Meta C" :
-        (i__k === 3) ? "Meta D" : (i__k === 4) ? "Meta E" : (i__k === 5) ? "Meta F" : (i__k === 6) ? "Meta G" : "Meta H"; i__k += 1;);
-    pns_GrpTtl[7] = ">Meta"; pns_GrpSum[7] = 0; pns_GrpFst[7] = blockMB0; pns_GrpNb[7] = 8;
+    i__k = 0; loop(8, blockDispNames[(itdsp += 1)] = (i__k === 0) ? "Meta-Block A" : (i__k === 1) ? "Meta-Block B" : (i__k === 2) ? "Meta-Block C" :
+        (i__k === 3) ? "Meta-Block D" : (i__k === 4) ? "Meta-Block E" : (i__k === 5) ? "Meta-Block F" : (i__k === 6) ? "Meta-Block G" : "Meta-Block H"; i__k += 1;);
+    // (2026-12-01, the user : "Meta A" ... renamed "Meta-Block A" ..., "EMA" "Meta-Edit", "MA" "Meta-Set" ; saved by their numbers)
+    // the editors of meta-algorithms "Meta-Edit A" ... "D" and the user modules "Meta-Set A" ... "D" (2026-12-01, see Espaces-Algo ; after
+    // "Meta H" : the numbers of the modules are saved), in the same sub-menu "Meta"
+    blockEMA0 = itdsp + 1;
+    blockDispNames[(itdsp += 1)] = "Meta-Edit A"; blockDispNames[(itdsp += 1)] = "Meta-Edit B";
+    blockDispNames[(itdsp += 1)] = "Meta-Edit C"; blockDispNames[(itdsp += 1)] = "Meta-Edit D";
+    blockMAU0 = itdsp + 1;
+    blockDispNames[(itdsp += 1)] = "Meta-Set A"; blockDispNames[(itdsp += 1)] = "Meta-Set B";
+    blockDispNames[(itdsp += 1)] = "Meta-Set C"; blockDispNames[(itdsp += 1)] = "Meta-Set D";
+    pns_GrpTtl[7] = ">Meta"; pns_GrpSum[7] = 0; pns_GrpFst[7] = blockMB0; pns_GrpNb[7] = 16;
+    // (2026-12-01, the user) a line between the Meta-Block, the Meta-Edit and the Meta-Set (see mSL_Panes)
+    pns_SepB[0] = blockEMA0; pns_SepB[1] = blockMAU0; pns_SepN = 2;
     pns_GrpCnt = 8;
     itdsp;
 );
@@ -3054,6 +3122,8 @@ function d3_Pad_Modes(pad, labs, colrs, n) local(i, c)
 <? crv_part = 2; include("CMGS-libs/mSL_Curves.jsfx-inc"); ?>
 // (2026-12-01) the engines of the modulations, common with Interstys (LFO, Random, Math, the laws of the inputs)
 <? include("CMGS-libs/mSL_Modulators.jsfx-inc"); ?>
+// the modulation inputs of the projectors and of their spatial sources (2026-12-01, step 3 ; before Espaces-Spatial)
+<? include("CMGS-libs/Espaces-ModInputs.jsfx-inc"); ?>
 crv_trjHost = 1; // (2026-11-29 : the curves and the trajectories of the modules Edit A ... D, ed_FromCurve, ed_ToCurve)
 
 // The modules "Space A" ... "Space D" (until 2026-11-11 : "Space 3D") : 3D views of the speakers and of the spatial
@@ -3080,8 +3150,10 @@ crv_trjHost = 1; // (2026-11-29 : the curves and the trajectories of the modules
 // The modules "Sound Brush A" ... "D" (2026-11-30) : a matrix of diffusion painted by a brush, on the engine of the
 // MetaSurfaces (step 1 : the matrix, the permutations of its inputs and of its outputs ; see Espaces-SoundBrush)
 <? include("CMGS-libs/Espaces-SoundBrush.jsfx-inc"); ?>
-// (2026-12-01) the blocks of modulation, the modules "Meta A" ... "H" (see Espaces-Meta)
+// (2026-12-01) the blocks of modulation, the modules "Meta-Block A" ... "H" (see Espaces-Meta)
 <? include("CMGS-libs/Espaces-Meta.jsfx-inc"); ?>
+// (2026-12-01) the meta-algorithms, the modules "Meta-Edit A" ... "D" and "Meta-Set A" ... "D" (step 4, see Espaces-Algo)
+<? include("CMGS-libs/Espaces-Algo.jsfx-inc"); ?>
 // The Live screen saved with the project and the presets (2026-11-20) : the box of the speakers, the clock, the boxes
 // shown (part 1 : @serialize, lv_Serialize ; part 2 in @gfx : the restore)
 <? lvs_part = 1; include("CMGS-libs/Espaces-LiveSave.jsfx-inc"); ?>
@@ -3929,7 +4001,7 @@ local (p, s, n, k, amb, b, md, nmax)
 (
     p = tpro[prx_fident] - 1;
     s = hyp_seq + p * HYP_SS;
-    amb = max(1, min(HYP_AMAX, tpro[prx_svhypam]));
+    amb = max(1, min(HYP_AMAX, pmi_AmbOf(tpro))); // (2026-12-01 : modulated, see Espaces-ModInputs)
     md = tpro[prx_hypmode];
     n = 0;
     (md === 2) ? (s[n] = 0; n += 1;);
@@ -3994,7 +4066,7 @@ local (p, s, n, hysl, f)
     p = tpro[prx_fident] - 1;
     s = hyp_seq + p * HYP_SS; n = hyp_len[p];
     (n >= 2) ? (
-        hysl = max(0, min(1, tpro[prx_svhypsl])) * (n - 1); // (n - 1 intervals)
+        hysl = max(0, min(1, pmi_HypOf(tpro))) * (n - 1); // (n - 1 intervals ; 2026-12-01 : modulated, see Espaces-ModInputs)
         f = min(n - 2, floor(hysl));
         (hyp_f[p] !== f) ? (
             hyp_f[p] = f;
@@ -4855,6 +4927,9 @@ while ((recvlen = midirecv_buf(offset, midirbuf, midirsize)) > 0) (
 
 // The settings changed in the modules "Global", "Projector A" ... "H" and "Projectors" (see Espaces-Projectors)
 prv_Block();
+// the blocks of modulation (2026-12-01, see Espaces-Meta) : their outputs (before the modulation inputs of the projectors
+// and of the spatial sources that read them : Espaces-ModInputs)
+mb_Block();
 // the volumes of the projectors (module "Global") : their targets for @sample (0 : off, muted, silenced by a solo)
 prv_PVolBlock();
 // a status changed (updpstatus) : the queue of the projectors rebuilt now
@@ -4863,8 +4938,6 @@ u__prq ? (u__prq = 0; updprqueue(););
 cf_IOBlock();
 // the spatial projectors : their motions, their points, their gains (see Espaces-Spatial)
 sp_Block();
-// the blocks of modulation (2026-12-01, see Espaces-Meta) : their outputs
-mb_Block();
 // the modules "VU meter", "Limiter" : the work areas prepared by @gfx (see GM-Meters-Modules)
 fm_Block();
 
@@ -5172,6 +5245,9 @@ while ((ppro = dlist[0]) > 0) (
         anew = ppro[prx_newchoice];
 
         hypchange ? (pflgso |= hypamch;);
+        // (2026-12-01) the modulation inputs of the projector : its blur ; the moves of its Hyper Slider and of its ambitus
+        // (see Espaces-ModInputs)
+        pflgso |= pmi_ProjBlock(ppro, pflgso);
 
         // the diffusions of the inputs or outputs changed (cf_IOBlock) : the configuration loaded again (Hyper Slider : its
         // configurations), the outputs of the blur
@@ -5309,6 +5385,8 @@ while ((ppro = dlist[0]) > 0) (
 
 
         (pflgso & cfchng) ? (
+            // (2026-12-01) the time of the morphing from its modulation input (see Espaces-ModInputs)
+            pmi_Morph(ppro);
             // Compute the differential with current conf
             ppro[prx_flupdat] = buildiff(ppro[prx_pcons], ppro[prx_poutp], ppro[prx_pcoeff], ppro[prx_pactl], ppro[prx_coefinc]);
             // cfchange = 0;
@@ -5527,7 +5605,8 @@ while ((ppro = dlist[0]) > 0) (
             s__pld = proutdiffs;
             lvol = ppro[prx_prvol] * ppro[prx_vcur];
             ((s__dst = ppro[prx_spv]) > 0) ? (s__lim = ppro[prx_spn]) : (s__dst = outputs; s__lim = 127;);
-            (ppro[prx_blurval] === 0) ? (
+            // (2026-12-01 : no wet part, rather than no blur : the blur may be modulated, see Espaces-ModInputs)
+            !(ppro[prx_blurwet] > 0) ? (
                 zzwkv = 0;
                 while ((s__uch = s__pld[0]) >= 0) (
                     s__dst[min(s__uch & 0x7f, s__lim)] += (s__wk = lvol * inputs[s__uch >> 7] * practualout[s__uch]); // (in : bits 7 ..., out : 0 ... 6)
@@ -5671,9 +5750,14 @@ ui_jmh_serialize();
 rmt_PrjSerialize();
 // the permutations of the Sound Brushes (2026-11-30, see Espaces-SoundBrush ; the last record : older projects end before it)
 sb_Serialize();
-// the blocks of modulation, the modules "Meta A" ... "H" (2026-12-01, see Espaces-Meta ; the last record : older projects
+// the blocks of modulation, the modules "Meta-Block A" ... "H" (2026-12-01, see Espaces-Meta ; the last record : older projects
 // end before it)
 mb_Serialize();
+// the modulation inputs of the projectors and of their spatial sources (2026-12-01, see Espaces-ModInputs ; the last
+// record : older projects end before it)
+pmi_Serialize();
+// the meta-algorithms (2026-12-01, see Espaces-Algo ; the last record : older projects end before it)
+ma_Serialize();
 
 
 @gfx
@@ -7474,7 +7558,13 @@ function show_Module(igb)
         show_SoundBrush_Pad(igb, igb - blockSB0); // (the modules "Sound Brush A" ... "D", 2026-11-30)
     ) :
     ((igb >= blockMB0) && (igb < blockMB0 + MB_NV)) ? (
-        show_Meta_Pad(igb, igb - blockMB0); // (the modules "Meta A" ... "H", 2026-12-01)
+        show_Meta_Pad(igb, igb - blockMB0); // (the modules "Meta-Block A" ... "H", 2026-12-01)
+    ) :
+    ((igb >= blockEMA0) && (igb < blockEMA0 + MA_NV)) ? (
+        show_EMA_Pad(igb, igb - blockEMA0); // (the editors of meta-algorithms "Meta-Edit A" ... "D", 2026-12-01, Espaces-Algo)
+    ) :
+    ((igb >= blockMAU0) && (igb < blockMAU0 + MA_NV)) ? (
+        show_MA_Pad(igb, igb - blockMAU0); // (the user modules "Meta-Set A" ... "D", 2026-12-01, Espaces-Algo)
     ) :
     ((igb >= blockCurve0) && (igb < blockCurve0 + 4)) ? (
         crv_Editor(igb, igb - blockCurve0); // (the modules "Curves A" ... "D", 2026-11-24, mSL_Curves)
@@ -7519,6 +7609,7 @@ ce_Frame();
 // window is closed : see Espaces-MetaSurface, ms_Frame)
 ms_Frame();
 sb_Frame(); // (2026-11-30 : the Sound Brushes, see Espaces-SoundBrush)
+ma_Frame(); // (2026-12-01 : the metas read in the settings, the export of a meta ; see Espaces-Algo)
 // the tables of the curves that changed (2026-11-24, see mSL_Curves ; read by the MetaSurfaces and the spatial projectors)
 crv_Frame();
 crv_XpPoll(); // (2026-11-24 : the export of curves written, or not)
