@@ -1685,11 +1685,15 @@ u__zx0 = 0;
 // (2026-12-03) the cost of the audio, as a share of one core (the time of computation over the duration of the block) :
 // @sample in 4 parts (0 the inputs, 1 the projectors, 2 the reverbs, 3 the outputs), 4 @block ; cpu_acc the seconds
 // accumulated during the block (@sample, @block), cpu_M their mean (about 0.3 s), cpu_P their peak, cpu_MT cpu_PT the
-// same for the whole (@block, read by the module "Global" : cpu_Text)
+// same for the whole (@block, read by the module "Global" : cpu_Text) ; (2026-12-03) the peak : the largest share of the
+// last second (the largest of the second in progress, cpu_W, and of the one before, cpu_Q : held 1 to 2 s ; cpu_Wd the
+// seconds of the second in progress)
 CPU_NP = 5;
 cpu_acc = make_array(CPU_NP); cpu_M = make_array(CPU_NP); cpu_P = make_array(CPU_NP);
+cpu_W = make_array(CPU_NP); cpu_Q = make_array(CPU_NP);
 cpu_L = make_array(CPU_NP); // (the last block : the trace logged by the action "CPU -> log" of "Global", prv_CpuLog)
 cpu_MT = cpu_PT = cpu_LT = cpu_blD = 0;
+cpu_WT = cpu_QT = cpu_Wd = 0;
 #cpu_txt = ""; #cpu_t1 = ""; #cpu_t2 = "";
 // @block, at its start : the shares of the previous block (its samples, its @block)
 function cpu_Upd() local(i, u, t)
@@ -1698,10 +1702,16 @@ function cpu_Upd() local(i, u, t)
         t = 0; i = 0;
         loop(CPU_NP,
             u = cpu_L[i] = cpu_acc[i] / cpu_blD; t += u;
-            cpu_M[i] += 0.02 * (u - cpu_M[i]); cpu_P[i] = max(u, cpu_P[i] * 0.995);
+            cpu_M[i] += 0.02 * (min(1.5, u) - cpu_M[i]); // (a pause of the audio thread : see rvb_Block)
+            cpu_W[i] = max(cpu_W[i], u); cpu_P[i] = max(cpu_Q[i], cpu_W[i]);
             cpu_acc[i] = 0; i += 1;
         );
-        cpu_LT = t; cpu_MT += 0.02 * (t - cpu_MT); cpu_PT = max(t, cpu_PT * 0.995);
+        cpu_LT = t; cpu_MT += 0.02 * (min(1.5, t) - cpu_MT);
+        cpu_WT = max(cpu_WT, t); cpu_PT = max(cpu_QT, cpu_WT);
+        // a second over : its peaks kept one more second
+        ((cpu_Wd += cpu_blD) >= 1) ? (
+            memcpy(cpu_Q, cpu_W, CPU_NP); memset(cpu_W, 0, CPU_NP); cpu_QT = cpu_WT; cpu_WT = 0; cpu_Wd = 0;
+        );
     );
     cpu_blD = samplesblock / srate;
 );
@@ -7666,6 +7676,7 @@ sp_Gfx();
 fm_Gfx(actchin, actchout);
 // the reverbs : their settings staged, their work areas (2026-12-03, even when the window is closed : see Espaces-Reverb)
 rvb_Gfx();
+mb_RvbReq(); // (2026-12-03 : the LFO of the preset Spirale, see Espaces-Meta)
 // the project marked as changed after the requests of the modules, the generic sliders of an older project set to 0
 // (see Espaces-Projectors)
 gl_Gfx();

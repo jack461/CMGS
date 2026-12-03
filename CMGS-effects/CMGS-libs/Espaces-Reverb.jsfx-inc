@@ -35,6 +35,12 @@
     The modules "Projector A" ... "H" : a line of the dry and the sends of the projector, on demand (the menu of the
     cell of the projector : rvb_vP ; rvb_PrjPad).
     Saved with the project : record 'rvb1', the last one (rvb_Serialize).
+    (2026-12-03, step 7b) The modulation inputs (Espaces-ModInputs) : the decay, the damping and the size of each reverb
+    (the rows PMI_NP + k, the inputs 15 ... 17, in octaves) and the dry and the sends of each projector (its inputs 10 ...
+    14, in dB ; Off stays off), computed by rvb_Block. The size modulated needs longer lines : when the input Size is
+    active, the copy staged holds the size set in RVB_Sz and, in its word RVB_X + 10 (the size of mSL_FDN), the size times
+    rvb_room (2, 4 or 8 : the excursion of the input) ; the lines are laid out for it, and the size given in the context
+    (FDN_CxSize) stays below it.
 
     Included after Espaces-Space3D (sx_Nth), before Espaces-Projectors part 1 (show_Projector_Pad calls rvb_PrjPad) ;
     mSL_FDN before. Prefix rvb_ (functions, arrays), RVB_ (constants).
@@ -46,6 +52,7 @@ RVB_NS = 5;             // per projector : 0 the dry, 1 ... 4 the sends to A ...
 RVB_S = 40;             // words of the settings of a reverb
 RVB_X = 16;             // fdX : after fdP
 RVB_On = 32; RVB_Ret = 33; RVB_Ch = 34; RVB_Pr = 35; RVB_Kn = 36;
+RVB_Sz = 37;            // (the copies staged and in use : the size set ; their word RVB_X + 10 : the size of the layout)
 RVB_DbOff = -80;        // a level at or below : off
 RVB_DbMax = 12;
 RVB_LW = 8;             // words of a layout (see rvb_Layout)
@@ -54,7 +61,7 @@ RVB_XMAX = 16;            // extents of this memory at most (an area in use, a n
 RVB_PSIZ = 24;          // the pad of a module "Reverb" : 3 lines of 8
 RVB_PPSIZ = 8;          // the line of a projector
 RVB_SLN = 22;           // the settings shown as sliders
-RVB_PRN = 6;            // the presets
+RVB_PRN = 7;            // the presets
 
 rvb_ed = make_array(RVB_N * RVB_S);     // the settings (@gfx)
 rvb_stg = make_array(RVB_N * RVB_S);    // staged for @block
@@ -92,9 +99,18 @@ rvb_chg = make_array(RVB_N);            // the settings changed (@gfx)
 rvb_fail = make_array(RVB_N);           // the size not found in the memory (0 : none)
 rvb_failN = make_array(RVB_N);          // its channels
 rvb_vP = make_array(8);                 // the views "Projector A" ... "H" : the line of the reverbs shown
+// (2026-12-03, step 7b) the room of the size : the factor (1, 2, 4, 8) of the size the lines are laid out for, when the
+// input Size is active (its largest excursion, see rvb_RoomOf) ; a preset Spirale applied : its LFO asked (bit k : the
+// reverb k ; mb_RvbReq, Espaces-Meta, included later)
+rvb_room = make_array(RVB_N);
+rvb_spQ = 0;
+rvb_spB = make_array(RVB_N);            // the block of the LFO of Spirale + 1, when an other preset took its place
 rvb_tA = make_array(RVB_N);             // (@sample) the seconds of computation of each reverb in the current block
 rvb_cpu = make_array(RVB_N);            // (@block) their share of the real time : the mean (about 2 s), the peak
 rvb_cpuP = make_array(RVB_N);
+// (2026-12-03) the peak : the largest share of the last second (of the second in progress, rvb_cpuX, and of the one
+// before, rvb_cpuQ ; rvb_wd the seconds of the second in progress)
+rvb_cpuX = make_array(RVB_N); rvb_cpuQ = make_array(RVB_N); rvb_wd = 0;
 rvb_cpuW = make_array(RVB_N);           // (@gfx) the warning logged (above RVB_CpuHi, again below RVB_CpuLo)
 RVB_CpuHi = 0.6; RVB_CpuLo = 0.45;  // (the rest of Espaces takes its share of the same core)
 rvb_blD = 0;                            // (@block) the duration of the previous block (s)
@@ -137,7 +153,7 @@ pad_RVP = make_jpad(ui_jpad_ty_act | ui_jpad_mk_labs | ui_jpad_mk_colors, 1, 8, 
 pad_RVP_Labs = pad_RVP + pad_RVP[ui_jpad_labs];
 pad_RVP_Colrs = pad_RVP + pad_RVP[ui_jpad_clrs];
 
-rvb_PrList = "Salle|Cathedrale|Boite|Gel|Respire|Nuage";
+rvb_PrList = "Salle|Cathedrale|Boite|Gel|Respire|Nuage|Spirale";
 rvb_DbList = "Off|-40|-30|-24|-18|-12|-9|-6|-3|0|3|6|12"; // (no "+" : ui_parsenumber stops at it)
 rvb_DbCnt = 13;
 rvb_ChList = "1|2|4|8|12|16|24|32|48|64|96|128";
@@ -214,10 +230,15 @@ function rvb_Defaults(k) local(e, i, on)
 
 // The preset j (0 ... RVB_PRN - 1 : the recipes Reverb-... of Interstys) applied to the reverb k (its other settings :
 // the defaults ; on / off, the channels kept)
-function rvb_Preset(k, j) local(e, ch)
+function rvb_Preset(k, j) local(e, ch, pv, q)
 (
-    e = rvb_E(k); ch = e[RVB_Ch];
+    e = rvb_E(k); ch = e[RVB_Ch]; pv = e[RVB_Pr];
     rvb_Defaults(k); e[RVB_Ch] = ch;
+    // (2026-12-03) Spirale left for an other preset : its LFO taken off the input Size (kept for Spirale again)
+    ((pv === 7) && (j !== 6)) ? (
+        q = pmi_Q(PMI_NP + k, 17);
+        (q[0] > 0) ? ( rvb_spB[k] = q[0]; q[0] = 0; );
+    );
     (j === 0) ? (
         // Salle : a concert hall, natural, wide and warm
         e[0] = 2.2; e[RVB_X + 10] = 1; e[RVB_X + 9] = 25; e[2] = 6000; e[RVB_X + 15] = 1.3; e[RVB_X + 14] = 0.5;
@@ -245,11 +266,18 @@ function rvb_Preset(k, j) local(e, ch)
         e[0] = 5; e[RVB_X + 10] = 2; e[RVB_X + 9] = 0; e[2] = 7000; e[RVB_X + 14] = 0;
         e[RVB_X + 11] = 0.8; e[RVB_X + 12] = 6; e[RVB_X + 13] = 0.6;
         e[RVB_X + 4] = FDN_RvTlSwell; e[RVB_X + 5] = 900; e[RVB_X + 6] = -35; e[RVB_Ret] = -2;
-    ) : (
+    ) :
+    (j === 5) ? (
         // Nuage : a space without walls, very far
         e[0] = 20; e[RVB_X + 10] = 8; e[RVB_X + 9] = 300; e[2] = 5000; e[RVB_X + 15] = 1.5; e[RVB_X + 14] = 0;
         e[RVB_X + 11] = 0.95; e[RVB_X + 12] = 8; e[RVB_X + 13] = 0.9; e[RVB_X + 8] = 64; e[RVB_X + 0] = 2; e[RVB_X + 1] = 0.2;
         e[RVB_Ret] = -6;
+    ) : (
+        // Spirale (2026-12-03) : the size of the space breathes, the tail glides as a tape (a LFO of 0.07 Hz on the input
+        // Size, one octave : mb_RvbReq takes a block for it)
+        e[0] = 6; e[RVB_X + 10] = 1.5; e[RVB_X + 9] = 20; e[2] = 6000; e[RVB_X + 14] = 0;
+        e[RVB_X + 11] = 0.7; e[RVB_X + 12] = 4; e[RVB_X + 13] = 0.6; e[RVB_Ret] = -5;
+        rvb_spQ |= (1 << k);
     );
     e[RVB_Pr] = j + 1;
     rvb_chg[k] = 1;
@@ -329,6 +357,22 @@ function rvb_SpkScan() local(c, i, n, m, f)
     );
 );
 
+// (@gfx) The room of the size of the reverb k : 1, or when its input Size is active, the power of 2 (2, 4, 8 at most)
+// above the largest factor of its excursion (its depth, its law : see mod_Law)
+function rvb_RoomOf(k) local(q, e, d, a, f, r, sz)
+(
+    q = pmi_Q(PMI_NP + k, 17); r = 1;
+    pmi_Ok(q) ? (
+        e = rvb_E(k); sz = max(0.01, e[RVB_X + 10]);
+        d = abs(q[1]); ((q[2] & mod_ModF_Uni) && (q[1] < 0)) ? (d = 0); // (unipolar, negative : smaller only)
+        a = (q[2] >> 2) & 7; (a === 0) ? (a = mod_ModA_Oct);
+        f = (a === mod_ModA_Add) ? (sz + d) / sz : (a === mod_ModA_Scale) ? 1 + d :
+            (a === mod_ModA_Oct) ? 2 ^ min(30, d) : 10 ^ (min(600, d) / 20);
+        while ((r < f - 0.0001) && (r < 8)) (r *= 2);
+    );
+    r;
+);
+
 /*
     @gfx, at each run (even when the window is closed) : the old areas freed ; the settings changed staged for @block
     (a new area when the layout changes) ; the values not finite logged
@@ -362,11 +406,14 @@ function rvb_Gfx() local(k, e, s, nc, a, w, i, same, u)
         (rvb_pend[k] === 0) ? (
             e = rvb_E(k);
             nc = e[RVB_On] ? max(1, min(128, min(e[RVB_Ch]|0, actchout))) : 0;
+            // (2026-12-03) the room of the size changed (the input Size, its depth, its law) : staged again
+            u = rvb_RoomOf(k); (u !== rvb_room[k]) ? ( rvb_room[k] = u; rvb_chg[k] = 1; );
             (rvb_chg[k] || ((nc !== rvb_nc[k]) && !((rvb_fail[k] > 0) && (nc === rvb_failN[k])))) ? (
                 rvb_chg[k] = 0;
                 s = rvb_stg + k * RVB_S;
                 memcpy(s, e, RVB_S);
                 s[3] = 1; // (the wet signal only)
+                s[RVB_Sz] = e[RVB_X + 10]; s[RVB_X + 10] = min(100, e[RVB_X + 10] * max(1, rvb_room[k])); // (the room of the size)
                 (nc === 0) ? (
                     rvb_snc[k] = 0; rvb_fail[k] = 0;
                     rvb_wk[RVB_N + k] = (rvb_wk[k] > 0) ? -1 : 0;
@@ -440,7 +487,7 @@ function rvb_Map(k, nc) local(o, a, b, f, j)
     @block : the settings and the areas staged by @gfx put in place ; the reverbs that run ; the targets of the gains of
     the projectors and of the returns ; the contexts of mSL_FDN
 */
-function rvb_Block() local(k, s, r, i, p, g, t, h, nc, cx, a, u, wf)
+function rvb_Block() local(k, s, r, i, p, g, t, h, nc, cx, a, u, wf, v, j)
 (
     // the time of computation of each reverb in the previous block, as a share of its duration (2026-12-03)
     k = 0;
@@ -448,11 +495,15 @@ function rvb_Block() local(k, s, r, i, p, g, t, h, nc, cx, a, u, wf)
         fdn_Prof ? (rvb_prA += rvb_tA[k]);
         (rvb_blD > 0) ? (
             u = rvb_tA[k] / rvb_blD;
-            rvb_cpu[k] += 0.02 * (u - rvb_cpu[k]); rvb_cpuP[k] = max(u, rvb_cpuP[k] * 0.995);
+            // (the mean : a block above 1.5 times its duration counted as 1.5 : a pause of the audio thread, while REAPER
+            // loads a project, does not make a warning ; the peak keeps it)
+            rvb_cpu[k] += 0.02 * (min(1.5, u) - rvb_cpu[k]);
+            rvb_cpuX[k] = max(rvb_cpuX[k], u); rvb_cpuP[k] = max(rvb_cpuQ[k], rvb_cpuX[k]);
         );
         rvb_tA[k] = 0;
         k += 1;
     );
+    ((rvb_wd += rvb_blD) >= 1) ? ( memcpy(rvb_cpuQ, rvb_cpuX, RVB_N); memset(rvb_cpuX, 0, RVB_N); rvb_wd = 0; );
     rvb_blD = samplesblock / srate;
     // the profile : 2 s of audio
     (rvb_prQ === 1) ? (
@@ -499,7 +550,11 @@ function rvb_Block() local(k, s, r, i, p, g, t, h, nc, cx, a, u, wf)
             rvb_rt[k] = rvb_dB2(r[RVB_Ret]);
             cx = rvb_cx + k * FDN_CxN;
             cx[FDN_CxG] = 1;
-            cx[FDN_CxT60] = r[0]; cx[FDN_CxDamp] = r[2]; cx[FDN_CxSize] = r[RVB_X + 10]; cx[FDN_CxDiff] = r[6];
+            // (2026-12-03, step 7b) the decay, the damping, the size modulated (Espaces-ModInputs : the row PMI_NP + k ; the
+            // size below the one the lines are laid out for)
+            j = PMI_NP + k;
+            cx[FDN_CxT60] = max(0.01, pmi_V(j, 15, r[0])); cx[FDN_CxDamp] = pmi_V(j, 16, r[2]);
+            cx[FDN_CxSize] = max(0.01, min(r[RVB_X + 10], pmi_V(j, 17, r[RVB_Sz]))); cx[FDN_CxDiff] = r[6];
             cx[FDN_CxKn] = max(1, r[RVB_Kn]);
             cx[FDN_CxLayP] = rvb_spk; cx[FDN_CxLayN] = (rvb_spkN >= nc) ? nc : 0; cx[FDN_CxLaySer] = rvb_spkSer;
         ) : (rvb_rt[k] = rvb_rc[k] = 0);
@@ -508,18 +563,20 @@ function rvb_Block() local(k, s, r, i, p, g, t, h, nc, cx, a, u, wf)
     // the warm-up : busy (the share wf of the block)
     (wf > 0) ? ( t = time_precise() + wf * samplesblock / srate; while (time_precise() < t) ( 0; ); );
     // the gains of the projectors : the dry, the sends (to the reverbs that run) ; through rvb_tmp when they are not
-    // (1, 0 ...), or not yet reached
+    // (1, 0 ...), or not yet reached ; (2026-12-03, step 7b) modulated by the inputs 10 ... 14 of the projector (a level
+    // Off stays off)
     p = 0;
     loop(RVB_NP,
         g = rvb_gt + p * RVB_NS; t = rvb_snd + p * RVB_NS;
-        g[0] = rvb_dB2(t[0]);
-        h = (g[0] !== 1);
-        i = 1;
-        loop(RVB_N,
-            g[i] = rvb_act[i - 1] ? rvb_dB2(t[i]) : 0;
-            (g[i] > 0) ? (h = 1);
+        i = 0;
+        loop(RVB_NS,
+            v = pmi_V(p, 10 + i, t[i]);
+            (t[i] <= RVB_DbOff) ? ( v = t[i]; pmi_eff[p * PMI_N + 10 + i] = v; );
+            g[i] = ((i === 0) || rvb_act[i - 1]) ? rvb_dB2(v) : 0;
             i += 1;
         );
+        h = (g[0] !== 1);
+        i = 1; loop(RVB_N, (g[i] > 0) ? (h = 1); i += 1;);
         i = 0; loop(RVB_NS, (rvb_gc[p * RVB_NS + i] !== g[i]) ? (h = 1); i += 1;);
         rvb_has[p] = h;
         p += 1;
@@ -764,6 +821,8 @@ function rvb_Cell(k, c, ev) local(e, rc, sh, m, i, v, x, d)
             'A' + k, rvb_lay[k * RVB_LW + 7] / 1048576, rvb_Used() / 1048576, RVB_MEMSZ / 1048576);
         i = 0; loop(RVB_N, sprintf(#rvb_it, "|%s%sReverb %c", (i === RVB_N - 1) ? "<" : "", (i === k) ? "#" : "", 'A' + i); strcat(#rvb_mnu, #rvb_it); i += 1;);
         sprintf(#rvb_it, "||All the sends to Reverb %c : off|All the dry levels : 0 dB", 'A' + k); strcat(#rvb_mnu, #rvb_it);
+        // (2026-12-03, step 7b) the line of its modulation inputs (Espaces-ModInputs)
+        sprintf(#rvb_it, "||%sModulation inputs (Decay, Damping, Size)", pmi_vV[k] ? "!" : ""); strcat(#rvb_mnu, #rvb_it);
         gfx_x = mouse_x; gfx_y = mouse_y;
         m = gfx_showmenu(#rvb_mnu); uix_menu_end(m > 0);
         (m === 2) ? (rvb_rst[k] = 1) :
@@ -775,7 +834,8 @@ function rvb_Cell(k, c, ev) local(e, rc, sh, m, i, v, x, d)
             );
         ) :
         (m === 4 + RVB_N) ? ( i = 0; loop(RVB_NP, rvb_SetLvl(i, k + 1, RVB_DbOff); i += 1;); ) :
-        (m === 5 + RVB_N) ? ( i = 0; loop(RVB_NP, rvb_SetLvl(i, 0, 0); i += 1;); );
+        (m === 5 + RVB_N) ? ( i = 0; loop(RVB_NP, rvb_SetLvl(i, 0, 0); i += 1;); ) :
+        (m === 6 + RVB_N) ? ( pmi_vV[k] = !pmi_vV[k]; prv_dirty = 1; prv_dirtyT = time_precise(); );
     ) :
     ((c >= 8) && (c < 8 + min(16, projucnt))) ? rvb_LvlCell(c - 8, k + 1, ev);
 );
@@ -783,14 +843,15 @@ function rvb_Cell(k, c, ev) local(e, rc, sh, m, i, v, x, d)
 /*
     The module "Reverb A" ... "D" (k) : the pad, then its settings (sliders, or dials : the rubric GUI)
 */
-function show_Reverb_Pad(blockId, k) local(e, h1, ht, hs, hneed, zzmi, zz, nl, c, dr, i, v, np, nc, o, w, r, df)
+function show_Reverb_Pad(blockId, k) local(e, h1, hm, ht, hs, hneed, zzmi, zz, nl, c, dr, i, v, np, nc, o, w, r, df)
 (
     e = rvb_E(k);
     nl = ui_jpad_fit(pad_RVB, ui_jpad_modw(3), RVB_PSIZ);
     h1 = uix_jpadHeight(nl);
+    hm = pmi_vV[k] ? uix_jpadHeight(1) + 2 : 0; // (2026-12-03 : the line of the modulation inputs, on demand)
     hs = ui_jsl_h(blockId, RVB_SLN, 6);
     ht = ui_texth() + 4;
-    hneed = h1 + ht + hs + ui_jd_ctgr + 8;
+    hneed = h1 + hm + ht + hs + ui_jd_ctgr + 8;
     (ui_height() >= hneed) ? (
         ui_split_top(hneed);
             zzmi = ui_hover();
@@ -861,6 +922,13 @@ function show_Reverb_Pad(blockId, k) local(e, h1, ht, hs, hneed, zzmi, zz, nl, c
                     ((zz & (ui_jpad_ev_lmc | ui_jpad_ev_rmc)) && !((zz & ui_jpad_ev_lmc) && (dr & 2))) ? rvb_Cell(k, pad_RVB[ui_jpad_last] - 1, zz);
                 );
             ui_pop();
+            // (2026-12-03, step 7b) the modulation inputs : Decay, Damping, Size (Espaces-ModInputs)
+            hm ? (
+                ui_split_top(hm);
+                    ui_pad(1, 0, 2, 2);
+                    pmi_PadN(blockId, PMI_NP + k, 15, 3);
+                ui_pop();
+            );
             // the text : the share of a core (of the real time) that the reverb takes
             ui_split_top(ht);
                 ui_pad(4, 2, 4, 2);
