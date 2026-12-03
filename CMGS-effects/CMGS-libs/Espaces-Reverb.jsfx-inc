@@ -1,0 +1,921 @@
+/*
+    Espaces-Reverb.jsfx-inc  (2026-12-03)
+
+    The reverbs of Espaces (step 7 of the design "Modulations, méta-algorithmes et réverbération", see CMGS-Internals) :
+    four reverbs A ... D, shared ; the engine : the Reverb of Interstys (mSL_FDN, the kind FDN_KRev).
+
+    The sound : each projector p has a direct level (dry) and a send to each reverb (wet A ... D), in dB (rvb_snd :
+    RVB_NS words per projector, 0 the dry, 1 ... 4 the sends ; RVB_DbOff or below : off). A projector whose dry is not
+    0 dB, or that sends to a reverb, plays into rvb_tmp in @sample (the global "outputs" set to it for its time : its
+    diffusion and its spatial points, sp_Sample, write there), then rvb_Mix adds dry x rvb_tmp to the outputs and wet x
+    rvb_tmp to the bus of each reverb (rvb_bus, the size of the outputs) ; rvb_Sample, after all the projectors, runs
+    each reverb on its bus and adds its wet signal (only : mix 1) times its return level to the outputs. The gains glide
+    (rvb_gc toward rvb_gt, about 20 ms). A projector with dry 0 dB and no send plays as before (no cost).
+    The channels of a reverb : the outputs used by Espaces, at most its setting Channels (nc) ; beyond, the outputs share
+    the channels of the reverb : the output o goes into the channel o modulo nc (each channel scaled by 1 / sqrt(the
+    outputs it takes)), the output o beyond nc takes back (y[o modulo nc] +- y[an other channel]) / sqrt(2) (rvb_om :
+    a decorrelated mix ; the sign alternates from a fold to the next).
+    A reverb fed by silence goes to sleep when its tail is below -120 dB for one second (no cost), and wakes up at the
+    first sample sent to it.
+
+    The settings (rvb_ed : RVB_S words per reverb, edited by @gfx, saved with the project) : the two arrays of mSL_FDN,
+    fdP (words 0 ... 11) and fdX (words RVB_X ... RVB_X + 15), see mSL_FDN ; then RVB_On (0 off, 1 on), RVB_Ret (the
+    return level, dB), RVB_Ch (the channels at most), RVB_Pr (the preset applied + 1 ; 0 : none, or changed since),
+    RVB_Kn (Mesh : the nearest lines).
+    The work areas (the lines : several MW) are taken in a memory of their own (rvb_mem, RVB_MEMSZ words, outside the
+    dynamic memory : the garbage collector would scan them), by a small allocator (rvb_Alloc, rvb_Free : extents).
+    @gfx (rvb_Gfx, at each run, even when the window is closed) : when the settings of a reverb change (rvb_chg) or its
+    count of channels, a copy of them is staged (rvb_stg) with its layout (rvb_Layout : lines, their size, the predelay
+    lines, the diffusers ; the same layout : the same area, else a new one is allocated) ; rvb_pend 1 (the settings) or
+    2 (the settings and the area) ; @block (rvb_Block) puts them in place between two audio blocks (rvb_run, rvb_wk : the
+    area in use, the new one, the old one freed by @gfx at its next run).
+
+    The modules "Reverb A" ... "D" (show_Reverb_Pad) : a pad (line 1 : on / off, preset, matrix, loop, tail, delays,
+    channels, Actions ; lines 2 and 3 : the sends of the projectors to this reverb), then the settings (sliders or dials).
+    The modules "Projector A" ... "H" : a line of the dry and the sends of the projector, on demand (the menu of the
+    cell of the projector : rvb_vP ; rvb_PrjPad).
+    Saved with the project : record 'rvb1', the last one (rvb_Serialize).
+
+    Included after Espaces-Space3D (sx_Nth), before Espaces-Projectors part 1 (show_Projector_Pad calls rvb_PrjPad) ;
+    mSL_FDN before. Prefix rvb_ (functions, arrays), RVB_ (constants).
+*/
+
+RVB_N = 4;              // reverbs (the modules "Reverb A" ... "D")
+RVB_NP = 24;            // projectors (akousmax)
+RVB_NS = 5;             // per projector : 0 the dry, 1 ... 4 the sends to A ... D
+RVB_S = 40;             // words of the settings of a reverb
+RVB_X = 16;             // fdX : after fdP
+RVB_On = 32; RVB_Ret = 33; RVB_Ch = 34; RVB_Pr = 35; RVB_Kn = 36;
+RVB_DbOff = -80;        // a level at or below : off
+RVB_DbMax = 12;
+RVB_LW = 8;             // words of a layout (see rvb_Layout)
+RVB_MEMSZ = 41943040;     // the memory of the work areas (40 MW)
+RVB_XMAX = 16;            // extents of this memory at most (an area in use, a new one, an old one per reverb)
+RVB_PSIZ = 24;          // the pad of a module "Reverb" : 3 lines of 8
+RVB_PPSIZ = 8;          // the line of a projector
+RVB_SLN = 22;           // the settings shown as sliders
+RVB_PRN = 6;            // the presets
+
+rvb_ed = make_array(RVB_N * RVB_S);     // the settings (@gfx)
+rvb_stg = make_array(RVB_N * RVB_S);    // staged for @block
+rvb_run = make_array(RVB_N * RVB_S);    // in use (@sample)
+rvb_wk = make_array(3 * RVB_N);         // the areas : in use (k), new (RVB_N + k ; -1 : none), old (2 RVB_N + k)
+rvb_pend = make_array(RVB_N);           // 1 : settings staged, 2 : settings and area
+rvb_slay = make_array(RVB_N * RVB_LW);  // the layout staged
+rvb_lay = make_array(RVB_N * RVB_LW);   // the layout of the area in use
+rvb_tl = make_array(RVB_LW);
+rvb_snc = make_array(RVB_N);            // the channels staged
+rvb_nc = make_array(RVB_N);             // the channels in use (@sample)
+rvb_fdM = make_array(RVB_N);            // the mode words of mSL_FDN (1 : in use ; else a new start)
+rvb_scl = make_array(RVB_N);            // (2026-12-03) the new area staged was cleared by @gfx (@block : fdM 2)
+rvb_cx = make_array(RVB_N * FDN_CxN);   // the contexts of mSL_FDN
+rvb_bus = make_array(RVB_N * 128);      // the buses
+rvb_fb = make_array(128);               // a bus folded into the channels of the reverb
+rvb_y = make_array(128);                // the output of a reverb
+rvb_tmp = make_array(128);              // the outputs of a projector
+rvb_fw = make_array(RVB_N * 128);       // the fold : the scale of each channel
+rvb_om = make_array(RVB_N * 128);       // the output o beyond nc : the other channel + 1 (< 0 : subtracted)
+rvb_mapA = make_array(RVB_N);           // the outputs and the channels of these maps
+rvb_mapN = make_array(RVB_N);
+rvb_snd = make_array(RVB_NP * RVB_NS);  // dB (saved)
+rvb_gt = make_array(RVB_NP * RVB_NS);   // linear, the targets (@block)
+rvb_gc = make_array(RVB_NP * RVB_NS);   // linear, the current values (@sample)
+rvb_has = make_array(RVB_NP);           // (@block) the projector plays through rvb_tmp
+rvb_act = make_array(RVB_N);            // (@block) the reverb runs
+rvb_rt = make_array(RVB_N);             // the return level (linear) : target, current
+rvb_rc = make_array(RVB_N);
+rvb_qt = make_array(RVB_N);             // the samples of silence (asleep at srate)
+rvb_nan = make_array(RVB_N);            // values not finite (counted by @sample, logged by @gfx)
+rvb_nanL = make_array(RVB_N);
+rvb_rst = make_array(RVB_N);            // a restart asked (@gfx -> @block)
+rvb_chg = make_array(RVB_N);            // the settings changed (@gfx)
+rvb_fail = make_array(RVB_N);           // the size not found in the memory (0 : none)
+rvb_failN = make_array(RVB_N);          // its channels
+rvb_vP = make_array(8);                 // the views "Projector A" ... "H" : the line of the reverbs shown
+rvb_tA = make_array(RVB_N);             // (@sample) the seconds of computation of each reverb in the current block
+rvb_cpu = make_array(RVB_N);            // (@block) their share of the real time : the mean (about 2 s), the peak
+rvb_cpuP = make_array(RVB_N);
+rvb_cpuW = make_array(RVB_N);           // (@gfx) the warning logged (above RVB_CpuHi, again below RVB_CpuLo)
+RVB_CpuHi = 0.6; RVB_CpuLo = 0.45;  // (the rest of Espaces takes its share of the same core)
+rvb_blD = 0;                            // (@block) the duration of the previous block (s)
+// the profile of the engine (2026-12-03 ; the action of "Global") : rvb_prQ 1 asked (@gfx), started and stopped by @block
+// (fdn_Prof, its seconds of audio in rvb_prS, the whole time of the reverbs in rvb_prA), 2 to log (@gfx, rvb_Gfx)
+rvb_prQ = rvb_prS = rvb_prA = 0;
+// the warm-up of the processor before a start (2026-12-03 : macOS slows a core little used ; at its first block the reverb
+// took 1.5 times longer, the audio broke up) : during RVB_WUN blocks @block waits, busy, RVB_WUF, 2 RVB_WUF ... of the
+// block, then the reverb starts (rvb_wu[k] : 0 none, else the blocks of warm-up left + 1)
+RVB_WUN = 4; RVB_WUF = 0.15;
+rvb_wu = make_array(RVB_N);
+rvb_xt = make_array(2 * RVB_XMAX);        // the extents (offset, size), sorted
+rvb_xn = 0;
+rvb_hdr = make_array(4);
+rvb_spk = make_array(128 * 3);          // the speakers 1 ... (Mesh : x y z each)
+rvb_spkF = make_array(128);              // (@gfx) the speakers found
+rvb_spkN = 0; rvb_spkSer = 0; rvb_spkHP = -1; rvb_spkSeq = -1;
+rvb_slI = make_array(RVB_SLN); rvb_slLo = make_array(RVB_SLN); rvb_slHi = make_array(RVB_SLN);
+rvb_slSl = make_array(RVB_SLN); rvb_slDf = make_array(RVB_SLN); rvb_slRn = make_array(RVB_SLN);
+// (the memory of the work areas : not cleared, untouched pages cost nothing ; mSL_FDN never reads a sample it has not written)
+// (2026-12-03) the static memory may be smaller (an instance that kept an older maxmem, until it is loaded again) : the
+// largest of 40, 32, 24, 16, 8 MW that fits (RVB_MEMSZ then the size obtained, 0 : none ; logged by rvb_Gfx at its first run)
+RVB_MEMSZ0 = RVB_MEMSZ; rvb_mem = 0;
+// (the state of the static memory before, for the log : the free point, the top, a block in progress, the error)
+rvb_dFree = mSL_StM_FreePt; rvb_dTop = mSL_StM_Top; rvb_dDang = mSL_StM_Dangling; rvb_dErr0 = mSL_StM_Err;
+while ((rvb_mem <= 0) && (RVB_MEMSZ >= 8388608)) (
+    rvb_mem = mSL_StM_Alloc(RVB_MEMSZ, 'rvbm', 0);
+    (rvb_mem <= 0) ? ( rvb_mem = 0; rvb_dErr = mSL_StM_Err; mSL_StM_Err = 0; RVB_MEMSZ -= 8388608; );
+);
+(rvb_mem <= 0) ? (RVB_MEMSZ = 0);
+rvb_memLog = 0;
+RVB_K = 1 - exp(-1 / (0.02 * srate));   // the glide of the gains (20 ms)
+RVB_Q = floor(srate);                   // silent samples before the sleep
+RVB_H = sqrt(0.5);
+
+pad_RVB = make_jpad(ui_jpad_ty_act | ui_jpad_mk_labs | ui_jpad_mk_colors, 3, 8, RVB_PSIZ);
+pad_RVB_Labs = pad_RVB + pad_RVB[ui_jpad_labs];
+pad_RVB_Colrs = pad_RVB + pad_RVB[ui_jpad_clrs];
+pad_RVP = make_jpad(ui_jpad_ty_act | ui_jpad_mk_labs | ui_jpad_mk_colors, 1, 8, RVB_PPSIZ);
+pad_RVP_Labs = pad_RVP + pad_RVP[ui_jpad_labs];
+pad_RVP_Colrs = pad_RVP + pad_RVP[ui_jpad_clrs];
+
+rvb_PrList = "Salle|Cathedrale|Boite|Gel|Respire|Nuage";
+rvb_DbList = "Off|-40|-30|-24|-18|-12|-9|-6|-3|0|3|6|12"; // (no "+" : ui_parsenumber stops at it)
+rvb_DbCnt = 13;
+rvb_ChList = "1|2|4|8|12|16|24|32|48|64|96|128";
+rvb_ChCnt = 12;
+strcpy(#rvb_mnu, ""); strcpy(#rvb_it, ""); strcpy(#rvb_t1, ""); strcpy(#rvb_t2, ""); strcpy(#rvb_ttl, ""); strcpy(#rvb_st, "");
+
+function rvb_E(k) ( rvb_ed + max(0, min(RVB_N - 1, k|0)) * RVB_S; );
+function rvb_dB2(db) ( (db <= RVB_DbOff) ? 0 : 10 ^ (min(RVB_DbMax, db) / 20); );
+
+// a slider : its setting (the word of the settings), its range, its slope, its default, its rounding
+function rvb_SlDef(i, w, lo, hi, sl, df, rn)
+(
+    rvb_slI[i] = w; rvb_slLo[i] = lo; rvb_slHi[i] = hi; rvb_slSl[i] = sl; rvb_slDf[i] = df; rvb_slRn[i] = rn;
+);
+rvb_SlDef(0, RVB_Ret, RVB_DbOff, RVB_DbMax, 0, 0, 0.1);
+rvb_SlDef(1, 0, 0.01, 1000, 7, 3, 0.01);
+rvb_SlDef(2, 2, 1, 24000, 7, 5000, 1);
+rvb_SlDef(3, 10, 1, 24000, 7, 40, 1);
+rvb_SlDef(4, RVB_X + 9, 0, 2000, 7, 20, 0.1);
+rvb_SlDef(5, RVB_X + 10, 0.01, 100, 9, 1, 0.001);
+rvb_SlDef(6, RVB_X + 14, 0, 1, 0, 0.4, 0.001);
+rvb_SlDef(7, RVB_X + 11, -0.99, 0.99, 0, 0.7, 0.001);
+rvb_SlDef(8, RVB_X + 12, 0, 8, 0, 4, 1);
+rvb_SlDef(9, RVB_X + 13, -0.99, 0.99, 0, 0.5, 0.001);
+rvb_SlDef(10, RVB_X + 15, 0.1, 10, 4.6, 1, 0.001);
+rvb_SlDef(11, 4, 0.02, 20000, 7, 25, 0.01);
+rvb_SlDef(12, 5, 0.02, 20000, 7, 90, 0.01);
+rvb_SlDef(13, RVB_X + 8, 1, 128, 2, 16, 1);
+rvb_SlDef(14, 6, -2, 2, 0, 1, 0.001);
+rvb_SlDef(15, RVB_X + 0, 0, 2000, 2, 0.3, 0.01);
+rvb_SlDef(16, RVB_X + 1, 0.001, 1000, 7, 0.2, 0.001);
+rvb_SlDef(17, RVB_X + 2, 0, 1, 0, 0.25, 0.001);
+rvb_SlDef(18, RVB_X + 3, 0, 10, 2, 0.05, 0.001);
+rvb_SlDef(19, RVB_X + 5, 10, 10000, 6.9, 300, 1);
+rvb_SlDef(20, RVB_X + 6, -80, 0, 0, -30, 0.1);
+rvb_SlDef(21, 8, 0, 999, 0, 0, 1);
+
+function rvb_SlLab(i)
+(
+    (i === 0) ? "Return (the level of the reverb on the outputs): %.1f dB" :
+    (i === 1) ? "Decay (T60): %.2f s" :
+    (i === 2) ? "Damping (low pass in the loop): %.0f Hz" :
+    (i === 3) ? "High pass (in the loop): %.0f Hz" :
+    (i === 4) ? "Predelay: %.1f ms" :
+    (i === 5) ? "Size (all the delays): x %.3f" :
+    (i === 6) ? "Early (the early reflections): %.3f" :
+    (i === 7) ? "Diffuse (the allpass of the input): %.3f" :
+    (i === 8) ? "Stages (of the diffusers): %.0f" :
+    (i === 9) ? "Density (the allpass of the lines): %.3f" :
+    (i === 10) ? "Bass (the decay of the lows): x %.3f" :
+    (i === 11) ? "Delay min: %.2f ms" :
+    (i === 12) ? "Delay max: %.2f ms" :
+    (i === 13) ? "Lines (at least): %.0f" :
+    (i === 14) ? "Diffusion (Householder, Ring, Mesh): %.3f" :
+    (i === 15) ? "Wow (the modulation of the delays): %.2f ms" :
+    (i === 16) ? "Wow rate: %.3f Hz" :
+    (i === 17) ? "Wow spread (turns per line): %.3f" :
+    (i === 18) ? "Glide (of the delays): %.3f s" :
+    (i === 19) ? "Tail time (Gate, Swell): %.0f ms" :
+    (i === 20) ? "Threshold (Gate, Swell): %.1f dB" : "Seed: %.0f";
+);
+
+// The default settings of the reverb k (its state on / off kept)
+function rvb_Defaults(k) local(e, i, on)
+(
+    e = rvb_E(k); on = e[RVB_On];
+    memset(e, 0, RVB_S);
+    i = 0; loop(RVB_SLN, e[rvb_slI[i]] = rvb_slDf[i]; i += 1;);
+    e[1] = FDN_Hadam; e[3] = 1; e[7] = FDN_LpDecay; e[9] = FDN_SpGeom; e[11] = FDN_InFold;
+    e[RVB_X + 4] = FDN_RvTlNormal; e[RVB_X + 7] = 100;
+    e[RVB_On] = on; e[RVB_Ch] = 64; e[RVB_Pr] = 0; e[RVB_Kn] = 3;
+    rvb_chg[k] = 1;
+);
+
+// The preset j (0 ... RVB_PRN - 1 : the recipes Reverb-... of Interstys) applied to the reverb k (its other settings :
+// the defaults ; on / off, the channels kept)
+function rvb_Preset(k, j) local(e, ch)
+(
+    e = rvb_E(k); ch = e[RVB_Ch];
+    rvb_Defaults(k); e[RVB_Ch] = ch;
+    (j === 0) ? (
+        // Salle : a concert hall, natural, wide and warm
+        e[0] = 2.2; e[RVB_X + 10] = 1; e[RVB_X + 9] = 25; e[2] = 6000; e[RVB_X + 15] = 1.3; e[RVB_X + 14] = 0.5;
+        e[RVB_X + 11] = 0.7; e[RVB_X + 12] = 4; e[RVB_X + 13] = 0.5; e[RVB_Ret] = -6;
+    ) :
+    (j === 1) ? (
+        // Cathedrale : a nave, immense and dark
+        e[0] = 9; e[RVB_X + 10] = 3; e[RVB_X + 9] = 60; e[2] = 3500; e[RVB_X + 15] = 1.8; e[RVB_X + 14] = 0.3;
+        e[RVB_X + 11] = 0.8; e[RVB_X + 12] = 6; e[RVB_X + 13] = 0.7; e[RVB_X + 8] = 32; e[RVB_X + 0] = 0.5; e[RVB_Ret] = -4;
+    ) :
+    (j === 2) ? (
+        // Boite : a box that closes (a gated reverb)
+        e[0] = 4; e[RVB_X + 10] = 1.5; e[RVB_X + 9] = 5; e[2] = 9000; e[RVB_X + 14] = 0.6;
+        e[RVB_X + 11] = 0.75; e[RVB_X + 12] = 6; e[RVB_X + 13] = 0.8;
+        e[RVB_X + 4] = FDN_RvTlGate; e[RVB_X + 5] = 250; e[RVB_X + 6] = -30; e[RVB_Ret] = -3;
+    ) :
+    (j === 3) ? (
+        // Gel : a frozen space, a tail of five minutes
+        e[0] = 300; e[RVB_X + 10] = 2; e[RVB_X + 9] = 40; e[2] = 4000; e[RVB_X + 15] = 2; e[RVB_X + 14] = 0.2;
+        e[RVB_X + 11] = 0.85; e[RVB_X + 12] = 6; e[RVB_X + 13] = 0.8; e[RVB_X + 8] = 32; e[RVB_X + 0] = 1; e[RVB_X + 1] = 0.15;
+        e[RVB_Ret] = -8;
+    ) :
+    (j === 4) ? (
+        // Respire : each sound makes its tail rise, cut at the top (a swell, as if reversed)
+        e[0] = 5; e[RVB_X + 10] = 2; e[RVB_X + 9] = 0; e[2] = 7000; e[RVB_X + 14] = 0;
+        e[RVB_X + 11] = 0.8; e[RVB_X + 12] = 6; e[RVB_X + 13] = 0.6;
+        e[RVB_X + 4] = FDN_RvTlSwell; e[RVB_X + 5] = 900; e[RVB_X + 6] = -35; e[RVB_Ret] = -2;
+    ) : (
+        // Nuage : a space without walls, very far
+        e[0] = 20; e[RVB_X + 10] = 8; e[RVB_X + 9] = 300; e[2] = 5000; e[RVB_X + 15] = 1.5; e[RVB_X + 14] = 0;
+        e[RVB_X + 11] = 0.95; e[RVB_X + 12] = 8; e[RVB_X + 13] = 0.9; e[RVB_X + 8] = 64; e[RVB_X + 0] = 2; e[RVB_X + 1] = 0.2;
+        e[RVB_Ret] = -6;
+    );
+    e[RVB_Pr] = j + 1;
+    rvb_chg[k] = 1;
+);
+
+// The settings of the four reverbs at the start (an older project : none saved) : the defaults, off ; the dry of the
+// projectors 0 dB, their sends off
+function rvb_Init() local(k)
+(
+    memset(rvb_ed, 0, RVB_N * RVB_S);
+    k = 0; loop(RVB_N, rvb_Defaults(k); k += 1;);
+    k = 0; loop(RVB_NP * RVB_NS, rvb_snd[k] = ((k % RVB_NS) === 0) ? 0 : RVB_DbOff - 40; k += 1;);
+    k = 0; loop(RVB_NP * RVB_NS, rvb_gt[k] = rvb_gc[k] = ((k % RVB_NS) === 0) ? 1 : 0; k += 1;);
+);
+rvb_Init();
+
+// The memory of the work areas : an area of w words (0 : none free), freed
+function rvb_Alloc(w) local(i, a, e, r, j)
+(
+    r = 0; a = 0; i = 0;
+    ((rvb_mem > 0) && (rvb_xn < RVB_XMAX) && (w > 0)) ? (
+        while (!r && (i <= rvb_xn)) (
+            e = (i < rvb_xn) ? rvb_xt[2 * i] : RVB_MEMSZ;
+            (e - a >= w) ? (
+                j = rvb_xn;
+                while (j > i) ( rvb_xt[2 * j] = rvb_xt[2 * j - 2]; rvb_xt[2 * j + 1] = rvb_xt[2 * j - 1]; j -= 1; );
+                rvb_xt[2 * i] = a; rvb_xt[2 * i + 1] = w; rvb_xn += 1;
+                r = rvb_mem + a;
+            ) : (
+                (i < rvb_xn) ? (a = rvb_xt[2 * i] + rvb_xt[2 * i + 1]);
+                i += 1;
+            );
+        );
+    );
+    r;
+);
+function rvb_Free(b) local(i, o, f)
+(
+    o = b - rvb_mem; f = 0; i = 0;
+    while (!f && (i < rvb_xn)) ( (rvb_xt[2 * i] === o) ? (f = 1) : (i += 1); );
+    f ? (
+        loop(rvb_xn - 1 - i, rvb_xt[2 * i] = rvb_xt[2 * i + 2]; rvb_xt[2 * i + 1] = rvb_xt[2 * i + 3]; i += 1;);
+        rvb_xn -= 1;
+    );
+);
+// the words used in the memory of the work areas
+function rvb_Used() local(i, s) ( s = 0; i = 0; loop(rvb_xn, s += rvb_xt[2 * i + 1]; i += 1;); s; );
+
+// The layout of the work area of the settings e (fdP at e, fdX at e + RVB_X) for nc channels, into dst (RVB_LW words :
+// 0 the lines, 1 their size, 2 the predelay lines, 3 the stages, 4 the diffusers, 5 Mesh, 6 nc, 7 the words)
+function rvb_Layout(e, nc, dst)
+(
+    dst[0] = fdn_Lines(e, e + RVB_X, FDN_KRev, nc); dst[1] = fdn_BufSize(e, e + RVB_X, FDN_KRev, nc);
+    dst[2] = fdn_RvPreSize(e, e + RVB_X, FDN_KRev, nc); dst[3] = fdn_RvStages(e, e + RVB_X, FDN_KRev, nc);
+    dst[4] = fdn_RvDifSize(e, e + RVB_X, FDN_KRev, nc); dst[5] = (e[1] === FDN_Mesh); dst[6] = nc;
+    dst[7] = fdn_WorkSize(e, e + RVB_X, FDN_KRev, nc);
+);
+
+// The speakers 1 ... n in a row, for the matrix Mesh (rvb_spk : x y z ; their count rvb_spkN ; rvb_spkSer : changed)
+function rvb_SpkScan() local(c, i, n, m, f)
+(
+    ((HP_Positions !== rvb_spkHP) || (hp_Seq !== rvb_spkSeq)) ? (
+        rvb_spkHP = HP_Positions; rvb_spkSeq = hp_Seq;
+        memset(rvb_spk, 0, 128 * 3); memset(rvb_spkF, 0, 128);
+        f = 0;
+        (HP_Positions > 0) ? (
+            c = HP_Positions[-1]; i = 0; m = hp_Old();
+            while (i < c) (
+                n = HP_Positions[i];
+                ((n >= 1) && (n <= 128)) ? ( hp_Cube(i, m, rvb_spk + (n - 1) * 3); f = max(f, n); rvb_spkF[n - 1] = 1; );
+                i += 4;
+            );
+        );
+        // (the count : the speakers 1 ... n all known)
+        n = 0; while ((n < f) && (rvb_spkF[n] === 1)) (n += 1);
+        rvb_spkN = n; rvb_spkSer += 1;
+    );
+);
+
+/*
+    @gfx, at each run (even when the window is closed) : the old areas freed ; the settings changed staged for @block
+    (a new area when the layout changes) ; the values not finite logged
+*/
+function rvb_Gfx() local(k, e, s, nc, a, w, i, same, u)
+(
+    // the profile of the engine, its 2 s done (rvb_Block) : in the log
+    (rvb_prQ === 2) ? (
+        u = 100 / max(0.001, rvb_prS);
+        sprintf(#rvb_t1, "Profile of the reverbs (%.1f s of audio, all the reverbs that run ; %% of a core) : settings %.1f, input %.1f, lines %.1f, matrix %.1f, writes and outputs %.1f ; around the engine %.1f ; total %.1f",
+            rvb_prS, u * fdn_P0, u * fdn_P1, u * fdn_P2, u * fdn_P3, u * fdn_P4,
+            u * (rvb_prA - fdn_P0 - fdn_P1 - fdn_P2 - fdn_P3 - fdn_P4), u * rvb_prA);
+        mSL_log(SysLogBox, #rvb_t1);
+        rvb_prQ = 0;
+    );
+    !rvb_memLog ? (
+        rvb_memLog = 1;
+        (RVB_MEMSZ <= 0) ? sprintf(#rvb_t1, "Reverbs : no memory for their lines (__memtop %.1f MW, free point %.2f MW, top %.2f MW, dangling %d, error %04d, before %04d)",
+            __memtop() / 1048576, rvb_dFree / 1048576, rvb_dTop / 1048576, rvb_dDang, rvb_dErr, rvb_dErr0) :
+        (RVB_MEMSZ < RVB_MEMSZ0) ? sprintf(#rvb_t1, "Reverbs : %.0f MW for their lines, instead of %.0f (__memtop %.1f MW : remove the plugin and insert it again, or open the project again)", RVB_MEMSZ / 1048576, RVB_MEMSZ0 / 1048576, __memtop() / 1048576) :
+            sprintf(#rvb_t1, "Reverbs : %.0f MW for their lines", RVB_MEMSZ / 1048576);
+        mSL_log(SysLogBox, #rvb_t1);
+    );
+    rvb_SpkScan();
+    k = 0;
+    loop(RVB_N,
+        (rvb_wk[2 * RVB_N + k] > 0) ? (
+            rvb_Free(rvb_wk[2 * RVB_N + k]); // (replaced by @block before the current audio block)
+            rvb_wk[2 * RVB_N + k] = 0;
+        ) :
+        (rvb_pend[k] === 0) ? (
+            e = rvb_E(k);
+            nc = e[RVB_On] ? max(1, min(128, min(e[RVB_Ch]|0, actchout))) : 0;
+            (rvb_chg[k] || ((nc !== rvb_nc[k]) && !((rvb_fail[k] > 0) && (nc === rvb_failN[k])))) ? (
+                rvb_chg[k] = 0;
+                s = rvb_stg + k * RVB_S;
+                memcpy(s, e, RVB_S);
+                s[3] = 1; // (the wet signal only)
+                (nc === 0) ? (
+                    rvb_snc[k] = 0; rvb_fail[k] = 0;
+                    rvb_wk[RVB_N + k] = (rvb_wk[k] > 0) ? -1 : 0;
+                    rvb_pend[k] = (rvb_wk[k] > 0) ? 2 : 1;
+                ) : (
+                    rvb_Layout(s, nc, rvb_slay + k * RVB_LW);
+                    same = (rvb_wk[k] > 0);
+                    i = 0; loop(RVB_LW, (rvb_slay[k * RVB_LW + i] !== rvb_lay[k * RVB_LW + i]) ? (same = 0); i += 1;);
+                    same ? (
+                        rvb_snc[k] = nc; rvb_pend[k] = 1;
+                    ) : (
+                        w = rvb_slay[k * RVB_LW + 7];
+                        a = rvb_Alloc(w);
+                        (a > 0) ? (
+                            rvb_fail[k] = 0;
+                            // (2026-12-03) the new area cleared here, out of the audio : the engine starts with lines
+                            // of silence (fdM 2), its fast reads at once
+                            memset(a, 0, w); rvb_scl[k] = 1;
+                            rvb_wk[RVB_N + k] = a; rvb_snc[k] = nc;
+                            rvb_pend[k] = 2;
+                        ) : (
+                            // not enough memory : the reverb goes on as it was ; tried again at the next change
+                            (rvb_fail[k] !== w) ? (
+                                sprintf(#rvb_t1, "Reverb %c : %.2f MW needed, %.2f MW used of %.0f : not enough memory (fewer channels, a smaller size, a shorter predelay)",
+                                    'A' + k, w / 1048576, rvb_Used() / 1048576, RVB_MEMSZ / 1048576);
+                                mSL_log(SysLogBox, #rvb_t1);
+                            );
+                            rvb_fail[k] = w; rvb_failN[k] = nc;
+                        );
+                    );
+                );
+            );
+        );
+        // (2026-12-03) a reverb that takes most of the time of a block : the sound breaks up in real time
+        (!rvb_cpuW[k] && (rvb_cpu[k] > RVB_CpuHi)) ? (
+            rvb_cpuW[k] = 1;
+            sprintf(#rvb_t1, "Reverb %c : %.0f %% of the time of an audio block, the sound breaks up in real time (fewer lines, stages or channels)",
+                'A' + k, 100 * rvb_cpu[k]);
+            mSL_log(SysLogBox, #rvb_t1);
+        ) : (rvb_cpu[k] < RVB_CpuLo) ? (rvb_cpuW[k] = 0);
+        (rvb_nan[k] !== rvb_nanL[k]) ? (
+            rvb_nanL[k] = rvb_nan[k];
+            sprintf(#rvb_t1, "Reverb %c : a value not finite, the reverb started again (%d)", 'A' + k, rvb_nan[k]);
+            mSL_log(SysLogBox, #rvb_t1);
+        );
+        k += 1;
+    );
+);
+
+// @block : the maps of the reverb k for the outputs (the fold beyond its channels)
+function rvb_Map(k, nc) local(o, a, b, f, j)
+(
+    rvb_mapA[k] = actchout; rvb_mapN[k] = nc;
+    j = 0;
+    loop(128,
+        rvb_fw[k * 128 + j] = (j < nc) ? 1 / sqrt(max(1, floor((max(actchout, nc) - 1 - j) / max(1, nc)) + 1)) : 0;
+        j += 1;
+    );
+    o = 0;
+    loop(128,
+        ((nc >= 2) && (o >= nc)) ? (
+            a = o % nc; f = floor(o / nc);
+            b = (a + 1 + ((7 * f) % (nc - 1))) % nc;
+            rvb_om[k * 128 + o] = (f & 1) ? -(b + 1) : b + 1;
+        ) : (rvb_om[k * 128 + o] = 0);
+        o += 1;
+    );
+);
+
+/*
+    @block : the settings and the areas staged by @gfx put in place ; the reverbs that run ; the targets of the gains of
+    the projectors and of the returns ; the contexts of mSL_FDN
+*/
+function rvb_Block() local(k, s, r, i, p, g, t, h, nc, cx, a, u, wf)
+(
+    // the time of computation of each reverb in the previous block, as a share of its duration (2026-12-03)
+    k = 0;
+    loop(RVB_N,
+        fdn_Prof ? (rvb_prA += rvb_tA[k]);
+        (rvb_blD > 0) ? (
+            u = rvb_tA[k] / rvb_blD;
+            rvb_cpu[k] += 0.02 * (u - rvb_cpu[k]); rvb_cpuP[k] = max(u, rvb_cpuP[k] * 0.995);
+        );
+        rvb_tA[k] = 0;
+        k += 1;
+    );
+    rvb_blD = samplesblock / srate;
+    // the profile : 2 s of audio
+    (rvb_prQ === 1) ? (
+        !fdn_Prof ? (
+            fdn_P0 = fdn_P1 = fdn_P2 = fdn_P3 = fdn_P4 = 0; rvb_prA = 0; rvb_prS = rvb_blD; fdn_Prof = 1;
+        ) : (rvb_prS >= 2) ? ( fdn_Prof = 0; rvb_prQ = 2; ) : (rvb_prS += rvb_blD);
+    );
+    k = 0; wf = 0;
+    loop(RVB_N,
+        (rvb_pend[k] !== 0) ? (
+            s = rvb_stg + k * RVB_S; r = rvb_run + k * RVB_S;
+            memcpy(r, s, RVB_S);
+            (rvb_pend[k] === 2) ? (
+                rvb_wk[2 * RVB_N + k] = rvb_wk[k];
+                rvb_wk[k] = max(0, rvb_wk[RVB_N + k]);
+                rvb_wk[RVB_N + k] = 0;
+                rvb_fdM[k] = rvb_scl[k] ? 2 : 0; rvb_scl[k] = 0; // (a new area : silence, a new start ; 2 : cleared by @gfx)
+                memset(rvb_bus + k * 128, 0, 128);
+                rvb_qt[k] = 0;
+            );
+            memcpy(rvb_lay + k * RVB_LW, rvb_slay + k * RVB_LW, RVB_LW);
+            rvb_nc[k] = rvb_snc[k];
+            (rvb_snc[k] === 0) ? memset(rvb_lay + k * RVB_LW, 0, RVB_LW);
+            rvb_pend[k] = 0;
+        );
+        rvb_rst[k] ? ( rvb_rst[k] = 0; rvb_fdM[k] = 0; rvb_qt[k] = 0; );
+        nc = rvb_nc[k];
+        a = (rvb_wk[k] > 0) && (nc > 0) && rvb_run[k * RVB_S + RVB_On];
+        (!a && rvb_act[k]) ? ( rvb_fdM[k] = 0; memset(rvb_bus + k * 128, 0, 128); ); // (on again : a new start)
+        // a start : first the warm-up of the processor (the reverb off meanwhile ; the share of the block : wf, the
+        // largest one asked)
+        !a ? (rvb_wu[k] = 0) :
+        !rvb_act[k] ? (
+            (rvb_wu[k] === 0) ? (rvb_wu[k] = RVB_WUN + 1);
+            (rvb_wu[k] > 1) ? (
+                wf = max(wf, RVB_WUF * (RVB_WUN + 2 - rvb_wu[k]));
+                rvb_wu[k] -= 1; a = 0;
+            ) : (rvb_wu[k] = 0);
+        );
+        rvb_act[k] = a;
+        a ? (
+            ((rvb_mapA[k] !== actchout) || (rvb_mapN[k] !== nc)) ? rvb_Map(k, nc);
+            r = rvb_run + k * RVB_S;
+            rvb_rt[k] = rvb_dB2(r[RVB_Ret]);
+            cx = rvb_cx + k * FDN_CxN;
+            cx[FDN_CxG] = 1;
+            cx[FDN_CxT60] = r[0]; cx[FDN_CxDamp] = r[2]; cx[FDN_CxSize] = r[RVB_X + 10]; cx[FDN_CxDiff] = r[6];
+            cx[FDN_CxKn] = max(1, r[RVB_Kn]);
+            cx[FDN_CxLayP] = rvb_spk; cx[FDN_CxLayN] = (rvb_spkN >= nc) ? nc : 0; cx[FDN_CxLaySer] = rvb_spkSer;
+        ) : (rvb_rt[k] = rvb_rc[k] = 0);
+        k += 1;
+    );
+    // the warm-up : busy (the share wf of the block)
+    (wf > 0) ? ( t = time_precise() + wf * samplesblock / srate; while (time_precise() < t) ( 0; ); );
+    // the gains of the projectors : the dry, the sends (to the reverbs that run) ; through rvb_tmp when they are not
+    // (1, 0 ...), or not yet reached
+    p = 0;
+    loop(RVB_NP,
+        g = rvb_gt + p * RVB_NS; t = rvb_snd + p * RVB_NS;
+        g[0] = rvb_dB2(t[0]);
+        h = (g[0] !== 1);
+        i = 1;
+        loop(RVB_N,
+            g[i] = rvb_act[i - 1] ? rvb_dB2(t[i]) : 0;
+            (g[i] > 0) ? (h = 1);
+            i += 1;
+        );
+        i = 0; loop(RVB_NS, (rvb_gc[p * RVB_NS + i] !== g[i]) ? (h = 1); i += 1;);
+        rvb_has[p] = h;
+        p += 1;
+    );
+);
+
+// @sample : the projector p (0 ...) has played into rvb_tmp : the dry to the outputs, the sends to the buses
+function rvb_Mix(p) local(g, t, i, c, gd, gs, b)
+(
+    g = rvb_gc + p * RVB_NS; t = rvb_gt + p * RVB_NS;
+    i = 0;
+    loop(RVB_NS,
+        (g[i] !== t[i]) ? ( g[i] += (t[i] - g[i]) * RVB_K; (abs(t[i] - g[i]) < 0.000001) ? (g[i] = t[i]); );
+        i += 1;
+    );
+    gd = g[0];
+    (gd !== 0) ? ( c = 0; loop(actchout, outputs[c] += gd * rvb_tmp[c]; c += 1;); );
+    i = 0;
+    loop(RVB_N,
+        (((gs = g[i + 1]) !== 0) && rvb_act[i]) ? (
+            b = rvb_bus + i * 128;
+            c = 0; loop(actchout, b[c] += gs * rvb_tmp[c]; c += 1;);
+        );
+        i += 1;
+    );
+);
+
+// @sample, after the projectors : each reverb that runs on its bus, its output to the outputs (times its return)
+function rvb_Sample() local(k, b, nc, e, c, j, src, cx, q, rc, m, w, fw, om, ys, t0)
+(
+    k = 0;
+    loop(RVB_N,
+        rvb_act[k] ? (
+            b = rvb_bus + k * 128; nc = rvb_nc[k];
+            e = 0; c = 0; loop(actchout, e += abs(b[c]); c += 1;);
+            (e > 0) ? (rvb_qt[k] = 0);
+            (rvb_qt[k] < RVB_Q) ? (
+                t0 = time_precise();
+                // the outputs folded into the channels of the reverb
+                (actchout > nc) ? (
+                    memset(rvb_fb, 0, nc); fw = rvb_fw + k * 128;
+                    c = 0; j = 0; loop(actchout, rvb_fb[j] += b[c]; c += 1; j += 1; (j >= nc) ? (j = 0););
+                    c = 0; loop(nc, rvb_fb[c] *= fw[c]; c += 1;);
+                    src = rvb_fb;
+                ) : (src = b);
+                cx = rvb_cx + k * FDN_CxN; cx[FDN_CxSrc] = src;
+                memset(rvb_y, 0, nc);
+                fdn_Exec(rvb_run + k * RVB_S, rvb_run + k * RVB_S + RVB_X, FDN_KRev, nc, cx, rvb_wk[k], rvb_fdM + k, rvb_y) ?
+                    (rvb_nan[k] += 1);
+                rc = (rvb_rc[k] += (rvb_rt[k] - rvb_rc[k]) * RVB_K);
+                q = 0; m = min(nc, actchout);
+                c = 0; loop(m, ys = rvb_y[c]; outputs[c] += rc * ys; q = max(q, abs(ys)); c += 1;);
+                (actchout > nc) ? (
+                    om = rvb_om + k * 128;
+                    (nc >= 2) ? (
+                        c = nc;
+                        loop(actchout - nc,
+                            w = om[c]; j = c % nc;
+                            outputs[c] += rc * RVB_H * ((w > 0) ? rvb_y[j] + rvb_y[w - 1] : rvb_y[j] - rvb_y[-w - 1]);
+                            c += 1;
+                        );
+                    ) : (
+                        c = 1; loop(actchout - 1, outputs[c] += rc * rvb_y[0]; c += 1;);
+                    );
+                );
+                ((e === 0) && (q < 0.000001)) ? (rvb_qt[k] += 1);
+                t0 = time_precise() - t0;
+                rvb_tA[k] += t0;
+            );
+            memset(b, 0, actchout);
+        );
+        k += 1;
+    );
+);
+
+// A menu of n items of a list ("a|b|c"), the item chk checked : the item chosen (0 ...), or -1
+function rvb_Menu(title, list, n, chk) local(k, m)
+(
+    strcpy(#rvb_mnu, title);
+    k = 0;
+    loop(n,
+        sx_Nth(list, k, #rvb_it);
+        ((k > 0) || (strlen(#rvb_mnu) > 0)) ? strcat(#rvb_mnu, "|");
+        (k === chk) ? strcat(#rvb_mnu, "!");
+        strcat(#rvb_mnu, #rvb_it);
+        k += 1;
+    );
+    gfx_x = mouse_x; gfx_y = mouse_y;
+    m = gfx_showmenu(#rvb_mnu) - ((strlen(title) > 0) ? 2 : 1);
+    uix_menu_end(m >= 0);
+    m;
+);
+
+// a level (dB) into dst : "Off", or "-6.0"
+function rvb_DbFmt(v, dst) ( (v <= RVB_DbOff) ? strcpy(dst, "Off") : sprintf(dst, (v > 0) ? "+%.1f" : "%.1f", v); dst; );
+
+// the next level of the list rvb_DbList above v (dir 1) or below (dir -1), around
+function rvb_DbNext(v, dir) local(k, x, r, lo, hi)
+(
+    lo = hi = -1000; r = -1000;
+    k = 0;
+    loop(rvb_DbCnt,
+        sx_Nth(rvb_DbList, k, #rvb_it); x = (k === 0) ? RVB_DbOff : ui_parsenumber(#rvb_it, 0);
+        (k === 0) ? (lo = x); hi = x;
+        ((dir > 0) && (r === -1000) && (x > v + 0.001)) ? (r = x);
+        ((dir < 0) && (x < v - 0.001)) ? (r = x);
+        k += 1;
+    );
+    (r === -1000) ? (r = (dir > 0) ? lo : hi);
+    r;
+);
+
+// The level j of the projector p (0 ...) set to v (dB)
+function rvb_SetLvl(p, j, v)
+(
+    rvb_snd[max(0, min(RVB_NP - 1, p|0)) * RVB_NS + max(0, min(RVB_NS - 1, j|0))] = (v <= RVB_DbOff) ? RVB_DbOff - 40 : min(RVB_DbMax, v);
+    prv_dirty = 1; prv_dirtyT = time_precise();
+);
+function rvb_Lvl(p, j) ( max(RVB_DbOff, rvb_snd[max(0, min(RVB_NP - 1, p|0)) * RVB_NS + max(0, min(RVB_NS - 1, j|0))]); );
+
+// A clic (pad event ev) on a cell of level : the level j of the projector p (the rule Std : left the next value, Shift
+// the previous one, right the menu ; Cmd + Shift + left : the default, 0 dB for the dry, off for a send)
+function rvb_LvlCell(p, j, ev) local(v, m, x)
+(
+    v = rvb_Lvl(p, j);
+    ((ev & ui_jpad_ev_rmc) && ui_jtype_recent()) ? 0 :
+    ui_jreset_std(ev) ? rvb_SetLvl(p, j, (j === 0) ? 0 : RVB_DbOff) :
+    (ev & ui_jpad_ev_rmc) ? (
+        !(mouse_cap & 4) ? (
+            (j === 0) ? sprintf(#rvb_t2, "#Projector %d : its dry (direct) level", p + 1) :
+                sprintf(#rvb_t2, "#Projector %d : its send to Reverb %c", p + 1, 'A' + j - 1);
+            m = rvb_Menu(#rvb_t2, rvb_DbList, rvb_DbCnt, -1);
+            (m >= 0) ? ( sx_Nth(rvb_DbList, m, #rvb_it); x = (m === 0) ? RVB_DbOff : ui_parsenumber(#rvb_it, v); rvb_SetLvl(p, j, x); );
+        );
+    ) :
+    !(mouse_cap & 4) ? rvb_SetLvl(p, j, rvb_DbNext(v, (mouse_cap & 8) ? -1 : 1));
+);
+
+// The drag and the value typed of a cell of level (the rule Std) : "owner" (unique per module), the cell c, the
+// projector p and the level j (j < 0 : not a cell of level)
+function rvb_LvlDrag(owner, c, p, j) local(d)
+(
+    (j >= 0) ? (
+        ui_jdrag_can_start_std() ? ui_jdrag_start(owner, c, rvb_Lvl(p, j), RVB_DbOff, RVB_DbMax, 600, 0);
+        ui_jtype_can_start_std() ? ui_jtype_start(owner, c, rvb_Lvl(p, j), RVB_DbOff, RVB_DbMax, (j === 0) ? "Dry (dB)" : "Send (dB)");
+    );
+    d = ui_jdrag(owner);
+    d;
+);
+
+/*
+    The line of the reverbs of the projector p (0 ...) under the pad of a view "Projector A" ... "H" : its dry, its sends
+    to the reverbs A ... D
+*/
+function rvb_PrjPad(blockId, p) local(j, zz, c, dr, o, v)
+(
+    mSL_setStrArray(pad_RVP_Labs, RVB_PPSIZ);
+    rvb_DbFmt(rvb_Lvl(p, 0), #rvb_t1); sprintf(pad_RVP_Labs[0], "Dry %s", #rvb_t1);
+    pad_RVP_Colrs[0] = (rvb_Lvl(p, 0) <= RVB_DbOff) ? Col_P6 : Col_P1;
+    j = 1;
+    loop(RVB_N,
+        v = rvb_Lvl(p, j); rvb_DbFmt(v, #rvb_t1);
+        sprintf(pad_RVP_Labs[j], "Rev %c %s", 'A' + j - 1, #rvb_t1);
+        pad_RVP_Colrs[j] = !rvb_ed[(j - 1) * RVB_S + RVB_On] ? Col_Inactive : (v > RVB_DbOff) ? Col_P2 : Col_P1;
+        j += 1;
+    );
+    j = RVB_NS; loop(RVB_PPSIZ - RVB_NS, strcpy(pad_RVP_Labs[j], ""); pad_RVP_Colrs[j] = Col_Inactive; j += 1;);
+    ui_jpad_roles_set(pad_RVP, 0, "vvvvv");
+    d3_Pad_Modes(pad_RVP, pad_RVP_Labs, pad_RVP_Colrs, RVB_PPSIZ);
+    j = 1; loop(RVB_N, ui_jpad_mark(pad_RVP, j, rvb_ed[(j - 1) * RVB_S + RVB_On] && (rvb_Lvl(p, j) > RVB_DbOff), 0); j += 1;);
+    zz = control_jpad(pad_RVP);
+    o = blockId + 0.75;
+    c = ui_jpad_cell_at();
+    dr = rvb_LvlDrag(o, c, p, ((c >= 0) && (c < RVB_NS)) ? c : -1);
+    (dr & 1) ? rvb_SetLvl(p, ui_jdrag_cell, ui_jdrag_v);
+    ui_jtype(o) ? rvb_SetLvl(p, ui_jtype_cell, ui_jtype_v);
+    (zz > 0) ? (
+        ui_GFXdoNow |= 4;
+        ((zz & (ui_jpad_ev_lmc | ui_jpad_ev_rmc)) && !((zz & ui_jpad_ev_lmc) && (dr & 2))) ? (
+            c = pad_RVP[ui_jpad_last] - 1;
+            (c < RVB_NS) ? rvb_LvlCell(p, c, zz);
+        );
+    );
+);
+
+// the lines of the network of the reverb k, as staged (or as it would be with its settings)
+function rvb_LinesOf(k) local(e, nc)
+(
+    e = rvb_E(k);
+    nc = max(1, min(128, min(e[RVB_Ch]|0, actchout)));
+    fdn_Lines(e, e + RVB_X, FDN_KRev, nc);
+);
+
+// A choice of the line 1 : the word w of the settings of the reverb k, among n names (left the next, Shift the previous,
+// right the menu)
+function rvb_Choice(k, w, title, list, n, ev) local(e, m, v)
+(
+    e = rvb_E(k); v = e[w]|0;
+    m = (ev & ui_jpad_ev_rmc) ? rvb_Menu(title, list, n, v) : (v + ((mouse_cap & 8) ? n - 1 : 1)) % n;
+    ((m >= 0) && (m !== v)) ? ( e[w] = m; e[RVB_Pr] = 0; rvb_chg[k] = 1; prv_dirty = 1; prv_dirtyT = time_precise(); );
+);
+
+// A clic on the cell c of the module "Reverb" of the reverb k
+function rvb_Cell(k, c, ev) local(e, rc, sh, m, i, v, x, d)
+(
+    e = rvb_E(k); rc = ev & ui_jpad_ev_rmc; sh = mouse_cap & 8; x = v = 0;
+    (c === 0) ? (
+        m = rc ? rvb_Menu("", "Off|On", 2, e[RVB_On] ? 1 : 0) : !e[RVB_On];
+        (m >= 0) ? ( e[RVB_On] = m; rvb_chg[k] = 1; prv_dirty = 1; prv_dirtyT = time_precise(); );
+    ) :
+    (c === 1) ? (
+        v = e[RVB_Pr] - 1;
+        m = rc ? rvb_Menu("#The presets (all the settings ; on / off and the channels kept)", rvb_PrList, RVB_PRN, v) :
+            (v < 0) ? (sh ? RVB_PRN - 1 : 0) : (v + (sh ? RVB_PRN - 1 : 1)) % RVB_PRN;
+        (m >= 0) ? ( rvb_Preset(k, m); prv_dirty = 1; prv_dirtyT = time_precise(); );
+    ) :
+    (c === 2) ? rvb_Choice(k, 1, "#The matrix of the network", "Householder|Hadamard|Ring|Mesh (the nearest speakers)", FDN_TypeCnt, ev) :
+    (c === 3) ? rvb_Choice(k, 7, "#The loop", "Decay|Freeze (no loss, no input)|Grow (+60 dB per T60, saturated)", FDN_LpCnt, ev) :
+    (c === 4) ? rvb_Choice(k, RVB_X + 4, "#The tail", "Normal|Gate (open while the sound is above the threshold)|Swell (rises from an onset, then cut)", FDN_RvTlCnt, ev) :
+    (c === 5) ? rvb_Choice(k, 9, "#The spread of the delays", "Geometric|Linear|Harmonic (metallic)|Equal (one comb)|Random", FDN_SpCnt, ev) :
+    (c === 6) ? (
+        // the channels at most (the rule Std : the values of the list)
+        x = v = e[RVB_Ch]|0;
+        ((ev & ui_jpad_ev_rmc) && ui_jtype_recent()) ? 0 :
+        ui_jreset_std(ev) ? (x = 64) :
+        rc ? (
+            !(mouse_cap & 4) ? (
+                m = rvb_Menu("#The channels of the reverb at most (beyond : the outputs share them)", rvb_ChList, rvb_ChCnt, -1);
+                x = (m >= 0) ? ( sx_Nth(rvb_ChList, m, #rvb_it); ui_parsenumber(#rvb_it, v); ) : v;
+            ) : (x = v);
+        ) : !(mouse_cap & 4) ? (
+            x = -1; i = 0;
+            loop(rvb_ChCnt, sx_Nth(rvb_ChList, i, #rvb_it); m = ui_parsenumber(#rvb_it, 1);
+                sh ? ((m < v) ? (x = m)) : (((x < 0) && (m > v)) ? (x = m)); i += 1;);
+            (x < 0) ? (x = sh ? 128 : 1);
+        ) : (x = v);
+        (x !== v) ? ( e[RVB_Ch] = max(1, min(128, x)); rvb_chg[k] = 1; prv_dirty = 1; prv_dirtyT = time_precise(); );
+    ) :
+    (c === 7) ? (
+        // Actions
+        sprintf(#rvb_mnu, "#Reverb %c : %.2f MW (the memory of the reverbs : %.1f MW used of %.0f)|Start again (silence)|Default settings|>Copy the settings to",
+            'A' + k, rvb_lay[k * RVB_LW + 7] / 1048576, rvb_Used() / 1048576, RVB_MEMSZ / 1048576);
+        i = 0; loop(RVB_N, sprintf(#rvb_it, "|%s%sReverb %c", (i === RVB_N - 1) ? "<" : "", (i === k) ? "#" : "", 'A' + i); strcat(#rvb_mnu, #rvb_it); i += 1;);
+        sprintf(#rvb_it, "||All the sends to Reverb %c : off|All the dry levels : 0 dB", 'A' + k); strcat(#rvb_mnu, #rvb_it);
+        gfx_x = mouse_x; gfx_y = mouse_y;
+        m = gfx_showmenu(#rvb_mnu); uix_menu_end(m > 0);
+        (m === 2) ? (rvb_rst[k] = 1) :
+        (m === 3) ? ( rvb_Defaults(k); prv_dirty = 1; prv_dirtyT = time_precise(); ) :
+        ((m >= 4) && (m < 4 + RVB_N)) ? (
+            ((i = m - 4) !== k) ? (
+                d = rvb_E(i); x = d[RVB_On]; memcpy(d, e, RVB_S); d[RVB_On] = x;
+                rvb_chg[i] = 1; prv_dirty = 1; prv_dirtyT = time_precise();
+            );
+        ) :
+        (m === 4 + RVB_N) ? ( i = 0; loop(RVB_NP, rvb_SetLvl(i, k + 1, RVB_DbOff); i += 1;); ) :
+        (m === 5 + RVB_N) ? ( i = 0; loop(RVB_NP, rvb_SetLvl(i, 0, 0); i += 1;); );
+    ) :
+    ((c >= 8) && (c < 8 + min(16, projucnt))) ? rvb_LvlCell(c - 8, k + 1, ev);
+);
+
+/*
+    The module "Reverb A" ... "D" (k) : the pad, then its settings (sliders, or dials : the rubric GUI)
+*/
+function show_Reverb_Pad(blockId, k) local(e, h1, ht, hs, hneed, zzmi, zz, nl, c, dr, i, v, np, nc, o, w, r, df)
+(
+    e = rvb_E(k);
+    nl = ui_jpad_fit(pad_RVB, ui_jpad_modw(3), RVB_PSIZ);
+    h1 = uix_jpadHeight(nl);
+    hs = ui_jsl_h(blockId, RVB_SLN, 6);
+    ht = ui_texth() + 4;
+    hneed = h1 + ht + hs + ui_jd_ctgr + 8;
+    (ui_height() >= hneed) ? (
+        ui_split_top(hneed);
+            zzmi = ui_hover();
+            keepBlockInfos(blockId);
+            zzmi ? (ui_push(); ui_color(Col_Frame); ui_border(); ui_pop(););
+            sprintf(#rvb_ttl, "Reverb %c", 'A' + k);
+            control_group(#rvb_ttl);
+            ui_pad(0, ui_cg_pad_top, 0, ui_cg_pad_bottom);
+            ui_split_top(h1 + 4);
+                ui_pad(1, 2, 2, 2);
+                mSL_setStrArray(pad_RVB_Labs, RVB_PSIZ);
+                // line 1 : on / off (the state), the preset, the matrix, the loop, the tail, the delays, the channels, Actions
+                !e[RVB_On] ? sprintf(pad_RVB_Labs[0], "Reverb %c : Off", 'A' + k) :
+                (rvb_fail[k] > 0) ? sprintf(pad_RVB_Labs[0], "%c : no memory (%.1f MW)", 'A' + k, rvb_fail[k] / 1048576) :
+                (rvb_act[k] && (rvb_qt[k] >= RVB_Q)) ? sprintf(pad_RVB_Labs[0], "Reverb %c : On (asleep)", 'A' + k) :
+                    sprintf(pad_RVB_Labs[0], "Reverb %c : On", 'A' + k);
+                (e[RVB_Pr] > 0) ? ( sx_Nth(rvb_PrList, e[RVB_Pr] - 1, #rvb_t1); sprintf(pad_RVB_Labs[1], "Preset : %s", #rvb_t1); ) :
+                    strcpy(pad_RVB_Labs[1], "Preset : -");
+                sx_Nth("Householder|Hadamard|Ring|Mesh", max(0, min(3, e[1]|0)), #rvb_t1); sprintf(pad_RVB_Labs[2], "Matrix : %s", #rvb_t1);
+                sx_Nth("Decay|Freeze|Grow", max(0, min(2, e[7]|0)), #rvb_t1); sprintf(pad_RVB_Labs[3], "Loop : %s", #rvb_t1);
+                sx_Nth("Normal|Gate|Swell", max(0, min(2, e[RVB_X + 4]|0)), #rvb_t1); sprintf(pad_RVB_Labs[4], "Tail : %s", #rvb_t1);
+                sx_Nth("Geometric|Linear|Harmonic|Equal|Random", max(0, min(4, e[9]|0)), #rvb_t1); sprintf(pad_RVB_Labs[5], "Delays : %s", #rvb_t1);
+                nc = max(1, min(128, min(e[RVB_Ch]|0, actchout))); np = rvb_LinesOf(k);
+                sprintf(pad_RVB_Labs[6], "Ch %d (max %d), %d lines", nc, e[RVB_Ch]|0, np);
+                strcpy(pad_RVB_Labs[7], "Actions");
+                pad_RVB_Colrs[0] = !e[RVB_On] ? Col_P1 : (rvb_fail[k] > 0) ? Col_P6 : Color_Limegreen;
+                pad_RVB_Colrs[1] = (e[RVB_Pr] > 0) ? Col_P2 : Col_P1;
+                i = 2; loop(4, pad_RVB_Colrs[i] = Col_P1; i += 1;);
+                pad_RVB_Colrs[6] = Col_P1; pad_RVB_Colrs[7] = Col_InfoA;
+                // lines 2 and 3 : the sends of the projectors to this reverb
+                i = 0;
+                loop(16,
+                    (i < projucnt) ? (
+                        v = rvb_Lvl(i, k + 1); rvb_DbFmt(v, #rvb_t1);
+                        sprintf(pad_RVB_Labs[8 + i], "P%d %s", i + 1, #rvb_t1);
+                        pad_RVB_Colrs[8 + i] = (v > RVB_DbOff) ? Col_P2 : Col_P1;
+                    ) : ( strcpy(pad_RVB_Labs[8 + i], ""); pad_RVB_Colrs[8 + i] = Col_Inactive; );
+                    i += 1;
+                );
+                // the roles : on / off, preset, the choices (Choice), the channels (Value), Actions ; the sends (Value)
+                ui_jpad_roles_set(pad_RVB, 0, "ccccccva");
+                ui_jpad_roles_set(pad_RVB, 8, "vvvvvvvvvvvvvvvv");
+                d3_Pad_Modes(pad_RVB, pad_RVB_Labs, pad_RVB_Colrs, RVB_PSIZ);
+                ui_jpad_mark(pad_RVB, 0, e[RVB_On] && (rvb_fail[k] === 0), 0);
+                (e[RVB_On] && (rvb_fail[k] > 0)) ? ui_jpad_role(pad_RVB, 0, ui_jpad_rl_alert);
+                i = 0; loop(min(16, projucnt), ui_jpad_mark(pad_RVB, 8 + i, rvb_Lvl(i, k + 1) > RVB_DbOff, 0); i += 1;);
+                zz = control_jpad(pad_RVB, nl, ui_jfit_nc, 3);
+                c = ui_jpad_cell_at();
+                o = blockId + 0.5;
+                // the drag and the value typed : the channels (cell 6), the sends (8 ...)
+                (c === 6) ? (
+                    ui_jdrag_can_start_std() ? ui_jdrag_start(o, c, e[RVB_Ch], 1, 128, 600, 2);
+                    ui_jtype_can_start_std() ? ui_jtype_start(o, c, e[RVB_Ch], 1, 128, "Channels at most");
+                    dr = ui_jdrag(o);
+                ) : (
+                    dr = rvb_LvlDrag(o, c, c - 8, ((c >= 8) && (c < 8 + min(16, projucnt))) ? k + 1 : -1);
+                );
+                (dr & 1) ? (
+                    (ui_jdrag_cell === 6) ? ( e[RVB_Ch] = max(1, min(128, floor(ui_jdrag_v + 0.5))); rvb_chg[k] = 1; prv_dirty = 1; prv_dirtyT = time_precise(); ) :
+                        rvb_SetLvl(ui_jdrag_cell - 8, k + 1, ui_jdrag_v);
+                );
+                ui_jtype(o) ? (
+                    (ui_jtype_cell === 6) ? ( e[RVB_Ch] = max(1, min(128, floor(ui_jtype_v + 0.5))); rvb_chg[k] = 1; prv_dirty = 1; prv_dirtyT = time_precise(); ) :
+                        rvb_SetLvl(ui_jtype_cell - 8, k + 1, ui_jtype_v);
+                );
+                (zz > 0) ? (
+                    ui_GFXdoNow |= 4;
+                    ((zz & (ui_jpad_ev_lmc | ui_jpad_ev_rmc)) && !((zz & ui_jpad_ev_lmc) && (dr & 2))) ? rvb_Cell(k, pad_RVB[ui_jpad_last] - 1, zz);
+                );
+            ui_pop();
+            // the text : the share of a core (of the real time) that the reverb takes
+            ui_split_top(ht);
+                ui_pad(4, 2, 4, 2);
+                ui_pcolor(ui_jcolor_text);
+                ui_align(0, 0);
+                !e[RVB_On] ? sprintf(#rvb_st, "Reverb %c is off.", 'A' + k) :
+                (rvb_fail[k] > 0) ? sprintf(#rvb_st, "Reverb %c : not enough memory (%.1f MW asked).", 'A' + k, rvb_fail[k] / 1048576) :
+                (rvb_act[k] && (rvb_qt[k] >= RVB_Q)) ? sprintf(#rvb_st, "Reverb %c : asleep (no sound in, its tail is over).", 'A' + k) :
+                (rvb_cpu[k] > RVB_CpuHi) ?
+                    sprintf(#rvb_st, "CPU : %.0f %% of a core (peak %.0f %%) : TOO HEAVY, the sound breaks up : fewer lines or channels.",
+                        100 * rvb_cpu[k], 100 * rvb_cpuP[k]) :
+                    sprintf(#rvb_st, "CPU : %.1f %% of a core (peak %.1f %%), %d lines on %d channels.",
+                        100 * rvb_cpu[k], 100 * rvb_cpuP[k], rvb_LinesOf(k), max(1, min(128, min(e[RVB_Ch]|0, actchout))));
+                ui_text(#rvb_st);
+            ui_pop();
+            // the settings
+            ui_pad(1, 3, 1, 0);
+            ui_jdials_begin(blockId);
+            i = 0;
+            loop(RVB_SLN,
+                w = rvb_slI[i]; df = rvb_slDf[i];
+                r = slider_ctl(rvb_SlLab(i), e[w], rvb_slLo[i], rvb_slHi[i], rvb_slSl[i], df, rvb_slRn[i]);
+                (r & 8) ? ( e[w] = df; ) : (r & 1) ? ( e[w] = max(rvb_slLo[i], min(rvb_slHi[i], uix_jsl_val)); );
+                (r & 9) ? (
+                    (w !== RVB_Ret) ? (e[RVB_Pr] = 0);
+                    rvb_chg[k] = 1; prv_dirty = 1; prv_dirtyT = time_precise();
+                );
+                i += 1;
+            );
+            ui_jdials_end();
+        ui_pop();
+    );
+);
+
+// Save / load with the project : the settings, the levels of the projectors, the lines shown (record 'rvb1', the last
+// one : older projects end before it)
+function rvb_Serialize() local(k)
+(
+    (file_avail(0) >= 0) ? (
+        (file_avail(0) > 0) ? (
+            memset(rvb_hdr, 0, 4);
+            load_mem(0, rvb_hdr, 4);
+            ((rvb_hdr[0] === 'rvb1') && (rvb_hdr[1] === RVB_N) && (rvb_hdr[2] === RVB_S) && (rvb_hdr[3] === RVB_NP * RVB_NS)) ? (
+                load_mem(0, rvb_ed, RVB_N * RVB_S);
+                load_mem(0, rvb_snd, RVB_NP * RVB_NS);
+                load_mem(0, rvb_vP, 8);
+                k = 0; loop(RVB_N, rvb_chg[k] = 1; k += 1;);
+                mSL_log(SysLogBox, "The reverbs loaded");
+            );
+        );
+    ) : (
+        rvb_hdr[0] = 'rvb1'; rvb_hdr[1] = RVB_N; rvb_hdr[2] = RVB_S; rvb_hdr[3] = RVB_NP * RVB_NS;
+        save_mem(0, rvb_hdr, 4);
+        save_mem(0, rvb_ed, RVB_N * RVB_S);
+        save_mem(0, rvb_snd, RVB_NP * RVB_NS);
+        save_mem(0, rvb_vP, 8);
+    );
+);

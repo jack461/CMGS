@@ -1207,7 +1207,7 @@ mm_limit_a = make_array(2);
 mm_limit_a[0] = 'STRT'; mm_limit_a[1] = 'MEMR';
 
 // Memory size :
-C_memrSize = 28 * 1024 * 1024; // size : X x 1MW
+C_memrSize = 28 * 1024 * 1024; // size : X x 1MW (2026-12-03 : the work areas of the reverbs in a memory of their own, see Espaces-Reverb)
 C_memrArea = make_array(C_memrSize); // THE DYNAMIC MEMORY !
 
 mm_limit_b = make_array(2);
@@ -1682,6 +1682,36 @@ freematrpt = 0;
 freematcnt = 0;
 flagupdchcnt = 1;
 u__zx0 = 0;
+// (2026-12-03) the cost of the audio, as a share of one core (the time of computation over the duration of the block) :
+// @sample in 4 parts (0 the inputs, 1 the projectors, 2 the reverbs, 3 the outputs), 4 @block ; cpu_acc the seconds
+// accumulated during the block (@sample, @block), cpu_M their mean (about 0.3 s), cpu_P their peak, cpu_MT cpu_PT the
+// same for the whole (@block, read by the module "Global" : cpu_Text)
+CPU_NP = 5;
+cpu_acc = make_array(CPU_NP); cpu_M = make_array(CPU_NP); cpu_P = make_array(CPU_NP);
+cpu_L = make_array(CPU_NP); // (the last block : the trace logged by the action "CPU -> log" of "Global", prv_CpuLog)
+cpu_MT = cpu_PT = cpu_LT = cpu_blD = 0;
+#cpu_txt = ""; #cpu_t1 = ""; #cpu_t2 = "";
+// @block, at its start : the shares of the previous block (its samples, its @block)
+function cpu_Upd() local(i, u, t)
+(
+    (cpu_blD > 0) ? (
+        t = 0; i = 0;
+        loop(CPU_NP,
+            u = cpu_L[i] = cpu_acc[i] / cpu_blD; t += u;
+            cpu_M[i] += 0.02 * (u - cpu_M[i]); cpu_P[i] = max(u, cpu_P[i] * 0.995);
+            cpu_acc[i] = 0; i += 1;
+        );
+        cpu_LT = t; cpu_MT += 0.02 * (t - cpu_MT); cpu_PT = max(t, cpu_PT * 0.995);
+    );
+    cpu_blD = samplesblock / srate;
+);
+// @gfx : the text of the module "Global"
+function cpu_Text()
+(
+    sprintf(#cpu_txt, "CPU, %% of a core : inputs %.1f, projectors %.1f, reverbs %.1f, outputs %.1f, block %.1f ; total %.1f (peak %.1f)",
+        100 * cpu_M[0], 100 * cpu_M[1], 100 * cpu_M[2], 100 * cpu_M[3], 100 * cpu_M[4], 100 * cpu_MT, 100 * cpu_PT);
+    #cpu_txt;
+);
 historypnt = 0; // last recorded number
 historycnt = 0;
 histstart = 0;
@@ -3080,7 +3110,13 @@ function pns_Host_Modules(itdsp)
     pns_GrpTtl[7] = ">Meta"; pns_GrpSum[7] = 0; pns_GrpFst[7] = blockMB0; pns_GrpNb[7] = 16;
     // (2026-12-01, the user) a line between the Meta-Block, the Meta-Edit and the Meta-Set (see mSL_Panes)
     pns_SepB[0] = blockEMA0; pns_SepB[1] = blockMAU0; pns_SepN = 2;
-    pns_GrpCnt = 8;
+    // the modules "Reverb A" ... "D" (2026-12-03, step 7, see Espaces-Reverb ; after "Meta-Set D" : the numbers of the modules
+    // are saved), in the sub-menu "Reverb"
+    blockRvb0 = itdsp + 1;
+    blockDispNames[(itdsp += 1)] = "Reverb A"; blockDispNames[(itdsp += 1)] = "Reverb B";
+    blockDispNames[(itdsp += 1)] = "Reverb C"; blockDispNames[(itdsp += 1)] = "Reverb D";
+    pns_GrpTtl[8] = ">Reverb"; pns_GrpSum[8] = 0; pns_GrpFst[8] = blockRvb0; pns_GrpNb[8] = 4; // (4, not RVB_N : set later in @init)
+    pns_GrpCnt = 9;
     itdsp;
 );
 
@@ -3124,6 +3160,8 @@ function d3_Pad_Modes(pad, labs, colrs, n) local(i, c)
 <? include("CMGS-libs/mSL_Modulators.jsfx-inc"); ?>
 // the modulation inputs of the projectors and of their spatial sources (2026-12-01, step 3 ; before Espaces-Spatial)
 <? include("CMGS-libs/Espaces-ModInputs.jsfx-inc"); ?>
+// (2026-12-03) the engine of the feedback delay networks, common with Interstys (its Matrix, Shimmer, Reverb) : the reverbs
+<? include("CMGS-libs/mSL_FDN.jsfx-inc"); ?>
 crv_trjHost = 1; // (2026-11-29 : the curves and the trajectories of the modules Edit A ... D, ed_FromCurve, ed_ToCurve)
 
 // The modules "Space A" ... "Space D" (until 2026-11-11 : "Space 3D") : 3D views of the speakers and of the spatial
@@ -3131,6 +3169,9 @@ crv_trjHost = 1; // (2026-11-29 : the curves and the trajectories of the modules
 <? include("CMGS-libs/mSL_ui_Space3D.jsfx-inc"); ?>
 <? include("CMGS-libs/Espaces-Spatial.jsfx-inc"); ?>
 <? include("CMGS-libs/Espaces-Space3D.jsfx-inc"); ?>
+// (2026-12-03, step 7) the reverbs A ... D, the dry and the sends of the projectors, the modules "Reverb A" ... "D" (see
+// Espaces-Reverb ; after Space3D : sx_Nth ; before Projectors : the line of the reverbs of the views "Projector A" ... "H")
+<? include("CMGS-libs/Espaces-Reverb.jsfx-inc"); ?>
 
 // The modules "Global", "Projector A" ... "H" and "Projectors" : the settings of the projectors (part 2 : after sliderevent)
 <? prv_part = 1; include("CMGS-libs/Espaces-Projectors.jsfx-inc"); ?>
@@ -4861,6 +4902,7 @@ tUnix = timec = time();
 timez = time_precise();
 delmtime = timez - timex; // precise time passed since last @block
 timex = timez;
+cpu_Upd(); // (2026-12-03) the cost of the audio of the previous block
 actch = min(chmax, num_ch); // actual number of channels
 (actch != prvactch) ? (prvactch = actch; flagupdchcnt = 1;); // (2026-11-25 : the counts used follow the track, updtchcnt)
 blockcnt += 1;
@@ -4940,6 +4982,8 @@ cf_IOBlock();
 sp_Block();
 // the modules "VU meter", "Limiter" : the work areas prepared by @gfx (see GM-Meters-Modules)
 fm_Block();
+// the reverbs : their settings and work areas prepared by @gfx, the gains of the projectors (2026-12-03, see Espaces-Reverb)
+rvb_Block();
 
 slsignal ? sliderevent(0);
 
@@ -5497,6 +5541,8 @@ b__wxy = timey - timez;
 );
 spcnt += samplesblock;
 
+cpu_acc[4] += time_precise() - timez; // (2026-12-03) the cost of @block
+
 
 
 
@@ -5554,6 +5600,7 @@ inch = 0; loop(actchin, inputs[inch] = spl(inch) * glvol; inch += 1;);
 fm_act ? fm_Sample(0, inputs, actchin);
 // Clear output values
 memset(outputs, 0, actchout);
+s__t1 = time_precise(); cpu_acc[0] += s__t1 - timesz; // (2026-12-03) the cost of the inputs
 
 
 /*
@@ -5567,6 +5614,9 @@ while ((ppro = dlist[0]) > 0) (
     prcoeffout = ppro[prx_pcoeff];
     prconsigne = ppro[prx_pcons];
     ((s__pst = ppro[prx_activity]) & prx__activ) ? (
+        // (2026-12-03) a projector whose dry is not 0 dB, or that sends to a reverb, plays into rvb_tmp (the global
+        // "outputs" set to it for its time ; see Espaces-Reverb, rvb_Mix)
+        (s__rvp = rvb_has[ppro[prx_fident] - 1]) ? ( s__rvo = outputs; outputs = rvb_tmp; memset(rvb_tmp, 0, actchout); );
         // Update the actual out values
         (ppro[prx_flupdat] && interpallowed) ? ( // Evolution of the output matrix
             s__prn = ppro[prx_fident];
@@ -5642,10 +5692,18 @@ while ((ppro = dlist[0]) > 0) (
             // the points of a spatial projector, to the outputs
             (s__dst !== outputs) ? sp_Sample(ppro);
         );
+        // (2026-12-03) the dry to the outputs, the sends to the buses of the reverbs
+        s__rvp ? ( outputs = s__rvo; rvb_Mix(ppro[prx_fident] - 1); );
         ppro[prx_date] = timec;
     );
 );
 
+
+s__t2 = time_precise(); cpu_acc[1] += s__t2 - s__t1; // (2026-12-03) the cost of the projectors
+
+// (2026-12-03) the reverbs : each one on its bus, its wet signal to the outputs (see Espaces-Reverb)
+rvb_Sample();
+s__t3 = time_precise(); cpu_acc[2] += s__t3 - s__t2; // the cost of the reverbs
 
 // the modules "Limiter", "VU meter" on the outputs (see GM-Meters-Modules)
 fm_act ? fm_Sample(1, outputs, actchout);
@@ -5666,6 +5724,7 @@ loop(actchout,
 
 
 timesy = time_precise();
+cpu_acc[3] += timesy - s__t3; // (2026-12-03) the cost of the outputs
 s__wxy = timesy - timesz;
 (s__wxy > AAAATimes) ? AAAATimes = s__wxy;
 
@@ -5756,8 +5815,11 @@ mb_Serialize();
 // the modulation inputs of the projectors and of their spatial sources (2026-12-01, see Espaces-ModInputs ; the last
 // record : older projects end before it)
 pmi_Serialize();
-// the meta-algorithms (2026-12-01, see Espaces-Algo ; the last record : older projects end before it)
+// the meta-algorithms (2026-12-01, see Espaces-Algo ; older projects end before it)
 ma_Serialize();
+// the reverbs, the dry and the sends of the projectors (2026-12-03, see Espaces-Reverb ; the last record : older projects end
+// before it)
+rvb_Serialize();
 
 
 @gfx
@@ -7568,6 +7630,9 @@ function show_Module(igb)
     ) :
     ((igb >= blockCurve0) && (igb < blockCurve0 + 4)) ? (
         crv_Editor(igb, igb - blockCurve0); // (the modules "Curves A" ... "D", 2026-11-24, mSL_Curves)
+    ) :
+    ((igb >= blockRvb0) && (igb < blockRvb0 + RVB_N)) ? (
+        show_Reverb_Pad(igb, igb - blockRvb0); // (the modules "Reverb A" ... "D", 2026-12-03, Espaces-Reverb)
     );
 );
 
@@ -7599,6 +7664,8 @@ tr_Frame(); // (2026-11-25 : a request of a view Space, "Incorporate the Dyn")
 sp_Gfx();
 // the work areas of the modules "VU meter", "Limiter" (even when the window is closed : see GM-Meters-Modules)
 fm_Gfx(actchin, actchout);
+// the reverbs : their settings staged, their work areas (2026-12-03, even when the window is closed : see Espaces-Reverb)
+rvb_Gfx();
 // the project marked as changed after the requests of the modules, the generic sliders of an older project set to 0
 // (see Espaces-Projectors)
 gl_Gfx();

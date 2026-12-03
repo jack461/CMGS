@@ -423,9 +423,12 @@ local(rc, m, v, k)
             strcpy(#prv_mnu, ""); k = 0;
             loop(projucnt, sprintf(#prv_t2, "%s%sProjector %d", (k > 0) ? "|" : "", (k === p - 1) ? "!" : "", k + 1); strcat(#prv_mnu, #prv_t2); k += 1;);
             sprintf(#prv_t2, "||%sModulation inputs (Vol, Hyper, Ambitus, Blur, Morph)", pmi_vP[n] ? "!" : ""); strcat(#prv_mnu, #prv_t2);
+            // (2026-12-03) the line of its dry and of its sends to the reverbs (Espaces-Reverb)
+            sprintf(#prv_t2, "|%sReverbs (the dry, the sends to A ... D)", rvb_vP[n] ? "!" : ""); strcat(#prv_mnu, #prv_t2);
             gfx_x = mouse_x; gfx_y = mouse_y;
             m = gfx_showmenu(#prv_mnu); prv_MenuEnd(m > 0);
-            (m === projucnt + 1) ? (pmi_vP[n] = !pmi_vP[n]; prv_dirty = 1; prv_dirtyT = time_precise(); m = -1;) : (m -= 1);
+            (m === projucnt + 1) ? (pmi_vP[n] = !pmi_vP[n]; prv_dirty = 1; prv_dirtyT = time_precise(); m = -1;) :
+            (m === projucnt + 2) ? (rvb_vP[n] = !rvb_vP[n]; prv_dirty = 1; prv_dirtyT = time_precise(); m = -1;) : (m -= 1);
         ) : (
             m = (mouse_cap & 8) ? (p + projucnt - 2) % projucnt : p % projucnt;
         );
@@ -562,11 +565,12 @@ local(v)
     The module "Projector A" ... "Projector H" : the view n (0 ... PRV_NV - 1)
 */
 function show_Projector_Pad(blockId, n)
-local(h1, h2, hneed, zz, zzmi, p, v, cur, c, dr)
+local(h1, h2, h3, hneed, zz, zzmi, p, v, cur, c, dr)
 (
     h1 = uix_jpadHeight(2);
     h2 = pmi_vP[n] ? uix_jpadHeight(1) + 2 : 0; // (2026-12-01 : the line of the modulation inputs, on demand)
-    hneed = h1 + h2 + ui_jd_ctgr + 8;
+    h3 = rvb_vP[n] ? uix_jpadHeight(1) + 2 : 0; // (2026-12-03 : the line of the reverbs, on demand)
+    hneed = h1 + h2 + h3 + ui_jd_ctgr + 8;
     (ui_height() >= hneed) ? (
         ui_split_top(hneed);
             zzmi = ui_hover();
@@ -582,7 +586,7 @@ local(h1, h2, hneed, zz, zzmi, p, v, cur, c, dr)
             sprintf(#prv_title, "Projector %c", 'A' + n);
             control_group(#prv_title);
             ui_pad(0,ui_cg_pad_top,0,ui_cg_pad_bottom);
-            h2 ? ui_split_top(h1 + 4) : ui_push(); // (without the inputs : the whole rectangle, as before)
+            (h2 || h3) ? ui_split_top(h1 + 4) : ui_push(); // (without the inputs : the whole rectangle, as before)
             ui_pad(1,2,2,2);
             mSL_setStrArray(pad_PRV_Labs, pad_PRV_Siz);
             // line 1 : projector, status, mode, scene, group, item, new configuration, current
@@ -650,8 +654,15 @@ local(h1, h2, hneed, zz, zzmi, p, v, cur, c, dr)
             ui_pop();
             // (2026-12-01) the modulation inputs of the projector : Vol, Hyper, Ambitus, Blur, Morph (Espaces-ModInputs)
             h2 ? (
+                h3 ? ui_split_top(h2) : ui_push();
                 ui_pad(1,0,2,2);
                 pmi_Pad(blockId, p - 1, 0);
+                ui_pop();
+            );
+            // (2026-12-03) the dry and the sends of the projector to the reverbs A ... D (Espaces-Reverb)
+            h3 ? (
+                ui_pad(1,0,2,2);
+                rvb_PrjPad(blockId, p - 1);
             );
         ui_pop();
     );
@@ -669,6 +680,35 @@ function prv_FrzState()
 function prv_GlbReq(c)
 (
     (c === 4) ? prv_rResp : 0;
+);
+
+// (2026-12-03) the action "CPU -> log" of "Global" : the cost of the audio in the log (a share of one core : the mean, the
+// peak, the last block ; each part, the reverbs one by one)
+function prv_CpuLog() local(i, k, e)
+(
+    sprintf(#cpu_t1, "CPU (%% of a core ; mean / peak / last block) : blocks of %d samples at %d Hz, %d inputs, %d outputs, %d projectors",
+        samplesblock, srate, actchin, actchout, projucnt);
+    mSL_log(SysLogBox, #cpu_t1);
+    i = 0;
+    loop(CPU_NP,
+        sx_Nth("inputs|projectors|reverbs|outputs|@block", i, #cpu_t2);
+        sprintf(#cpu_t1, "    %s : %.1f / %.1f / %.1f", #cpu_t2, 100 * cpu_M[i], 100 * cpu_P[i], 100 * cpu_L[i]);
+        mSL_log(SysLogBox, #cpu_t1);
+        i += 1;
+    );
+    sprintf(#cpu_t1, "    total : %.1f / %.1f / %.1f", 100 * cpu_MT, 100 * cpu_PT, 100 * cpu_LT);
+    mSL_log(SysLogBox, #cpu_t1);
+    k = 0;
+    loop(RVB_N,
+        e = rvb_E(k);
+        e[RVB_On] ? (
+            sprintf(#cpu_t1, "    Reverb %c : %.1f / %.1f (%d lines, %d channels%s)", 'A' + k, 100 * rvb_cpu[k], 100 * rvb_cpuP[k],
+                rvb_LinesOf(k), max(1, min(128, min(e[RVB_Ch]|0, actchout))),
+                (rvb_act[k] && (rvb_qt[k] >= RVB_Q)) ? ", asleep" : "");
+            mSL_log(SysLogBox, #cpu_t1);
+        );
+        k += 1;
+    );
 );
 
 // A clic on the cell c of the module "Global"
@@ -701,8 +741,15 @@ local(rc, m, v)
         // the configuration files : a menu (both clics)
         m = prv_Menu(prv_Files, 9, cconf - 1);
         (m >= 0) ? prv_Request(prv_rFile, 0, m + 1);
+    ) :
+    // (the cell 7 : the generic sliders Ctl shown or hidden until 2026-11-28 ; 2026-12-03 : the menu of the actions)
+    (c === 7) ? (
+        // the actions : a menu (both clics)
+        m = prv_Menu("CPU -> log (the cost of the audio, a share of one core)|Reset the CPU peaks|Profile the reverbs (2 s) -> log", 3, -1);
+        (m === 0) ? prv_CpuLog() :
+        (m === 1) ? ( memset(cpu_P, 0, CPU_NP); cpu_PT = 0; memset(rvb_cpuP, 0, RVB_N); ) :
+        (m === 2) ? ( (rvb_prQ === 0) ? (rvb_prQ = 1); );
     );
-    // (the cell 7 : the generic sliders Ctl shown or hidden until 2026-11-28 ; now empty, they are always hidden)
 );
 
 // The text of the global gain (module "Global") : #glb_txt
@@ -788,7 +835,7 @@ local(h1, h2, h3, h4, hl, hneed, zzmi, zz, c, dr, nc, nr, nf, col, i, p, r, v, d
     // (2026-12-02, the user) the faders as dials (the Studio menu, Modules Disposition > Dials or sliders ; ui_jdial_ctl)
     dl = ui_jdials_on(blockId);
     h2 = ui_jsl_h(blockId, 2, 9); // (2 hl + 3)
-    h3 = uix_jBoxHeight(2);
+    h3 = uix_jBoxHeight(3); // (2026-12-03 : the line of the CPU)
     h4 = dl ? ui_jsl_ha(blockId, 1, projucnt, 3) : nr * hl + 3;
     hneed = h1 + h2 + h3 + h4 + ui_jd_ctgr;
     (ui_height() >= h1 + ui_jd_ctgr) ? (
@@ -819,18 +866,18 @@ local(h1, h2, h3, h4, hl, hneed, zzmi, zz, c, dr, nc, nr, nf, col, i, p, r, v, d
                 sprintf(pad_GLB_Labs[4], "Resp. %.2f s", sldvolswtim);
                 lErr ? sprintf(pad_GLB_Labs[5], "Error %04d", lErr) : strcpy(pad_GLB_Labs[5], "No error");
                 sprintf(pad_GLB_Labs[6], "File %d", cconf);
-                strcpy(pad_GLB_Labs[7], ""); // (2026-11-28 : the generic sliders Ctl, always hidden)
+                strcpy(pad_GLB_Labs[7], "Actions"); // (2026-11-28 : the generic sliders Ctl, always hidden ; 2026-12-03 : the actions)
                 pad_GLB_Colrs[0] = pad_GLB_Colrs[1] = Col_P2;
                 pad_GLB_Colrs[2] = Color_Limegreen;
                 pad_GLB_Colrs[3] = (v === 0) ? Color_Limegreen : (v === 1) ? Col_P7 : Col_P6;
                 pad_GLB_Colrs[4] = Col_P1;
                 pad_GLB_Colrs[5] = lErr ? Col_P6 : Col_Inactive;
                 pad_GLB_Colrs[6] = Col_InfoA;
-                pad_GLB_Colrs[7] = Col_Inactive;
+                pad_GLB_Colrs[7] = Col_InfoA;
                 // (2026-11-23) the roles (GUI rubric) : the channels, the current projector, the changes (Choice), the
                 // responsivity (Value), the error (Information ; an error : Alert), the files (Action), the cell 7 empty
                 // (2026-11-28) ; selected : Run ; Freeze : Alert ; the others at rest
-                ui_jpad_roles_set(pad_GLB, 0, "ccccvia.");
+                ui_jpad_roles_set(pad_GLB, 0, "ccccviaa");
                 d3_Pad_Modes(pad_GLB, pad_GLB_Labs, pad_GLB_Colrs, pad_GLB_Siz);
                 ui_jpad_mark(pad_GLB, 0, 0, 0); ui_jpad_mark(pad_GLB, 1, 0, 0); ui_jpad_mark(pad_GLB, 2, 0, 0);
                 ui_jpad_mark(pad_GLB, 3, v === 0, 0);
@@ -871,6 +918,7 @@ local(h1, h2, h3, h4, hl, hneed, zzmi, zz, c, dr, nc, nr, nf, col, i, p, r, v, d
                     ui_split_top(ui_texth());
                         ui_text("Faders : right clic = 0 dB, double clic = default, clic on the value = type it");
                     ui_pop();
+                    ui_split_top(ui_texth()); ui_text(cpu_Text()); ui_pop();
                 ui_pop();
             );
 

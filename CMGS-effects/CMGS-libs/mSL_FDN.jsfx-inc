@@ -44,8 +44,18 @@ FDN_InDirect = 0; FDN_InSpread = 1; FDN_InFold = 2; FDN_InCnt = 3;
 FDN_MaxL = 128; // lines at most
 FDN_MaxB = 1048576; // samples of a line at most (a power of 2)
 FDN_MaxW = 16777216; // samples of all the lines at most (fewer lines : longer delays ; Reverb : with its allpass, half a line each)
-FDN_H = 40; // words of its header (after the one of the work area)
-FDN_LW = 14; // words per line
+FDN_H = 72; // words of its header (after the one of the work area ; 2026-12-03 : 72, the layout kept in 40 ... 56, 57 ... 71 the fast reads)
+FDN_LW = 20; // words per line (12 : Reverb, the delay of its allpass times the size ; 13 ... 16 : the reads precomputed ;
+             // 17 18 : the gains of the write, times the scale of the matrix)
+// the wow of the fast loop (2026-12-03) : the reads computed again every FDN_WowK samples (the sine advanced by as many
+// steps), when the delay moves by less than FDN_WowJ sample between two of them ; else : at each sample
+FDN_WowK = 16; FDN_WowJ = 0.05;
+// the input of the Reverb (2026-12-03) : its taps and diffusers read without interpolation (their delays rounded) when
+// the predelay and the size have not moved for FDN_RvIntK samples
+FDN_RvIntK = 256;
+// the profile (2026-12-03) : fdn_Prof set by the host, fdn_Exec adds its seconds of computation in fdn_P0 (its settings),
+// fdn_P1 (the input of the Reverb), fdn_P2 (the reads of the lines), fdn_P3 (the matrix), fdn_P4 (the writes, the outputs)
+fdn_Prof = 0; fdn_P0 = fdn_P1 = fdn_P2 = fdn_P3 = fdn_P4 = fdn_Tq = fdn_Tk = 0;
 // Mesh : the area of the pairs (in the work area, after the vector of the matrix ; only in the mode Mesh) : 0 the count of
 // pairs, 1 the count of matchings, then the pairs grouped by matching (FDN_MePr : 2 words each), the pairs before their
 // grouping (FDN_MeTp), the nearest of each line (FDN_MeKn : FDN_MeshK each), the matchings used at each line
@@ -65,8 +75,9 @@ FDN_RvDfMs = 11; // the longest delay of a diffuser (ms, times the size ; the sh
 FDN_RvMaxB = 2097152; // samples of a predelay line, of a diffuser at most (a power of 2)
 FDN_RvMaxP = 8388608; // samples of all the predelay lines at most (more channels : a shorter predelay)
 FDN_RvMaxD = 8388608; // samples of all the diffusers at most
-FDN_RvCW = 28; // words per channel : 0 ... 7 the delays of its diffusers, 8 ... 15 the times of its early reflections
+FDN_RvCW = 64; // words per channel : 0 ... 7 the delays of its diffusers, 8 ... 15 the times of its early reflections
                // (samples, size 1), 16 ... 23 their gains, 24 its diffused input, 25 its early reflections (this sample)
+               // (2026-12-03) 28 ... 43 the reads of its taps, 44 ... 59 those of its diffusers (fdn_RvInput)
 FDN_RvBassHz = 250; // the decay of the lows (bass) : below this frequency (a one pole low pass in each line)
 FDN_RvBassK = 1 - exp(-2 * $pi * FDN_RvBassHz / srate);
 // the tail (2026-11-18, MxX + 4 ; its time MxX + 5, ms ; its threshold MxX + 6, dB) : Normal, Gate (the wet signal open while
@@ -272,46 +283,125 @@ local (c, cp, i, u, h, sd, t, a, s2)
     the samples written since the start (up to pbs : an older sample is read as silence), 26 27 the same for the diffusers
 */
 function fdn_RvInput(fdP, fdX, fdK, fdC, hd, cw, pl, pbs, dl, dbs, ns, n, src, g, sz, gk, fz)
-local (pm, dm, pw, pc, dw, dc, pd, er, gd, c, cp, q, q2, x, y, i, k, t, d, v, e, qd, w2)
+local (pm, dm, pw, pc, dw, dc, pd, er, gd, c, cp, q, q2, x, y, i, k, t, d, v, e, qd, w2, po, pf, mo, md, f, o, cg, ir)
 (
     pm = pbs - 1; dm = dbs - 1;
     pw = hd[24]; pc = hd[25]; dw = hd[26]; dc = hd[27];
     d = max(0, min(pbs - 4, fdX[9] * srate / 1000));
-    (hd[23] < 0) ? (hd[23] = d) : (hd[23] += gk * (d - hd[23]));
+    (hd[23] < 0) ? (hd[23] = d) : (abs(d - hd[23]) < 0.000001) ? (hd[23] = d) : (hd[23] += gk * (d - hd[23]));
     pd = hd[23];
     er = fz ? 0 : max(0, min(1, fdX[14]));
     gd = max(-0.99, min(0.99, fdX[11]));
-    c = 0; cp = cw; q = pl;
+    // (2026-12-03, the cost) the reads precomputed : the predelay (po : read at pw - po, pf the fraction toward the next
+    // sample), the taps (cw words 28 ... 43 : the same two words per tap) and the diffusers (44 ... 59) of each channel,
+    // when the predelay, the size, the stages, the channels or the sizes of the lines change (hd[60] ... 65 ; hd[60] -1 :
+    // to compute), the longest reads in hd[66] (taps) and hd[67] (diffusers) : the lines filled up to them, no test
+    i = floor(pd); f = pd - i; (f > 0) ? ( po = i + 1; pf = 1 - f; ) : ( po = i; pf = 0; );
+    // (the layout changes, a new start : at once ; the predelay or the size glides : every FDN_WowK samples, hd[71]
+    // counts them down ; meanwhile the taps keep their reads, the predelay itself follows at each sample)
+    ((hd[60] < 0) || (hd[62] !== ns) || (hd[63] !== n) || (hd[64] !== pbs) || (hd[65] !== dbs)
+        || (((hd[60] !== pd) || (hd[61] !== sz)) && ((hd[71] -= 1) <= 0))) ? (
+        hd[71] = FDN_WowK;
+        mo = md = 0; cp = cw;
+        loop(n,
+            t = 0; o = cp + 28;
+            loop(FDN_RvTaps,
+                d = min(pbs - 2, pd + cp[8 + t] * sz); i = floor(d); f = d - i;
+                (f > 0) ? ( o[0] = i + 1; o[1] = 1 - f; ) : ( o[0] = i; o[1] = 0; );
+                mo = max(mo, o[0]);
+                t += 1; o += 2;
+            );
+            k = 0; o = cp + 44;
+            loop(ns,
+                d = max(1, min(dbs - 2, cp[k] * sz)); i = floor(d); f = d - i;
+                (f > 0) ? ( o[0] = i + 1; o[1] = 1 - f; ) : ( o[0] = i; o[1] = 0; );
+                md = max(md, o[0]);
+                k += 1; o += 2;
+            );
+            cp += FDN_RvCW;
+        );
+        hd[60] = pd; hd[61] = sz; hd[62] = ns; hd[63] = n; hd[64] = pbs; hd[65] = dbs; hd[66] = mo; hd[67] = md;
+        hd[68] = 0; hd[70] = 0;
+    ) :
+    // still for FDN_RvIntK samples (hd[68] counts them) : the delays of the taps and the diffusers rounded, their reads
+    // without interpolation (hd[70] 1 ; the longest reads, hd[66] hd[67], stay above)
+    !hd[70] ? (
+        ((hd[68] += 1) >= FDN_RvIntK) ? (
+            cp = cw;
+            loop(n,
+                o = cp + 28; loop(FDN_RvTaps, o[0] = floor(o[0] - o[1] + 0.5); o[1] = 0; o += 2;);
+                o = cp + 44; loop(ns, o[0] = max(1, floor(o[0] - o[1] + 0.5)); o[1] = 0; o += 2;);
+                cp += FDN_RvCW;
+            );
+            hd[70] = 1;
+        );
+    );
+    ir = hd[70];
+    ir ? ( po = floor(pd + 0.5); pf = 0; );
+    c = 0; cp = cw; q = pl; qd = dl;
     loop(n,
         x = g * src[c];
         q[pw] = x;
         // the predelay
-        (pd <= pc) ? ( v = pw - pd; i = floor(v); v -= i; y = q[i & pm]; y += v * (q[(i + 1) & pm] - y); ) : (y = 0);
-        // the early reflections
+        (pd <= pc) ? ( i = pw - po; y = q[i & pm]; y += pf * (q[(i + 1) & pm] - y); ) : (y = 0);
+        // the early reflections (the even taps on this channel, the odd ones on the next one)
         e = 0;
         (er > 0) ? (
             q2 = (c + 1 < n) ? q + pbs : pl; // (the next channel)
-            t = 0;
-            loop(FDN_RvTaps,
-                d = min(pbs - 2, pd + cp[8 + t] * sz);
-                (d <= pc) ? (
-                    v = pw - d; i = floor(v); v -= i;
-                    (t & 1) ? ( x = q2[i & pm]; x += v * (q2[(i + 1) & pm] - x); ) : ( x = q[i & pm]; x += v * (q[(i + 1) & pm] - x); );
-                    e += cp[16 + t] * x;
+            o = cp + 28; cg = cp + 16;
+            (ir && (hd[66] <= pc)) ? (
+                loop(FDN_RvTaps / 2,
+                    e += cg[0] * q[(pw - o[0]) & pm];
+                    e += cg[1] * q2[(pw - o[2]) & pm];
+                    o += 4; cg += 2;
                 );
-                t += 1;
+            ) :
+            (hd[66] <= pc) ? (
+                loop(FDN_RvTaps / 2,
+                    i = pw - o[0]; x = q[i & pm]; x += o[1] * (q[(i + 1) & pm] - x); e += cg[0] * x;
+                    i = pw - o[2]; x = q2[i & pm]; x += o[3] * (q2[(i + 1) & pm] - x); e += cg[1] * x;
+                    o += 4; cg += 2;
+                );
+            ) : (
+                t = 0;
+                loop(FDN_RvTaps,
+                    (o[0] <= pc) ? (
+                        i = pw - o[0];
+                        (t & 1) ? ( x = q2[i & pm]; x += o[1] * (q2[(i + 1) & pm] - x); ) : ( x = q[i & pm]; x += o[1] * (q[(i + 1) & pm] - x); );
+                        e += cg[0] * x;
+                    );
+                    t += 1; o += 2; cg += 1;
+                );
             );
         );
         cp[25] = er * e;
-        // the diffusers
-        qd = dl + c * ns * dbs; k = 0;
-        loop(ns,
-            d = max(1, min(dbs - 2, cp[k] * sz));
-            (d <= dc) ? ( v = dw - d; i = floor(v); v -= i; x = qd[i & dm]; v = x + v * (qd[(i + 1) & dm] - x); ) : (v = 0);
-            w2 = y + gd * v;
-            qd[dw] = w2;
-            y = v - gd * w2;
-            qd += dbs; k += 1;
+        // the diffusers (allpass in series)
+        o = cp + 44;
+        (ir && (hd[67] <= dc)) ? (
+            loop(ns,
+                v = qd[(dw - o[0]) & dm];
+                w2 = y + gd * v;
+                qd[dw] = w2;
+                y = v - gd * w2;
+                qd += dbs; o += 2;
+            );
+        ) :
+        (hd[67] <= dc) ? (
+            loop(ns,
+                i = dw - o[0]; x = qd[i & dm]; v = x + o[1] * (qd[(i + 1) & dm] - x);
+                w2 = y + gd * v;
+                qd[dw] = w2;
+                y = v - gd * w2;
+                qd += dbs; o += 2;
+            );
+        ) : (
+            loop(ns,
+                (o[0] <= dc) ? ( i = dw - o[0]; x = qd[i & dm]; v = x + o[1] * (qd[(i + 1) & dm] - x); ) : (v = 0);
+                w2 = y + gd * v;
+                qd[dw] = w2;
+                y = v - gd * w2;
+                qd += dbs; o += 2;
+            );
         );
         cp[24] = y;
         c += 1; cp += FDN_RvCW; q += pbs;
@@ -338,17 +428,22 @@ local (pm, dm, pw, pc, dw, dc, pd, er, gd, c, cp, q, q2, x, y, i, k, t, d, v, e,
     input) ; an allpass in each line (after its filters : the coefficient density, X[13], its delay a part of the line,
     times the size) ; the lows (below FDN_RvBassHz) decay in bass x T60 (X[15] : a low pass splits them before the gain) ;
     the output : the lines plus the early reflections
-    its work area : the header (hd ; fdM : 1 when it is in use), then FDN_H words (0 dmin, 1 dmax, 2 the
+    its work area : the header (hd ; fdM : 1 when it is in use, 2 a new start in an area cleared by the host), then FDN_H words (0 dmin, 1 dmax, 2 the
     lines, 3 the seed, 12 the spread, 21 the size (Reverb) : those of the delays computed ; 4 the T60 of the gains (divided by
     the size), 7 the loop of the gains (-1 : to compute), 31 their bass ; 5 the low pass (Hz) and 6 its coefficient, 10 the
     high pass (Hz) and 11 its coefficient ; 8 the write position ; 9 the samples written since the start, up to bs : an older
     sample is read as silence, the lines are never cleared ; 13 the rate and 15 its increment, 14 the spread of the phases, 16
     the glide and 17 its coefficient, 20 the diffusion of 18 19 the cosine and the sine of the Ring ; Reverb : 22 the current
-    size (-1 : to set), 23 ... 27 see fdn_RvInput, 28 the seed of the tables of the channels (-1 : to compute)), FDN_LW
+    size (-1 : to set), 23 ... 27 see fdn_RvInput, 28 the seed of the tables of the channels (-1 : to compute) ; 37 a line glides, 38 the size of its last glide ; 40 ... 56
+    the layout, see fdn_LayOf), FDN_LW
     words per line (0 its delay (samples ; Reverb : size 1), 1 the log of its gain for T60 = 1 s, 2 its gain, 3 4 the states
     of its low pass and high pass, 5 its current delay (gliding), 6 7 its sine (cosine, sine), 8 the phase of its pitch
     shifter (Shimmer) ; Reverb : 9 the state of the low pass of the lows, 10 the gain of the lows, 11 the delay of its
-    allpass (samples, size 1)), the outputs of the lines (np), the vector of the matrix (np), then the lines (np x bs samples,
+    allpass (samples, size 1), 12 that delay times the size ; 13 14 the read of the line : w - 13, 14 the fraction toward
+    the next sample, 15 16 the same for the allpass : computed while the line glides, used while it does not move ; 17 its
+    gain times the scale of the matrix (hd[69]), 18 the gain of its lows minus its gain, times the scale ; Reverb : 9 the
+    low pass of the lows follows the vector of the matrix, unscaled),
+    the outputs of the lines (np), the vector of the matrix (np), then the lines (np x bs samples,
     bs a power of 2 : fdn_BufSize) ; Shimmer : each line read again by a pitch shifter, its share : the shimmer (X[4]) ;
     Reverb, after the lines : the allpass of the lines (np x bs / 2 samples), the words of the channels (FDN_RvCW each), the
     predelay lines (pbs samples each : fdn_RvPreSize), the diffusers (ns per channel, dbs samples each : fdn_RvDifSize)
@@ -426,22 +521,44 @@ function fdn_MeshPairs(me, np, kn, layP, layN) local(c, i, j, k, d, n, m, e, p, 
   );
 );
 
+// The layout of the work area (fdn_Lines, fdn_BufSize ; Reverb : fdn_RvPreSize, fdn_RvStages, fdn_RvDifSize) kept in the
+// header (hd[52] ... 56), computed again only when one of their inputs (hd[40] ... 51) changes (2026-12-03 : computed at each
+// sample, it was a part of the cost)
+function fdn_LayOf(fdP, fdX, fdK, fdC, hd)
+(
+    ((hd[40] !== fdP[1]) || (hd[41] !== fdP[4]) || (hd[42] !== fdP[5]) || (hd[43] !== fdX[0]) || (hd[44] !== fdX[7])
+        || (hd[45] !== fdX[8]) || (hd[46] !== fdX[9]) || (hd[47] !== fdX[10]) || (hd[48] !== fdX[12]) || (hd[49] !== fdC)
+        || (hd[50] !== fdK) || (hd[51] !== srate)) ? (
+        hd[52] = fdn_Lines(fdP, fdX, fdK, fdC); hd[53] = fdn_BufSize(fdP, fdX, fdK, fdC);
+        (fdK === FDN_KRev) ? (
+            hd[54] = fdn_RvPreSize(fdP, fdX, fdK, fdC); hd[55] = fdn_RvStages(fdP, fdX, fdK, fdC);
+            hd[56] = fdn_RvDifSize(fdP, fdX, fdK, fdC);
+        );
+        hd[40] = fdP[1]; hd[41] = fdP[4]; hd[42] = fdP[5]; hd[43] = fdX[0]; hd[44] = fdX[7];
+        hd[45] = fdX[8]; hd[46] = fdX[9]; hd[47] = fdX[10]; hd[48] = fdX[12]; hd[49] = fdC;
+        hd[50] = fdK; hd[51] = srate;
+    );
+);
+
 function fdn_Exec(fdP, fdX, fdK, fdC, fdCx, hd, fdM, out)
 local (r, ln, tp, vv, bf, np, bs, msk, src, g, mp, md, lm, t60, fz, fc, a, hb, df, mix, w, c, p, v, s, x, h, i, j,
        a0, b0, e, sc, ls, sp, x0, wd, ew, gk, rd, q, cs, sn, sm, gw, r1, r2, i1, i2, u1, u2, up, ph, pb, wc, da, db, sa, sb, y,
-       rv, sz, te, bb, bk, ab, am, ap, cw, pl, pbs, dl, dbs, ns, gn, inj, ch, kl, kr, f0, f1, sg, tm, gt, th, et, me, kn)
+       rv, sz, te, bb, bk, ab, am, ap, cw, pl, pbs, dl, dbs, ns, gn, inj, ch, kl, kr, f0, f1, sg, tm, gt, th, et, me, kn,
+       hn, gl, gm, qb, qa, h4, c4, d1, d2, s1, s2, t, d, h2, h3, ek, mx, gr)
 (
     r = 0;
     (hd > 0) ? (
-        np = fdn_Lines(fdP, fdX, fdK, fdC); bs = fdn_BufSize(fdP, fdX, fdK, fdC); msk = bs - 1;
+        fdn_Prof ? (fdn_Tq = time_precise());
+        fdn_LayOf(fdP, fdX, fdK, fdC, hd);
+        np = hd[52]; bs = hd[53]; msk = bs - 1;
         ln = hd + FDN_H; tp = ln + FDN_LW * np; vv = tp + np; me = vv + np;
         bf = me + ((fdP[1] === FDN_Mesh) ? FDN_MeshW : 0); // (Mesh : the pairs, after the vector)
         rv = (fdK === FDN_KRev);
         rv ? (
             // Reverb, after the lines : the allpass of the lines, the words of the channels, the predelay lines, the diffusers
             ab = bs / 2; am = ab - 1; ap = bf + np * bs; cw = ap + np * ab;
-            pbs = fdn_RvPreSize(fdP, fdX, fdK, fdC); pl = cw + FDN_RvCW * fdC;
-            ns = fdn_RvStages(fdP, fdX, fdK, fdC); dbs = fdn_RvDifSize(fdP, fdX, fdK, fdC); dl = pl + pbs * fdC;
+            pbs = hd[54]; pl = cw + FDN_RvCW * fdC;
+            ns = hd[55]; dbs = hd[56]; dl = pl + pbs * fdC;
         );
         src = fdCx[FDN_CxSrc]; g = fdCx[FDN_CxG];
         md = fdP[1];
@@ -457,11 +574,14 @@ local (r, ln, tp, vv, bf, np, bs, msk, src, g, mp, md, lm, t60, fz, fc, a, hb, d
         );
         // a new area, after a bypass, after a value not finite : silence (the old samples of the lines are not read, hd[9])
         (fdM[0] !== 1) ? (
-            memset(hd, 0, FDN_H + (FDN_LW + 2) * np);
+            memset(hd, 0, 40); memset(hd + FDN_H, 0, (FDN_LW + 2) * np); // (the layout, hd[40] ... 56, kept)
             hd[0] = hd[7] = hd[14] = hd[16] = -1; hd[20] = -1000; // (the delays, the gains, the phases, the glide, the Ring to compute)
             hd[21] = hd[22] = hd[23] = hd[28] = -1; // (Reverb : the size of the delays, the current size, the predelay, the tables)
             hd[29] = -1; // (Mesh : the pairs to compute)
             rv ? memset(cw, 0, FDN_RvCW * fdC);
+            // (2026-12-03) fdM 2 : the host cleared the whole area (lines of silence) : all their samples are read, the fast
+            // reads at once
+            (fdM[0] === 2) ? ( hd[9] = bs; rv ? ( hd[25] = pbs; hd[27] = dbs; ); );
             fdM[0] = 1;
         );
         // the delays, when dmin, dmax, the lines, the seed, the spread or the size (Reverb) change
@@ -472,6 +592,7 @@ local (r, ln, tp, vv, bf, np, bs, msk, src, g, mp, md, lm, t60, fz, fc, a, hb, d
             hd[0] = fdP[4]; hd[1] = fdP[5]; hd[2] = np; hd[3] = fdP[8];
             hd[12] = fdP[9]; hd[21] = s;
             hd[7] = -1;
+            hd[37] = 1; // (the lines glide toward their new delays)
         );
         // the glide of the delays
         (fdX[3] !== hd[16]) ? (
@@ -485,22 +606,32 @@ local (r, ln, tp, vv, bf, np, bs, msk, src, g, mp, md, lm, t60, fz, fc, a, hb, d
             sz = max(0.01, min(100, fdCx[FDN_CxSize]));
             (hd[22] <= 0) ? (hd[22] = sz) : (hd[22] += gk * (sz - hd[22]));
             sz = hd[22];
-            (hd[28] !== fdP[8]) ? ( fdn_RvTables(fdP, fdX, fdK, fdC, cw, fdC, ns); hd[28] = fdP[8]; );
+            (hd[28] !== fdP[8]) ? ( fdn_RvTables(fdP, fdX, fdK, fdC, cw, fdC, ns); hd[28] = fdP[8]; hd[60] = -1; );
+            fdn_Prof ? ( fdn_Tk = time_precise(); fdn_P0 += fdn_Tk - fdn_Tq; fdn_Tq = fdn_Tk; );
             fdn_RvInput(fdP, fdX, fdK, fdC, hd, cw, pl, pbs, dl, dbs, ns, fdC, src, g, sz, gk, fz);
+            fdn_Prof ? ( fdn_Tk = time_precise(); fdn_P1 += fdn_Tk - fdn_Tq; fdn_Tq = fdn_Tk; );
         ) : (sz = 1);
         // the gains : the decay or the growth (T60 modulated, octaves ; divided by the size : longer delays lose more per
         // pass), computed again when it moves by more than 0.5 % ; Freeze : 1 ; Reverb : the lows decay in bass x T60
         bb = rv ? max(0.1, min(10, fdX[15])) : 1;
+        gr = 0; // (the gains computed again)
         fz ? (
-            (hd[7] !== lm) ? ( p = ln; loop(np, p[2] = p[10] = 1; p += FDN_LW;); hd[7] = lm; );
+            (hd[7] !== lm) ? ( p = ln; loop(np, p[2] = p[10] = 1; p += FDN_LW;); hd[7] = lm; gr = 1; );
         ) : (
             t60 = max(0.01, min(10000, fdCx[FDN_CxT60]));
             te = t60 / sz;
             ((hd[7] !== lm) || (abs(te - hd[4]) > 0.005 * hd[4]) || (hd[31] !== bb)) ? (
                 sg = (lm === FDN_LpGrow) ? -1 : 1;
                 p = ln; loop(np, p[2] = exp(sg * p[1] / te); p[10] = exp(sg * p[1] / (te * bb)); p += FDN_LW;);
-                hd[4] = te; hd[7] = lm; hd[31] = bb;
+                hd[4] = te; hd[7] = lm; hd[31] = bb; gr = 1;
             );
+        );
+        // (2026-12-03, the cost) the gains of the write times the scale of the matrix (Hadamard : 1 / sqrt(np)), in 17 18,
+        // when the gains or the scale change (hd[69] the scale)
+        sc = (md === FDN_Hadam) ? 1 / sqrt(np) : 1;
+        (gr || (sc !== hd[69])) ? (
+            p = ln; loop(np, p[17] = sc * p[2]; p[18] = sc * (p[10] - p[2]); p += FDN_LW;);
+            hd[69] = sc;
         );
         bk = rv && (bb !== 1) && !fz; // (Reverb : the lows split)
         // the filters of the loop (low pass : the damping, modulated in octaves ; high pass) : off at 0 Hz, from 0.45 srate,
@@ -540,15 +671,74 @@ local (r, ln, tp, vv, bf, np, bs, msk, src, g, mp, md, lm, t60, fz, fc, a, hb, d
         );
         gn = rv ? max(-0.99, min(0.99, fdX[13])) : 0; // (Reverb : the density)
         // the outputs of the lines (interpolated), filtered : kept (tp), and the vector of the matrix (vv)
-        e = 0; p = ln; c = 0;
+        // (2026-12-03, the cost : hd[9] in hn ; the glide only while a line moves (hd[37] : one moves, hd[38] : the size of the
+        // last glide), at 10^-4 sample from its delay it is there (a new start, nothing written : at once) ; the delay of the allpass (p[12]) computed again with it ;
+        // the lines and the allpass by pointers, qb and qa)
+        fdn_Prof ? ( fdn_Tk = time_precise(); fdn_P0 += fdn_Tk - fdn_Tq; fdn_Tq = fdn_Tk; );
+        hn = hd[9];
+        gl = hd[37] || (sz !== hd[38]); gm = 0;
+        e = 0; p = ln; c = 0; qb = bf; qa = rv ? ap : 0;
+        // (the lines filled far enough : hd[59] the longest read without the wow, computed with the glide)
+        (!gl && (sm <= 0) && ((hn >= bs) || (hn >= hd[59] + wd + 2)) && ((wd <= 0) || (wd * ew * FDN_WowK < FDN_WowJ))) ? (
+            // (2026-12-03) the delays do not glide, no shimmer, the lines are full, no wow or a slow one : the reads
+            // precomputed (13 ... 16), the branches out of the loop ; the wow : the reads of the lines computed again every
+            // FDN_WowK samples (hd[57] the samples left, hd[58] the wow in the reads : -1 unknown, the general loop ran)
+            (wd !== hd[58]) ? (hd[57] = 0);
+            (wd > 0) ? (
+                ((hd[57] -= 1) <= 0) ? (
+                    hd[57] = FDN_WowK; ek = ew * FDN_WowK; p = ln;
+                    loop(np,
+                        p[6] -= ek * p[7]; p[7] += ek * p[6];
+                        x = max(1, min(bs - 2, p[5] + wd * p[7])); i = floor(x); x -= i;
+                        (x > 0) ? ( p[13] = i + 1; p[14] = 1 - x; ) : ( p[13] = i; p[14] = 0; );
+                        p += FDN_LW;
+                    );
+                    p = ln;
+                );
+            ) : (hd[58] !== 0) ? (
+                p = ln;
+                loop(np,
+                    x = max(1, min(bs - 2, p[5])); i = floor(x); x -= i;
+                    (x > 0) ? ( p[13] = i + 1; p[14] = 1 - x; ) : ( p[13] = i; p[14] = 0; );
+                    p += FDN_LW;
+                );
+                p = ln;
+            );
+            hd[58] = wd;
+            loop(np,
+                i = w - p[13]; v = qb[i & msk]; v += p[14] * (qb[(i + 1) & msk] - v);
+                (a > 0) ? ( v = p[3] = v + a * (p[3] - v); ); // low pass
+                (hb > 0) ? ( p[4] = v + hb * (p[4] - v); v -= p[4]; ); // high pass
+                rv ? (
+                    i = w - p[15]; y = qa[i & am]; y += p[16] * (qa[(i + 1) & am] - y);
+                    sa = v + gn * y;
+                    qa[w & am] = sa;
+                    v = y - gn * sa;
+                    qa += ab;
+                );
+                tp[c] = vv[c] = v; e += abs(v);
+                p += FDN_LW; c += 1; qb += bs;
+            );
+        ) : (
+        hd[58] = -1; // (the general loop : the reads of the fast loop to compute again)
+        mx = 0;
         loop(np,
-            p[5] += gk * (p[0] * sz - p[5]); // the glide toward the delay of the line
+            gl ? (
+                t = p[0] * sz; d = t - p[5]; // the glide toward the delay of the line
+                ((abs(d) < 0.0001) || (hn === 0)) ? (p[5] = t) : ( p[5] += gk * d; gm = 1; ); // (a new start : no glide)
+                rv ? (p[12] = max(1, min(ab - 2, p[11] * sz)));
+                // the reads precomputed (the delay x : w - x = (w - floor(x) - 1) + (1 - frac(x)))
+                x = max(1, min(bs - 2, p[5])); i = floor(x); x -= i;
+                (x > 0) ? ( p[13] = i + 1; p[14] = 1 - x; ) : ( p[13] = i; p[14] = 0; );
+                rv ? ( x = p[12]; i = floor(x); x -= i; (x > 0) ? ( p[15] = i + 1; p[16] = 1 - x; ) : ( p[15] = i; p[16] = 0; ); );
+                mx = max(mx, max(p[13], p[15]));
+            );
             rd = p[5];
             (wd > 0) ? ( p[6] -= ew * p[7]; p[7] += ew * p[6]; rd += wd * p[7]; );
             rd = max(1, min(bs - 2, rd));
-            (rd <= hd[9]) ? (
-                x = w - rd; i = floor(x); x -= i; q = bf + c * bs;
-                v = q[i & msk]; v += x * (q[(i + 1) & msk] - v);
+            (rd <= hn) ? (
+                x = w - rd; i = floor(x); x -= i;
+                v = qb[i & msk]; v += x * (qb[(i + 1) & msk] - v);
             ) : (v = 0);
             (sm > 0) ? (
                 // the shifted signal (p[8] : the phase of the shifter of the line)
@@ -557,9 +747,9 @@ local (r, ln, tp, vv, bf, np, bs, msk, src, g, mp, md, lm, t60, fz, fc, a, hb, d
                 up = (c & 1) ? u2 : u1;
                 da = min(bs - 2, rd + gw * (up ? 1 - ph : ph));
                 db = min(bs - 2, rd + gw * (up ? 1 - pb : pb));
-                q = bf + c * bs;
-                (da < hd[9]) ? ( x = w - da; i = floor(x); x -= i; y = q[i & msk]; sa = y + x * (q[(i + 1) & msk] - y); ) : (sa = 0);
-                (db < hd[9]) ? ( x = w - db; i = floor(x); x -= i; y = q[i & msk]; sb = y + x * (q[(i + 1) & msk] - y); ) : (sb = 0);
+                q = qb;
+                (da < hn) ? ( x = w - da; i = floor(x); x -= i; y = q[i & msk]; sa = y + x * (q[(i + 1) & msk] - y); ) : (sa = 0);
+                (db < hn) ? ( x = w - db; i = floor(x); x -= i; y = q[i & msk]; sb = y + x * (q[(i + 1) & msk] - y); ) : (sb = 0);
                 wc = cos(2 * $pi * ph);
                 v += sm * ((0.5 - 0.5 * wc) * sa + (0.5 + 0.5 * wc) * sb - v);
             );
@@ -567,29 +757,46 @@ local (r, ln, tp, vv, bf, np, bs, msk, src, g, mp, md, lm, t60, fz, fc, a, hb, d
             (hb > 0) ? ( p[4] = v + hb * (p[4] - v); v -= p[4]; ); // high pass : v minus its low pass
             rv ? (
                 // Reverb : the allpass of the line (w = v + gn y, v = y - gn w ; y : w delayed)
-                da = max(1, min(ab - 2, p[11] * sz));
-                q = ap + c * ab;
-                (da <= hd[9]) ? ( x = w - da; i = floor(x); x -= i; y = q[i & am]; y += x * (q[(i + 1) & am] - y); ) : (y = 0);
+                da = p[12];
+                (da <= hn) ? ( x = w - da; i = floor(x); x -= i; y = qa[i & am]; y += x * (qa[(i + 1) & am] - y); ) : (y = 0);
                 sa = v + gn * y;
-                q[w & am] = sa;
+                qa[w & am] = sa;
                 v = y - gn * sa;
+                qa += ab;
             );
             tp[c] = vv[c] = v; e += abs(v);
-            p += FDN_LW; c += 1;
+            p += FDN_LW; c += 1; qb += bs;
         );
+        ); // (the general loop)
+        gl ? ( hd[37] = gm; hd[38] = sz; hd[59] = mx; );
+        fdn_Prof ? ( fdn_Tk = time_precise(); fdn_P2 += fdn_Tk - fdn_Tq; fdn_Tq = fdn_Tk; );
         (e < FDN_FinMax) ? (
             // the matrix
             (md === FDN_Hadam) ? (
+                // (2026-12-03 : two stages at once, h and 2 h, the same sums in the same order ; the last one alone when
+                // the stages are odd)
                 h = 1;
-                while (h < np) (
+                while (4 * h <= np) (
+                    h4 = 4 * h; h2 = 2 * h; h3 = 3 * h; q = vv;
+                    loop(np / h4,
+                        loop(h,
+                            a0 = q[0]; b0 = q[h]; c4 = q[h2]; d1 = q[h3];
+                            s1 = a0 + b0; d2 = a0 - b0; s2 = c4 + d1; d1 = c4 - d1;
+                            q[0] = s1 + s2; q[h] = d2 + d1; q[h2] = s1 - s2; q[h3] = d2 - d1;
+                            q += 1;
+                        );
+                        q += h3;
+                    );
+                    h = h4;
+                );
+                (h < np) ? (
                     i = 0;
                     loop(np / (2 * h),
                         j = i; loop(h, a0 = vv[j]; b0 = vv[j + h]; vv[j] = a0 + b0; vv[j + h] = a0 - b0; j += 1;);
                         i += 2 * h;
                     );
-                    h *= 2;
                 );
-                sc = 1 / sqrt(np);
+                // (its scale 1 / sqrt(np) : in the gains of the write, p[17] p[18])
             ) :
             (md === FDN_Mesh) ? (
                 // Mesh : the rotations of the pairs, one matching after the other
@@ -597,7 +804,6 @@ local (r, ln, tp, vv, bf, np, bs, msk, src, g, mp, md, lm, t60, fz, fc, a, hb, d
                 cs = hd[18]; sn = hd[19];
                 q = me + FDN_MePr;
                 loop(me[0], i = q[0]; j = q[1]; a0 = vv[i]; b0 = vv[j]; vv[i] = cs * a0 - sn * b0; vv[j] = sn * a0 + cs * b0; q += 2;);
-                sc = 1;
             ) :
             (md === FDN_Ring) ? (
                 (df !== hd[20]) ? ( hd[20] = df; hd[18] = cos(0.25 * $pi * df); hd[19] = sin(0.25 * $pi * df); );
@@ -605,17 +811,30 @@ local (r, ln, tp, vv, bf, np, bs, msk, src, g, mp, md, lm, t60, fz, fc, a, hb, d
                 j = 0; loop(floor(np / 2), a0 = vv[j]; b0 = vv[j + 1]; vv[j] = cs * a0 - sn * b0; vv[j + 1] = sn * a0 + cs * b0; j += 2;);
                 j = 1; loop(floor((np - 1) / 2), a0 = vv[j]; b0 = vv[j + 1]; vv[j] = cs * a0 - sn * b0; vv[j + 1] = sn * a0 + cs * b0; j += 2;);
                 (np > 2) ? ( a0 = vv[np - 1]; b0 = vv[0]; vv[np - 1] = cs * a0 - sn * b0; vv[0] = sn * a0 + cs * b0; );
-                sc = 1;
             ) : (
                 s = 0; c = 0; loop(np, s += vv[c]; c += 1;);
                 s *= 2 * df / np;
                 c = 0; loop(np, vv[c] -= s; c += 1;);
-                sc = 1;
             );
             // the lines written (the gain, the input, the saturation) ; the input of the line c : Direct (the channel c),
             // Spread (the channel 0, the signs alternated), Fold (the channel c modulo the channels, the signs alternated from
             // a fold to the next) ; Reverb : the diffused channel (fdn_RvInput)
-            p = ln; c = 0; ch = 0; j = 0;
+            fdn_Prof ? ( fdn_Tk = time_precise(); fdn_P3 += fdn_Tk - fdn_Tq; fdn_Tq = fdn_Tk; );
+            p = ln; c = 0; ch = 0; j = 0; qb = bf + w;
+            (rv && !fz && (inj === FDN_InFold)) ? (
+                // (2026-12-03) Reverb, Fold : the same, the branches out of the loop, the inputs by a pointer (q)
+                q = cw + 24;
+                loop(np,
+                    x = q[0] * ((ch < kr) ? f1 : f0);
+                    (j & 1) ? (x = -x);
+                    y = vv[c];
+                    bk ? ( p[9] += FDN_RvBassK * (y - p[9]); v = p[17] * y + p[18] * p[9]; ) : ( v = p[17] * y; );
+                    v += x;
+                    qb[0] = ls ? fdn_Sat(v) : v;
+                    p += FDN_LW; c += 1; qb += bs; q += FDN_RvCW;
+                    ch += 1; (ch >= fdC) ? ( ch = 0; j += 1; q = cw + 24; );
+                );
+            ) :
             loop(np,
                 fz ? (x = 0) :
                 sp ? ( x = (c & 1) ? -x0 : x0; ) :
@@ -624,11 +843,11 @@ local (r, ln, tp, vv, bf, np, bs, msk, src, g, mp, md, lm, t60, fz, fc, a, hb, d
                     (j & 1) ? (x = -x);
                 ) :
                 (c < fdC) ? ( x = rv ? cw[c * FDN_RvCW + 24] : g * src[c]; ) : (x = 0);
-                y = sc * vv[c];
-                bk ? ( p[9] += FDN_RvBassK * (y - p[9]); v = p[2] * y + (p[10] - p[2]) * p[9]; ) : ( v = p[2] * y; );
+                y = vv[c];
+                bk ? ( p[9] += FDN_RvBassK * (y - p[9]); v = p[17] * y + p[18] * p[9]; ) : ( v = p[17] * y; );
                 v += x;
-                bf[c * bs + w] = ls ? fdn_Sat(v) : v;
-                p += FDN_LW; c += 1;
+                qb[0] = ls ? fdn_Sat(v) : v;
+                p += FDN_LW; c += 1; qb += bs;
                 ch += 1; (ch >= fdC) ? ( ch = 0; j += 1; );
             );
             // Reverb, the tail Gate or Swell (MxX + 4) : the envelope of the input (its peak, 50 ms release) ; Gate : the wet
@@ -668,6 +887,7 @@ local (r, ln, tp, vv, bf, np, bs, msk, src, g, mp, md, lm, t60, fz, fc, a, hb, d
                 out[c] += (1 - mix) * g * src[c] + mix * gt * y;
                 c += 1;
             );
+            fdn_Prof ? ( fdn_Tk = time_precise(); fdn_P4 += fdn_Tk - fdn_Tq; fdn_Tq = fdn_Tk; );
             hd[8] = (w + 1) & msk;
             (hd[9] < bs) ? (hd[9] += 1);
         ) : (
