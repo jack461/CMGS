@@ -10,6 +10,7 @@
     order. The configuration is applied as it is read ; the blocks Edit only if everything is read without error.
     (2026-11-24) The blocks "Curve" (the curves of the modules Curves, mSL_Curves : crv_TbCurve) and "MetaSurface" (the
     library of the MetaSurfaces : mst_Meta, below), as the blocks Edit : only if everything is read without error.
+    (2026-12-03) The blocks "Reverb" (the reverbs A ... D : rvt_Tb, below), the same way.
 */
 
 @init
@@ -116,7 +117,8 @@ function d3_IsKeyword(w)
     (w === kxw_bgcolor) || (w === jg_kGUI) || // (2026-11-21 : a part GUI, mSL_GUI)
     (w === crv_kCurve) || (w === mst_kMeta) || // (2026-11-24 : the blocks Curve, mSL_Curves, and MetaSurface, below)
     (w === mst_kSB) || // (2026-11-30 : the blocks SoundBrush)
-    (w === mta_kMeta); // (2026-12-01 : the blocks Meta, the meta-algorithms)
+    (w === mta_kMeta) || // (2026-12-01 : the blocks Meta, the meta-algorithms)
+    (w === rvt_kRev); // (2026-12-03 : the blocks Reverb)
 );
 
 // A block Edit (its word read) : read in the work area of its editor (ed_tf2, ed_tpt2, ed_tnm2 ; the blocks of the same
@@ -830,6 +832,174 @@ function mta_Stage(ok) local(i)
 );
 
 /*
+    (2026-12-03, step 8 of "Modulations, méta-algorithmes et réverbération") The blocks "Reverb" : the settings of the
+    reverbs A ... D (see Espaces-Reverb), their modulation inputs, the levels of the projectors toward them :
+
+        Reverb A  on On  preset Spirale  return -5  channels 64
+            matrix Hadamard  loop Decay  tailmode Normal  delays Geometric  nearest 3
+            decay 6  damp 6000  hp 40  predelay 20  size 1.5  early 0  diffuse 0.7  stages 4  density 0.6  bass 1
+            dmin 25  dmax 90  lines 16  diffusion 1  wow 0.3  rate 0.2  spread 0.25  glide 0.05  time 300  thresh -30  seed 0
+            mod Size B1 depth 1
+            send 1 -6  send 2 Off  dry 1 0  mod Send 1 B2 depth 6 law dB
+        End
+
+    Reverb X (A ... D, or 1 ... 4), then keys in any order, up to the first word that is not one of them (End : the end
+    of the block, as the configuration ignores it) : on On|Off ; preset Salle|Cathedrale|Boite|Gel|Respire|Nuage|Spirale
+    (applied first : all the settings, the others given override it ; Spirale : its LFO, unless a mod Size is given) ;
+    return dB|Off ; channels 1 ... 128 ; matrix Householder|Hadamard|Ring|Mesh ; loop Decay|Freeze|Grow ; tailmode
+    Normal|Gate|Swell ; delays Geometric|Linear|Harmonic|Equal|Random ; nearest 1 ... 8 ; the settings of the sliders (the
+    names of the keys of the Reverb of Interstys, rvt_kS ; their ranges : those of the sliders, rvb_slLo, rvb_slHi) ;
+    mod Decay|Damping|Size source [depth d] [law Default|Add|Scale|Oct|dB] [uni On|Off] : an input of the reverb ;
+    mod Dry|Send p source ... : an input of the dry of the projector p (1 ... 24), of its send to this reverb ;
+    send p dB|Off : the send of the projector p to this reverb ; dry p dB|Off : its dry (the same for all the reverbs) ; a
+    source : B1 ... B64 (or 1 ... 64), None (or Off). Read in a work area (rvt_w : pairs value, given), merged without
+    error into the area staged (rvt_s, rvt_rdy), applied by rvb_SetApply (@gfx, Espaces-Reverb). Errors 2510 ... 2514.
+    Only globals here (the arrays of Espaces-Reverb, Espaces-ModInputs : read at run time) : the sizes are literals
+    (RVT_RS items per reverb : its RVB_S = 40 words, the preset, 3 inputs x 3 ; then 24 projectors x 5 levels x 4).
+*/
+RVT_RS = 50; RVT_P0 = 4 * RVT_RS; RVT_N = RVT_P0 + 24 * 5 * 4;
+rvt_w = make_array(2 * RVT_N); rvt_s = make_array(2 * RVT_N); rvt_rdy = 0; rvt_use = 0;
+rvt_kRev = mSL_symbol("Reverb"); rvt_kOn = mSL_symbol("on"); rvt_kPre = mSL_symbol("preset"); rvt_kCh = mSL_symbol("channels");
+rvt_kMat = mSL_symbol("matrix"); rvt_kLoop = mSL_symbol("loop"); rvt_kTail = mSL_symbol("tailmode"); rvt_kDel = mSL_symbol("delays");
+rvt_kNear = mSL_symbol("nearest"); rvt_kMod = mSL_symbol("mod"); rvt_kSend = mSL_symbol("send"); rvt_kDry = mSL_symbol("dry");
+rvt_kDepth = mSL_symbol("depth"); rvt_kLaw = mSL_symbol("law"); rvt_kUni = mSL_symbol("uni"); rvt_kNone = mSL_symbol("None");
+rvt_kDecay = mSL_symbol("Decay"); rvt_kDamp = mSL_symbol("Damping"); rvt_kSize = mSL_symbol("Size");
+rvt_kDryI = mSL_symbol("Dry"); rvt_kSendI = mSL_symbol("Send");
+// the keys of the sliders, in the order of rvb_SlDef (Espaces-Reverb)
+rvt_kS = make_array(22); rvt_kB = make_array(64); rvt_ok = 0;
+rvt_SL = "return|decay|damp|hp|predelay|size|early|diffuse|stages|density|bass|dmin|dmax|lines|diffusion|wow|rate|spread|glide|time|thresh|seed";
+// the item k (0 ...) of a list "a|b|c" into dst (as sx_Nth, Espaces-Space3D, included later)
+function rvt_Nth(list, k, dst) local(p, len, p0)
+(
+    len = strlen(list); p = 0;
+    while ((k > 0) && (p < len)) ( (str_getchar(list, p) === '|') ? k -= 1; p += 1; );
+    p0 = p;
+    while ((p < len) && (str_getchar(list, p) !== '|')) (p += 1;);
+    strcpy_substr(dst, list, p0, p - p0);
+);
+function rvt_Init() local(i)
+(
+    i = 0; loop(22, rvt_Nth(rvt_SL, i, #rvt_t); rvt_kS[i] = mSL_symbol(#rvt_t); i += 1;);
+    i = 0; loop(64, sprintf(#rvt_t, "B%d", i + 1); rvt_kB[i] = mSL_symbol(#rvt_t); i += 1;);
+    rvt_ok = 1;
+);
+// an item given in the work area
+function rvt_Put(n, x) ( rvt_w[2 * n] = x; rvt_w[2 * n + 1] = 1; );
+// a word of the list (n texts separated by |) : its rank ; -1 and an error otherwise
+function rvt_Enum(key, list, n) local(w, i, k)
+(
+    w = ed_Tb_Next(); k = -1; i = 0;
+    while ((k < 0) && (i < n)) ( rvt_Nth(list, i, #rvt_t); (mSL_symbol(#rvt_t) === w) ? (k = i); i += 1; );
+    (k < 0) ? (
+        sprintf(#ed_tbw, "Reverb : %s : %s is not one of %s", key, (w === ed_tbEnd) ? "(the end)" : mSL_edit_value(#ed_tbv, w), list);
+        ed_Tb_Err(2512, #ed_tbw);
+    );
+    k;
+);
+// a level in dB, or Off (RVB_DbOff - 40, as the levels off of Espaces-Reverb)
+function rvt_Lvl(key, hi) ( (ed_Tb_Peek() === ed_tkOff) ? ( ed_Tb_Next(); RVB_DbOff - 40; ) : ed_Tb_NumC(key, -120, hi, 2511); );
+// a projector 1 ... 24 : its index, or -1 and an error
+function rvt_Prj(key) local(w)
+(
+    w = ed_Tb_Next();
+    ((abs(w) < mSL_CharConst) && !mSL_isString(w) && (w === floor(w)) && (w >= 1) && (w <= 24)) ? w - 1 : (
+        sprintf(#ed_tbw, "Reverb : %s : %s is not a projector (1 ... 24)", key, (w === ed_tbEnd) ? "(the end)" : mSL_edit_value(#ed_tbv, w));
+        ed_Tb_Err(2513, #ed_tbw);
+        -1;
+    );
+);
+// the source of an input : B1 ... B64, 1 ... 64, None, Off : the block + 1 (0 none) ; -1 and an error otherwise
+function rvt_Src() local(w, i, k)
+(
+    w = ed_Tb_Next(); k = -1;
+    ((w === rvt_kNone) || (w === ed_tkOff)) ? (k = 0) :
+    ((abs(w) < mSL_CharConst) && !mSL_isString(w) && (w === floor(w)) && (w >= 1) && (w <= 64)) ? (k = w) : (
+        i = 0; while ((k < 0) && (i < 64)) ( (w === rvt_kB[i]) ? (k = i + 1); i += 1; );
+    );
+    (k < 0) ? (
+        sprintf(#ed_tbw, "Reverb : mod : %s is not a source (B1 ... B64, None)", (w === ed_tbEnd) ? "(the end)" : mSL_edit_value(#ed_tbv, w));
+        ed_Tb_Err(2514, #ed_tbw);
+    );
+    k;
+);
+// mod (read) : the input, its source, depth, law, uni into the items n (source), n + 1 (depth), n + 2 (the flags of the law)
+function rvt_Mod(k) local(w, n, p, j, s, a, u, g)
+(
+    w = ed_Tb_Next(); n = -1;
+    (w === rvt_kDecay) ? (n = k * RVT_RS + 41) : (w === rvt_kDamp) ? (n = k * RVT_RS + 44) : (w === rvt_kSize) ? (n = k * RVT_RS + 47) :
+    ((w === rvt_kDryI) || (w === rvt_kSendI)) ? (
+        j = (w === rvt_kDryI) ? 0 : k + 1;
+        ((p = rvt_Prj("mod")) >= 0) ? (n = RVT_P0 + (p * 5 + j) * 4 + 1);
+    ) : (
+        sprintf(#ed_tbw, "Reverb : mod : %s is not an input (Decay, Damping, Size, Dry p, Send p)", (w === ed_tbEnd) ? "(the end)" : mSL_edit_value(#ed_tbv, w));
+        ed_Tb_Err(2513, #ed_tbw);
+    );
+    (n >= 0) ? (
+        ((s = rvt_Src()) >= 0) ? rvt_Put(n, s);
+        a = u = g = 0;
+        while ((ed_tberr === 0) && (((w = ed_Tb_Peek()) === rvt_kDepth) || (w === rvt_kLaw) || (w === rvt_kUni))) (
+            ed_Tb_Next();
+            (w === rvt_kDepth) ? rvt_Put(n + 1, ed_Tb_NumC("depth", -100, 100, 2511)) :
+            (w === rvt_kLaw) ? ( ((a = rvt_Enum("law", "Default|Add|Scale|Oct|dB", 5)) < 0) ? (a = 0); g = 1; ) :
+            ( u = (ed_Tb_Peek() === ed_tkOn) ? (ed_Tb_Next(); 1) : (ed_Tb_Peek() === ed_tkOff) ? (ed_Tb_Next(); 0) :
+                (ed_Tb_NumC("uni", 0, 1, 2512) != 0); g = 1; );
+        );
+        g ? rvt_Put(n + 2, (a << 2) | (u ? 128 : 0)); // (mod_ModF_Uni : 128, see mSL_Modulators)
+    );
+);
+// A block Reverb (its word read) : read in the work area ; returns the reverb, or -1
+function rvt_Tb() local(w, k, i, p, x, go)
+(
+    !rvt_ok ? rvt_Init();
+    !rvt_use ? ( memset(rvt_w, 0, 2 * RVT_N); rvt_use = 1; );
+    w = ed_Tb_Next();
+    k = (w === ed_tkA) ? 0 : (w === ed_tkB) ? 1 : (w === ed_tkC) ? 2 : (w === ed_tkD) ? 3 :
+        ((abs(w) < mSL_CharConst) && !mSL_isString(w) && (w === floor(w)) && (w >= 1) && (w <= 4)) ? w - 1 : -1;
+    (k < 0) ? (
+        sprintf(#ed_tbw, "Reverb %s : a reverb A, B, C, D (or 1 ... 4) is expected", (w === ed_tbEnd) ? "(the end)" : mSL_edit_value(#ed_tbv, w));
+        ed_Tb_Err(2510, #ed_tbw);
+    );
+    go = (k >= 0);
+    while (go && (ed_tberr === 0)) (
+        w = ed_Tb_Peek();
+        i = 0; x = -1; while ((x < 0) && (i < 22)) ( (w === rvt_kS[i]) ? (x = i); i += 1; );
+        (x >= 0) ? (
+            ed_Tb_Next();
+            (x === 0) ? rvt_Put(k * RVT_RS + RVB_Ret, rvt_Lvl("return", rvb_slHi[0])) : (
+                rvt_Nth(rvt_SL, x, #rvt_t);
+                rvt_Put(k * RVT_RS + rvb_slI[x], ed_Tb_NumC(#rvt_t, rvb_slLo[x], rvb_slHi[x], 2511));
+            );
+        ) :
+        (w === rvt_kOn) ? ( ed_Tb_Next(); x = (ed_Tb_Peek() === ed_tkOn) ? (ed_Tb_Next(); 1) : (ed_Tb_Peek() === ed_tkOff) ? (ed_Tb_Next(); 0) :
+            (ed_Tb_NumC("on", 0, 1, 2512) != 0); rvt_Put(k * RVT_RS + RVB_On, x); ) :
+        (w === rvt_kPre) ? ( ed_Tb_Next(); ((x = rvt_Enum("preset", rvb_PrList, RVB_PRN)) >= 0) ? rvt_Put(k * RVT_RS + 40, x + 1); ) :
+        (w === rvt_kCh) ? ( ed_Tb_Next(); rvt_Put(k * RVT_RS + RVB_Ch, floor(ed_Tb_NumC("channels", 1, 128, 2511))); ) :
+        (w === rvt_kMat) ? ( ed_Tb_Next(); ((x = rvt_Enum("matrix", "Householder|Hadamard|Ring|Mesh", 4)) >= 0) ? rvt_Put(k * RVT_RS + 1, x); ) :
+        (w === rvt_kLoop) ? ( ed_Tb_Next(); ((x = rvt_Enum("loop", "Decay|Freeze|Grow", 3)) >= 0) ? rvt_Put(k * RVT_RS + 7, x); ) :
+        (w === rvt_kTail) ? ( ed_Tb_Next(); ((x = rvt_Enum("tailmode", "Normal|Gate|Swell", 3)) >= 0) ? rvt_Put(k * RVT_RS + RVB_X + 4, x); ) :
+        (w === rvt_kDel) ? ( ed_Tb_Next(); ((x = rvt_Enum("delays", "Geometric|Linear|Harmonic|Equal|Random", 5)) >= 0) ? rvt_Put(k * RVT_RS + 9, x); ) :
+        (w === rvt_kNear) ? ( ed_Tb_Next(); rvt_Put(k * RVT_RS + RVB_Kn, floor(ed_Tb_NumC("nearest", 1, 8, 2511))); ) :
+        (w === rvt_kMod) ? ( ed_Tb_Next(); rvt_Mod(k); ) :
+        ((w === rvt_kSend) || (w === rvt_kDry)) ? (
+            ed_Tb_Next();
+            ((p = rvt_Prj((w === rvt_kSend) ? "send" : "dry")) >= 0) ?
+                rvt_Put(RVT_P0 + (p * 5 + ((w === rvt_kSend) ? k + 1 : 0)) * 4, rvt_Lvl((w === rvt_kSend) ? "send" : "dry", RVB_DbMax));
+        ) :
+        ((w === kxw_end) || (w === mta_kEnd)) ? ( ed_Tb_Next(); go = 0; ) : (go = 0);
+    );
+    (ed_tberr === 0) ? k : -1;
+);
+// After the analysis : the work area merged into the area staged (rvt_rdy : rvb_SetApply), without error ; else forgotten
+function rvt_Stage(ok) local(i)
+(
+    (rvt_use && ok) ? (
+        i = 0; loop(RVT_N, rvt_w[2 * i + 1] ? ( rvt_s[2 * i] = rvt_w[2 * i]; rvt_s[2 * i + 1] = 1; ); i += 1;);
+        rvt_rdy = 1;
+    );
+    rvt_use = 0;
+);
+
+/*
     hppos (2026-11-18) : the positions of the speakers, written in the frame the most convenient for the person who
     describes the installation, its real dimensions, the activation of each speaker :
 
@@ -1263,6 +1433,15 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
                         // (2026-12-01) a block "Meta "name" ... End" : a meta-algorithm (mta_Tb, staged, see Espaces-Algo)
                         ed_tbtbl = tbl; ed_tbn = itc; ed_tbptr = ptr;
                         mta_Tb();
+                        ptr = ed_tbptr;
+                        xErr = ed_tberr;
+                        un = 0;
+                    ) :
+                    (curcod === rvt_kRev) ? (
+                        // (2026-12-03, step 8) a block "Reverb A ..." (rvt_Tb : the settings of a reverb, its inputs, the
+                        // levels of the projectors toward it ; staged, applied by rvb_SetApply, see Espaces-Reverb)
+                        ed_tbtbl = tbl; ed_tbn = itc; ed_tbptr = ptr;
+                        rvt_Tb();
                         ptr = ed_tbptr;
                         xErr = ed_tberr;
                         un = 0;
@@ -2994,9 +3173,11 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
         crv_TbCommit();
         mst_Stage();
         mta_Stage(1); // (2026-12-01 : the metas, see Espaces-Algo)
+        rvt_Stage(1); // (2026-12-03 : the reverbs, see Espaces-Reverb)
     ) : (
         crv_TbReset();
         mta_Stage(0);
+        rvt_Stage(0);
     );
     xErr; // 0, or the first error (an error of a block Edit too)
 );

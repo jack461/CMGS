@@ -305,7 +305,7 @@ L'étape 3 (écrite le 24 novembre 2026) :
   ramenée de [-1, 1] à [0, 1] ; les modes in, out, in-out, out-in s'y appliquent comme aux autres (in : la courbe telle
   qu'elle est dessinée). Une courbe qui ne monte pas sans cesse fait revenir le pinceau en arrière.
 - **Trois modulateurs** (une 7e ligne du pad : pour chacun, sa courbe et son cycle, puis sa profondeur) : la rotation du
-  pinceau et la vitesse du mouvement multipliées par 1 + profondeur × F(phase) (une profondeur de -4 à 4 : au-dessous de 0,
+  pinceau et la vitesse du mouvement multipliées par 1 + profondeur × F(phase) (une profondeur de −100 à 100 depuis le 1er décembre 2026, de −4 à 4 avant : au-dessous de 0,
   le pinceau tourne ou va en sens inverse ; Once : pas avant le départ), le Mix augmenté de profondeur × F(phase) (borné
   à [0, 1]). Le cycle : « Path », la phase est la place du pinceau sur le chemin (la part de sa longueur, comme les
   repères et la ligne du pinceau dans Curves), ou une période de 0,5 à 300 s (une phase propre, arrêtée par la Pause,

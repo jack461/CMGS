@@ -93,6 +93,7 @@ HANDLERS = {
     ('Interstys.jsfx-inc', 'its_FxGraph_Keys'): ('module', 'Effect : hauteur du graphique (VU meter, Limiter)'),
     ('Interstys.jsfx-inc', 'show_Effect_Pad'): ('module', 'Effect'),
     ('mSL_GUI.jsfx-inc', 'show_GUI_Pad'): ('module', 'GUI : l\'aperçu de la palette montré ou caché'),
+    ('mSL_GUI.jsfx-inc', 'jg_RgKeys'): ('module', 'GUI : l\'anneau des aspects (f, b suivant, précédent ; k garder ; u réafficher ; r remplacer ; Backspace supprimer)'),
     ('mSL_Console.jsfx-inc', 'show_Console'): ('module', 'mSL Console (la ligne de saisie n\'a pas le clavier)'),
     ('mSL_Console.jsfx-inc', 'mcon_Key'): ('editor', 'mSL Console : la ligne de saisie, quand elle a le clavier (toutes les touches lui vont)'),
     ('GamePlayer.jsfx-inc', 'do_Generic_Commands'): ('tab', 'commandes d\'onglet'),

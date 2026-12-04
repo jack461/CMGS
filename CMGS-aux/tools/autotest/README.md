@@ -53,9 +53,11 @@ Example:
         end                            the end (REAPER stays open)
 
 3. The results go to `REAPER/CMGS-run-result.txt`: one line per instruction (`ok`, `timeout`, `no answer`…), `log <file>`
-   for each log, `done` at the end. The shell shows them, then checks each script in the log exported just after it
-   (`check_scripts.py <log> -s <a folder with that script alone>`, 2026-12-01): the ring of the log may have lost the
-   first scripts of a long series by the end of it.
+   for each log, `done` at the end. The shell shows them, then checks each log against all the scripts run until then
+   (`check_scripts.py <log> -s <a folder with those scripts>`, 2026-12-04 ; until then the current script alone, which made
+   the errors expected by the former scripts "unexpected"), and gives each script its best verdict among the logs exported
+   after it: the ring of the log may have lost the first scripts of a long series by the end of it, and a script whose
+   threads run longer than the idle timeout ends in a later log. The unexpected errors are listed once each.
 
 The requests to the plugins go through a mailbox in gmem (`rmtSeq` … `rmtStr`, `mSL_gmem_map`); each application answers
 them in `@gfx` (`mSL_Remote.jsfx-inc`, `rmt_Poll`): 1 compile and run a file, 2 export the log, 3 tell whether it is idle.
@@ -65,6 +67,8 @@ them in `@gfx` (`mSL_Remote.jsfx-inc`, `rmt_Poll`): 1 compile and run a file, 2 
 - The tests that need the mouse (a file dropped on a module, the round trip of a session into a blank plug-in) stay manual.
 - The log is a ring of about 800 lines: it is exported after each script, and each script is checked in its own log (a
   long series stays checkable ; a single script that writes more than 800 lines can not be checked whole).
-- A script that leaves a thread running (waiting for an event that never comes) ends in `timeout`; the series goes on.
+- A script that leaves a thread running (waiting for an event that never comes) ends in `timeout`; the series goes on, and
+  its output is looked for in the later logs (Ex-0009, Ex-0018, Ex-0020 … Ex-0022 run longer than 90 s). A timeout is
+  not a failure by itself.
 - REAPER starts with `-nosplash -ignoreerrors`; a dialog at its start (an audio device missing…) stops the run: the shell
   gives up after its total delay and leaves REAPER open.

@@ -126,6 +126,7 @@ SX_LIBG = 64;
 
 sx_mem = make_array(s3d_memsize(SX_MAXSPK, SX_MAXSRC, SX_MAXTRJ));
 s3d_init(sx_mem, SX_MAXSPK, SX_MAXSRC, SX_MAXTRJ, SX_IMG);
+s3d_camId = 5; // (2026-12-03) the camera of the globals : that of the HP box of the live screen (the views "Space A" ... "D" : 1 ... 4, see sv_Swap)
 s3d_opt |= s3d_oLevels; // the levels of the outputs of Diffusion
 sx_libpts = make_array(SX_LIBNPT * s3d_st);
 sx_libstart = make_array(SX_LIBG);
@@ -412,11 +413,14 @@ local(n, k)
 
 // the view corresponding to the camera
 function sx_ViewOf()
+local(a, e, r)
 (
-    (s3d_roll != 0) ? 3 : // (2026-11-21 : a camera turned around the line of sight, see s3d_orbit)
-    ((s3d_el > 1.5) && (s3d_az === 0)) ? 2 :
-    ((s3d_el === 0) && (s3d_az === 0)) ? 0 :
-    ((s3d_el === 0) && (abs(s3d_az - $pi / 2) < 0.0001)) ? 1 : 3;
+    // (2026-12-03) a change of view going on (s3d_ViewGo) : the view asked
+    s3d_ViewTo(s3d_camId) ? (a = s3d_vtAz; e = s3d_vtEl; r = s3d_vtRo;) : (a = s3d_az; e = s3d_el; r = s3d_roll;);
+    (r != 0) ? 3 : // (2026-11-21 : a camera turned around the line of sight, see s3d_orbit)
+    ((e > 1.5) && (a === 0)) ? 2 :
+    ((e === 0) && (a === 0)) ? 0 :
+    ((e === 0) && (abs(a - $pi / 2) < 0.0001)) ? 1 : 3;
 );
 
 // A file .xml dropped on the window : if it is a trajectory exported by GRM Spaces, it goes into the library of
@@ -527,14 +531,26 @@ local(k, e, g, i, n)
     );
 );
 
-function sx_SetView(v)
+// (2026-12-03) the camera goes to the view v (0 Front, 1 Side, 2 Top, 3 3D) at the distance d, animated (s3d_ViewGo, the
+// camera s3d_camId : 1 ... 4 the views "Space A" ... "D", 5 the HP box of the live screen) ; its name shown at once
+function sx_GoView(v, d)
 (
     sx_view = v;
-    s3d_roll = 0;
-    (v === 0) ? (s3d_az = 0; s3d_el = 0;) :
-    (v === 1) ? (s3d_az = $pi / 2; s3d_el = 0;) :
-    (v === 2) ? (s3d_az = 0; s3d_el = 1.55;) :
-    (s3d_az = s3d_Az3D; s3d_el = s3d_El3D; s3d_dist = s3d_Dist3D;);
+    (v === 0) ? s3d_ViewGo(s3d_camId, 0, 0, d, 0) :
+    (v === 1) ? s3d_ViewGo(s3d_camId, $pi / 2, 0, d, 0) :
+    (v === 2) ? s3d_ViewGo(s3d_camId, 0, 1.55, d, 0) :
+    s3d_ViewGo(s3d_camId, s3d_Az3D, s3d_El3D, d, 0);
+);
+function sx_SetView(v)
+(
+    sx_GoView(v, (v === 3) ? s3d_Dist3D : s3d_dist);
+);
+// (2026-12-03) the next view (d 1), the previous one (d -1) : from the view shown (that asked during a change of view ;
+// a free one : Front after it, 3D before it)
+function sx_StepView(d)
+(
+    sx_SetView(s3d_ViewNext(s3d_ViewTo(s3d_camId) ? s3d_ViewKind(s3d_vtAz, s3d_vtEl, s3d_vtRo) :
+        s3d_ViewKind(s3d_az, s3d_el, s3d_roll), d));
 );
 
 // The sizes of the views (2026-11-18 : the balls of the speakers, of the sources, the crosses of the gains ; the menu of
@@ -551,13 +567,21 @@ function sx_Serialize()
         (file_avail(0) > 0) ? (
             memset(ser_hdr, 0, 4);
             load_mem(0, ser_hdr, 4);
-            (ser_hdr[0] === 's3dk') ? (
+            ((ser_hdr[0] === 's3dk') || (ser_hdr[0] === 's3dl')) ? (
                 s3d_kSpk = sx_KOk(ser_hdr[1]); s3d_kSrc = sx_KOk(ser_hdr[2]); s3d_kX = sx_KOk(ser_hdr[3]);
+            );
+            // (2026-12-03) 's3dl' : 4 words more, the mode of "Animated view changes" (s3d_vaMode), 3 free
+            (ser_hdr[0] === 's3dl') ? (
+                memset(ser_hdr, 0, 4);
+                load_mem(0, ser_hdr, 4);
+                s3d_VaPick(0|ser_hdr[0]);
             );
         );
     ) : (
         // writing
-        ser_hdr[0] = 's3dk'; ser_hdr[1] = s3d_kSpk; ser_hdr[2] = s3d_kSrc; ser_hdr[3] = s3d_kX;
+        ser_hdr[0] = 's3dl'; ser_hdr[1] = s3d_kSpk; ser_hdr[2] = s3d_kSrc; ser_hdr[3] = s3d_kX;
+        save_mem(0, ser_hdr, 4);
+        ser_hdr[0] = s3d_vaMode; ser_hdr[1] = ser_hdr[2] = ser_hdr[3] = 0;
         save_mem(0, ser_hdr, 4);
     );
 );
@@ -1143,7 +1167,7 @@ local(m, k, rc, sh, pk, s, d, i)
             m = gfx_showmenu(#sx_it); uix_menu_end(m > 0);
             (m >= 1) ? sx_SetView(m - 1);
         ) : (
-            sx_SetView((sx_view + d + 4) % 4);
+            sx_StepView(d);
         );
     ) :
     (c === sxc_Law) ? (
@@ -1599,21 +1623,25 @@ local(h1, h2, hp, hv, hneed, zz, zzmi, x, y, w, h, dr, p, pk, s, pp, sp, i, q, g
             ui_pad(2, 3, 2, 2);
             x = ui_left_retina(); y = ui_top_retina(); w = ui_width_retina(); h = ui_height_retina(); // (screen pixels)
             // the keys over the view (2026-11-21 : as in all the 3D views, the editors Edit A ... D, the Conf Editor : > the
-            // presentation of the room, v the next view, a the levelling, < the mode of the mouse ; here also x the
-            // trajectory shown, w the limit to the room, h the balls or the crosses and halos)
+            // presentation of the room, v the next view (V : the previous one), a the levelling, < the mode of the mouse ; here also x the
+            // trajectory shown, w the limit to the room, h the balls or the crosses and halos ; 2026-12-04, the user : b, f the
+            // previous, the next speaker or source, as in the editors Edit A ... D the points, s3d_SelStep)
             GM_key_take_in('h') ? (s3d_style = !s3d_style; ui_GFXdoNow |= 4;) :
+            GM_key_take_in('b') ? (s3d_SelStep(-1); ui_GFXdoNow |= 4;) :
+            GM_key_take_in('f') ? (s3d_SelStep(1); ui_GFXdoNow |= 4;) :
             GM_key_take_in('<') ? (s3d_mtarget = !s3d_mtarget; ui_GFXdoNow |= 4;) :
             GM_key_take_in('>') ? (s3d_PresSet((s3d_PresCur() + 1) % 6); ui_GFXdoNow |= 4;) :
             GM_key_take_in('x') ? (s3d_opt = s3d_opt ~ s3d_oTraj; ui_GFXdoNow |= 4;) :
             GM_key_take_in('w') ? (s3d_opt = s3d_opt ~ s3d_oClamp; ui_GFXdoNow |= 4;) :
-            GM_key_take_in('v') ? (sx_SetView((sx_view + 1) % 4); ui_GFXdoNow |= 4;) :
+            GM_key_take_in('v') ? (sx_StepView(1); ui_GFXdoNow |= 4;) :
+            GM_key_take_in('V') ? (sx_StepView(-1); ui_GFXdoNow |= 4;) : // (2026-12-03 : Shift + v, the previous view)
             GM_key_take_in('a') ? (s3d_level(); ui_GFXdoNow |= 4;);
             s3d_hostcap = 1; s3d_mcap = uix_mouse_cap(); // (the buttons without the "ghost" ones, see ui-lib)
             // (a placement : the Shift / Cmd / Alt drags place the trajectory, see sx_PlcIn ; drawn in gold)
             s3d_plmode = (sx_plc >= 0);
             s3d_plmode ? sx_PlcIn();
             s3d_mouse(x, y, w, h, uix_scroll_y) ? (uix_scroll_y = 0; ui_GFXdoNow |= 4;);
-            (s3d_lvId === v + 1) ? ui_GFXdoNow |= 4; // (the levelling going on)
+            ((s3d_lvId === v + 1) || s3d_ViewOn(v + 1)) ? ui_GFXdoNow |= 4; // (the levelling, a change of view going on)
             // (2026-11-21) the cursor of a drag (s3d_dmode) : the orbit, a fist ; the trajectory turned (a placement, its
             // inclinations ; the group of sources, its yaw and pitch), two fists ; a translation, 4 arrows ; in depth,
             // up - down ; a size, a fist up - down ; the speed, the mix, the roll of the group, left - right

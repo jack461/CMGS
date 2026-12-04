@@ -12,8 +12,9 @@
 #   cmgs_test.sh --restore      after a run that did not end (REAPER left open, then quit by hand) : the last project and
 #                               the recent projects of REAPER put back as before the run, the copy of the project removed
 #
-# (2026-12-01) Each script is checked in the log exported just after it (the ring of the log, 800 lines, may have lost the
-# output of the first scripts of a long series by the end) ; the settings of REAPER saved before the run are kept in
+# (2026-12-01) Each script is checked in the logs exported after it (2026-12-04 : against all the scripts run until then,
+# its best verdict kept ; the ring of the log, 800 lines, may have lost the output of the first scripts of a long series by
+# the end ; a script whose threads run longer than the idle timeout ends in a later log) ; the settings of REAPER saved before the run are kept in
 # REAPER/CMGS-reaper-ini-before-test.ini until they are put back (a run that did not end : --restore).
 #
 # The project is never modified : REAPER opens a copy of it, <name>-autotest.RPP (same folder : the media are found),
@@ -162,30 +163,74 @@ else
     rm -f "$BAK" "$COPYREC" # (--keep : REAPER stays on the copy, as asked)
 fi
 
-# ---- the logs : each script checked in the log exported just after it (a copy of the script alone in a folder : -s)
-STATUS=0; NL=0; SCR=""
-ONE="$(mktemp -d -t cmgs-one)"
+# ---- the logs (2026-12-04) : each log checked against all the scripts run until then (the errors expected by the former
+# scripts, still in the ring of the log, are not unexpected ; a script whose threads run on, Ex-0009 ..., ends in a later log),
+# then each script gets its best verdict among the logs exported after its run (the first scripts of a long series may be
+# lost by the last logs : the ring) ; the unexpected errors : once each ; an idle timeout is not a failure by itself
+STATUS=0; NL=0; SCR=""; NTO=0
+ONE="$(mktemp -d -t cmgs-one)"; OUTS="$(mktemp -d -t cmgs-outs)"
 while IFS= read -r LINE; do
     case "$LINE" in
         "run $APP "*)
             SCR="${LINE#run $APP }"; SCR="${SCR% : *}" ;;
         "log /"*)
             F="${LINE#log }"; NL=$((NL + 1))
-            if [ -n "$SCR" ] && [ -f "$SCR" ]; then
-                rm -f "$ONE"/*; cp "$SCR" "$ONE/"
-                echo "== $(basename "$SCR") : $F"
-                python3 -I "$CHECK" "$F" -s "$ONE" | grep -v '^Log :' || true
-                python3 -I "$CHECK" "$F" -s "$ONE" | grep -q ' 0 failed, 0 unexpected' || STATUS=1
-            else
-                echo "== $F"
-                python3 -I "$CHECK" "$F" || STATUS=1
-            fi
+            [ -n "$SCR" ] && [ -f "$SCR" ] && cp "$SCR" "$ONE/"
+            printf '%s\n%s\n' "$(basename "${SCR:-?}")" "$F" > "$OUTS/$(printf '%04d' $NL).txt"
+            python3 -I "$CHECK" "$F" -s "$ONE" >> "$OUTS/$(printf '%04d' $NL).txt" 2>&1
             SCR="" ;;
-        *" : no answer"*|*" : timeout"*|*" : not written"*|*" : refused"*)
+        *" : timeout"*)
+            NTO=$((NTO + 1)) ;;
+        *" : no answer"*|*" : not written"*|*" : refused"*)
             STATUS=1 ;;
     esac
 done < "$RESULT"
-rm -rf "$ONE"
+[ $NL -gt 0 ] && { python3 -I - "$OUTS" <<'PYEOF2' || STATUS=1; }
+import glob, os, re, sys
+outs = sorted(glob.glob(os.path.join(sys.argv[1], '*.txt')))
+rank = {'OK': 2, '???': 1, 'ÉCHEC': 0}
+order, best, unexp = [], {}, []
+for f in outs:
+    lines = open(f, encoding='utf-8', errors='replace').read().splitlines()
+    scr, log = lines[0], lines[1]
+    if scr not in order:
+        order.append(scr)
+    cur = None
+    for l in lines[2:]:
+        m = re.match(r'  (OK|ÉCHEC|\?\?\?)\s+(\S+\.mSL)(.*)$', l)
+        if m:
+            v, n = m.group(1), m.group(2)
+            cur = n
+            if n not in best or rank[v] > rank[best[n][0]]:
+                best[n] = (v, [l.strip()], os.path.basename(log))
+            elif v == best[n][0] == 'ÉCHEC':
+                cur = None
+            continue
+        if l.startswith('           ') and cur and best[cur][0] == 'ÉCHEC':
+            best[cur][1].append(l.strip())
+            continue
+        cur = None
+        m = re.match(r'  ERR    (.*)$', l)
+        if m and m.group(1) not in unexp:
+            unexp.append(m.group(1))
+nok = sum(1 for n in best if best[n][0] == 'OK')
+nfail = sum(1 for n in best if best[n][0] == 'ÉCHEC')
+print('== the scripts (the best verdict among the logs exported after each of them)')
+for n in order + sorted(set(best) - set(order)):
+    if n in best:
+        v, d, lg = best[n]
+        print('  ' + d[0] + ('' if v == 'OK' else '   [%s]' % lg))
+        for x in d[1:]:
+            print('      ' + x)
+    else:
+        print('  ???    %s : not found in its logs' % n)
+for e in unexp:
+    print('  ERR    ' + e)
+print('%d correct, %d failed, %d unexpected error(s) (%d scripts)' % (nok, nfail, len(unexp), len(order)))
+sys.exit(1 if nfail or unexp or any(n not in best for n in order) else 0)
+PYEOF2
+[ $NTO -gt 0 ] && echo "($NTO script(s) still busy at their idle timeout : their output was taken from the later logs)"
+rm -rf "$ONE" "$OUTS"
 [ $NL -gt 0 ] || { echo "cmgs_test : no log written" >&2; exit 2; }
 [ $STATUS -eq 0 ] && echo "cmgs_test : all correct" || echo "cmgs_test : some failures (see above)"
 exit $STATUS

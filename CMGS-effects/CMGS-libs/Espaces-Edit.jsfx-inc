@@ -118,7 +118,8 @@
         to the bottom of the screen made horizontal, s3d_LevelStart) ;
         z : Undo (then Redo) ; Cmd + A : select all ; Cmd + E : select none ; Backspace, Delete : delete the
         selection ; left, right arrows : the previous, the next point ; up, down : the first, the last one (selected
-        alone)
+        alone) ; (2026-12-04, the user) b, f (backward, forward) : the previous, the next point (as the arrows, as the
+        cell 0 of the column) ; d (display) : a trajectory, the next display (Trajectory only, Points, Points and marks)
     The presses are those of ui-lib (uix_click1, uix_click2 : the button went down since the last frame drawn) : the
     @gfx of Diffusion is drawn on events only (else once per second), a delay can not tell a new press.
     Everything runs in @gfx (and ed_Serialize in @serialize) ; the camera globals of the module "Space 3D" (s3d_az ...)
@@ -362,6 +363,7 @@ function ed_SetView(e, v)
 local(st)
 (
     st = ed_St(e);
+    s3d_ViewStop(11 + e); // (2026-12-03 : a change of view going on, see ed_GoView)
     (v === 0) ? ed_AzEl(e, 0, 0) :
     (v === 1) ? ed_AzEl(e, $pi / 2, 0) :
     (v === 2) ? ed_AzEl(e, 0, 1.55) :
@@ -501,6 +503,7 @@ local(st)
     st = ed_St(e);
     on ? (
         ed_Keep(e); ed_Flat(e);
+        s3d_ViewStop(11 + e); // (2026-12-03 : a change of view going on, see ed_GoView)
         ed_AzEl(e, 0, 1.55); st[ed_sView] = 2; st[ed_sPan + 2] = 0;
         st[ed_sLock] = 1;
     ) : (
@@ -999,9 +1002,70 @@ function ed_Level(e)
     s3d_LevelStart(11 + e);
     ed_CamRestore();
 );
+// (2026-12-03) The animated changes of view of the editor e (s3d_ViewArm, s3d_ViewAt : its id 11 + e, as the
+// levelling ; the sub-menu "Animated view changes", s3d_vaMode) : ed_GoView(e, v) goes to the view v (as ed_SetView :
+// its move and its zoom reset, the distance of the 3D view ; its name shown at once), ed_ViewStep(e) at each frame
+// (in ed_LevelStep) ; stopped by an orbit, a move of the view, the wheel, the levelling, Lock 2D
+function ed_GoView(e, v)
+local(st, f, u, m, az, el, d1, k)
+(
+    st = ed_St(e); f = st + ed_sFw; u = st + ed_sUp; m = s3d_ViewSlot(11 + e);
+    (s3d_lvId === 11 + e) ? s3d_lvId = 0;
+    az = (v === 1) ? $pi / 2 : (v === 3) ? s3d_Az3D : 0;
+    el = (v === 2) ? 1.55 : (v === 3) ? s3d_El3D : 0;
+    d1 = (v === 3) ? s3d_Dist3D : st[ed_sDist];
+    ed_CamSave();
+    // from : the camera of the state (right = forward x up)
+    s3d_fwx = f[0]; s3d_fwy = f[1]; s3d_fwz = f[2];
+    s3d_upx = u[0]; s3d_upy = u[1]; s3d_upz = u[2];
+    s3d_rgx = f[1] * u[2] - f[2] * u[1]; s3d_rgy = f[2] * u[0] - f[0] * u[2]; s3d_rgz = f[0] * u[1] - f[1] * u[0];
+    s3d_QOf(m + 3);
+    // to : the view (as ed_AzEl)
+    s3d_az = az; s3d_el = el; s3d_roll = 0; s3d_dist = d1;
+    s3d_basis(); s3d_QOf(m + 7);
+    ed_CamRestore();
+    m[11] = st[ed_sDist]; m[12] = d1; m[13] = az; m[14] = el; m[15] = 0;
+    m[16] = st[ed_sPan]; m[17] = st[ed_sPan + 1]; m[18] = st[ed_sPan + 2]; m[19] = m[20] = m[21] = 0;
+    m[22] = max(1, st[ed_sZoom]); m[23] = 1; m[24] = v;
+    k = min(1, max(sqrt(sqr(m[16]) + sqr(m[17]) + sqr(m[18])) / 2, log(m[22]) / log(4)));
+    s3d_ViewArm(11 + e, k) ? (
+        st[ed_sView] = v;
+        (v !== 2) ? st[ed_sLock] = 0; // (Lock 2D : the view from the top only)
+        ui_GFXdoNow |= 4;
+    ) : (
+        ed_SetView(e, v);
+    );
+);
+function ed_ViewStep(e)
+local(st, f, u, m, t, s)
+(
+    st = ed_St(e); m = s3d_ViewSlot(11 + e);
+    ed_CamSave();
+    t = s3d_ViewAt(11 + e);
+    (t >= 0) ? (
+        f = st + ed_sFw; u = st + ed_sUp;
+        (t >= 1) ? (
+            ed_AzEl(e, m[13], m[14]); st[ed_sDist] = m[12];
+            st[ed_sPan] = m[19]; st[ed_sPan + 1] = m[20]; st[ed_sPan + 2] = m[21]; st[ed_sZoom] = m[23];
+        ) : (
+            s = s3d_vaS;
+            f[0] = s3d_fwx; f[1] = s3d_fwy; f[2] = s3d_fwz;
+            u[0] = s3d_upx; u[1] = s3d_upy; u[2] = s3d_upz;
+            ed_Ortho(e);
+            st[ed_sDist] = m[11] * (m[12] / m[11]) ^ s;
+            st[ed_sPan] = m[16] + (m[19] - m[16]) * s;
+            st[ed_sPan + 1] = m[17] + (m[20] - m[17]) * s;
+            st[ed_sPan + 2] = m[18] + (m[21] - m[18]) * s;
+            st[ed_sZoom] = m[22] * (m[23] / m[22]) ^ s;
+        );
+        ui_GFXdoNow |= 4;
+    );
+    ed_CamRestore();
+);
 function ed_LevelStep(e)
 local(st, f, a)
 (
+    ed_ViewStep(e); // (2026-12-03 : a change of view going on)
     (a = s3d_LevelStep(11 + e)) ? (
         st = ed_St(e); f = st + ed_sFw;
         ed_Rot(st + ed_sUp, f[0], f[1], f[2], a);
@@ -1199,12 +1263,13 @@ local(st, ns, hs, k, j, p, x0, y0, z0, ux, uy, dx, dy, d, tx, ty, bt, r, mk)
 
 // The menu of the view (right clic ; 2026-11-21 : as all the 3D views, the levelling and the presentations of the room in
 // a sub-menu, the keys in parentheses) : 1 ... 4 the views, 5 the levelling, 6 ... 11 the grids (the presentations), 12
-// Snap, 13 ... 16 the display, 17 ... 19 the selection, 20 ... 19 + s3d_kN the size of the balls (2026-11-23)
+// Snap, 13 ... 16 the display, 17 ... 19 the selection, 20 ... 19 + s3d_kN the size of the balls (2026-11-23), then
+// Follow, the zoom reset, Lock 2D, the display of a trajectory (3), the animated changes of view (2026-12-03, s3d_VaN)
 function ed_ViewMenu(e)
 local(st, c, g, i, v)
 (
     st = ed_St(e); g = st[ed_sGrid];
-    sprintf(#ed_mnu, "Front view|Side view|Top view|3D view (v : the next one)|Level the view (a)||>Presentation of the room (>)|%sThe far faces of the room|%sThe planes x = 0, y = 0, z = 0|%sThe axes only|%sThe plane z = %.2f (the new points)|%sThe circles of the plane z = %.2f (polar)|<%sNothing (no axes)|%sSnap to the grid (step 1/%d)||%sShow the numbers|%sShow the projections of the current point|%sShow the barycentre of the selection|%sFree points (beyond the room, up to %d)||Select all|Select none|Invert the selection",
+    sprintf(#ed_mnu, "Front view|Side view|Top view|3D view (v : the next one, V : the previous one)|Level the view (a)||>Presentation of the room (>)|%sThe far faces of the room|%sThe planes x = 0, y = 0, z = 0|%sThe axes only|%sThe plane z = %.2f (the new points)|%sThe circles of the plane z = %.2f (polar)|<%sNothing (no axes)|%sSnap to the grid (step 1/%d)||%sShow the numbers|%sShow the projections of the current point|%sShow the barycentre of the selection|%sFree points (beyond the room, up to %d)||Select all|Select none|Invert the selection",
         (g === 0) ? "!" : "", (g === 1) ? "!" : "", (g === 2) ? "!" : "", (g === 3) ? "!" : "", st[ed_sZ],
         (g === 4) ? "!" : "", st[ed_sZ], (g === 5) ? "!" : "", st[ed_sSnap] ? "!" : "", st[ed_sDiv],
         (st[ed_sOpt] & ed_oNum) ? "!" : "", (st[ed_sOpt] & ed_oProj) ? "!" : "", (st[ed_sOpt] & ed_oBary) ? "!" : "",
@@ -1227,13 +1292,14 @@ local(st, c, g, i, v)
     strcat(#ed_mnu, #ed_it);
     // (2026-11-25, the user) the display of a trajectory
     v = (st[ed_sKind] === 2) ? "" : "#";
-    sprintf(#ed_it, "||>Display of the trajectory|%s%sTrajectory only (the selected points too)|%s%sPoints (with the trajectory)|<%s%sPoints and marks (the handles of the bends, the directions)",
+    sprintf(#ed_it, "||>Display of the trajectory (d : the next one)|%s%sTrajectory only (the selected points too)|%s%sPoints (with the trajectory)|<%s%sPoints and marks (the handles of the bends, the directions)",
         v, (st[ed_sShow] === 2) ? "!" : "", v, (st[ed_sShow] === 1) ? "!" : "", v, (st[ed_sShow] === 0) ? "!" : "");
     strcat(#ed_mnu, #ed_it);
+    strcat(#ed_mnu, "|"); s3d_VaMenu(#ed_mnu); // (2026-12-03) the animated changes of view : 26 + s3d_kN ...
     gfx_x = mouse_x; gfx_y = mouse_y;
     c = gfx_showmenu(#ed_mnu);
     prv_MenuEnd(c > 0); // (the clic that chose the entry is not a new point)
-    ((c >= 1) && (c <= 4)) ? ed_SetView(e, c - 1) :
+    ((c >= 1) && (c <= 4)) ? ed_GoView(e, c - 1) :
     (c === 5) ? ed_Level(e) :
     ((c >= 6) && (c <= 11)) ? (st[ed_sGrid] = c - 6) :
     (c === 12) ? (st[ed_sSnap] = !st[ed_sSnap]) :
@@ -1246,7 +1312,8 @@ local(st, c, g, i, v)
     (c === 20 + s3d_kN) ? (st[ed_sFollow] = !st[ed_sFollow]) :
     (c === 21 + s3d_kN) ? (st[ed_sPan] = st[ed_sPan + 1] = st[ed_sPan + 2] = 0; st[ed_sZoom] = 1;) :
     (c === 22 + s3d_kN) ? ed_Lock2D(e, !st[ed_sLock]) :
-    ((c >= 23 + s3d_kN) && (c <= 25 + s3d_kN)) ? (st[ed_sShow] = 25 + s3d_kN - c);
+    ((c >= 23 + s3d_kN) && (c <= 25 + s3d_kN)) ? (st[ed_sShow] = 25 + s3d_kN - c) :
+    ((c >= 26 + s3d_kN) && (c < 26 + s3d_kN + s3d_VaN)) ? s3d_VaPick(c - 26 - s3d_kN);
     (c > 0) ? (ui_GFXdoNow |= 4);
 );
 
@@ -1317,6 +1384,7 @@ local(st, mx, my, inside, used, dx, dy, f, p, cur, mode, grid, pz, dvx, dvy, dvz
         ed_dmoved ? (
             ui_cursor_drag(((ed_dk === 1) || (ed_dk === 5)) ? 2 : (ed_dk === 3) ? 12 : 8); // (the orbit, a turn : a fist ; a place, a move : 4 arrows ; Cmd, in depth)
             dx = mouse_x - ed_lmx; dy = mouse_y - ed_lmy;
+            ((ed_dk === 1) || (ed_dk === 4) || (ed_dk === 5)) ? s3d_ViewStop(11 + e); // (2026-12-03 : a change of view stopped)
             (ed_dk === 4) ? (
                 // (2026-11-23) the view moved : the point looked at, in the plane of the screen (the content follows the mouse)
                 ed_CamSave(); ed_CamBuild(e, w, h, 0);
@@ -1434,6 +1502,7 @@ local(st, mx, my, inside, used, dx, dy, f, p, cur, mode, grid, pz, dvx, dvy, dvz
     );
     (uix_click2 && inside && !(mouse_cap & 8)) ? ed_ViewMenu(e); // (Shift + right clic : left to the host)
     (inside && (wheel != 0)) ? (
+        s3d_ViewStop(11 + e); // (2026-12-03 : a change of view going on, stopped where it is)
         // the camera nearer (down to 1.8), then (2026-11-23) the zoom (up to x 16) ; back : the zoom first
         (wheel > 0) ? (
             (st[ed_sDist] > 1.8001) ? (st[ed_sDist] = max(1.8, st[ed_sDist] * exp(- wheel / 1000))) :
@@ -1687,6 +1756,10 @@ local(od, st, n, cur, img, ax, s, sc, k, j, i, p, r, cr, cg, cb, grid, aa, px, p
         gfx_x = w - s3d_tw - 8; gfx_y = h - s3d_th - 6;
         gfx_drawstr(#ed_lbl);
     );
+    // (2026-12-03) the name of the view (that asked, during a change of view ; -1 : Free) and the distance, at the bottom
+    // right (above "Around x")
+    s3d_ViewInfo(w, h, (st[ed_sView] >= 0) ? st[ed_sView] : 4, st[ed_sDist],
+        ((ed_md[e] === 1) && (ed_dk === 1) && (ed_oax < 3)) ? s3d_th + 2 : 0);
     s3d_GridN = gn;
     ed_CamRestore();
 
@@ -2632,9 +2705,9 @@ local(st, rc, m, v, i)
             gfx_x = mouse_x; gfx_y = mouse_y;
             m = gfx_showmenu(#ed_mnu);
             prv_MenuEnd(m > 0);
-            ((m >= 1) && (m <= 4)) ? ed_SetView(e, m - 1) : (m === 5) ? ed_Lock2D(e, !st[ed_sLock]);
+            ((m >= 1) && (m <= 4)) ? ed_GoView(e, m - 1) : (m === 5) ? ed_Lock2D(e, !st[ed_sLock]);
         ) : !st[ed_sLock] ? (
-            ed_SetView(e, (max(-1, st[ed_sView]) + 1) % 4);
+            ed_GoView(e, s3d_ViewNext((st[ed_sView] >= 0) ? st[ed_sView] : 4, (mouse_cap & 8) ? -1 : 1)); // (Shift : the previous one)
         );
     ) :
     (c === 9) ? (
@@ -2701,7 +2774,7 @@ local(st, rc, sh, n, cur, ok, m, v)
     rc = ev & ui_jpad_ev_rmc; sh = mouse_cap & 8;
     (c === 0) ? (
         (n > 0) ? (
-            m = rc ? ed_PointMenu(e, cur, "#The current point") : sh ? ((cur <= 0) ? n - 1 : cur - 1) : (cur + 1) % n;
+            m = rc ? ed_PointMenu(e, cur, "#The current point (b : the previous one, f : the next one)") : sh ? ((cur <= 0) ? n - 1 : cur - 1) : (cur + 1) % n;
             (m >= 0) ? ed_Sel1(e, m); // (selected alone)
         );
     ) :
@@ -2847,17 +2920,23 @@ local(h1, hl, hv, hneed, wl, zz, zzmi, st, n, cur, ok, p, c, dr, x, y, w, h, i, 
             // a the levelling (2026-11-21 : as in all the 3D views ; until then v was the mode View), z Undo ;
             // Cmd + A : all the points selected ; Cmd + E : none ; Backspace, Delete : the selected points deleted ; the
             // arrows (no modifier : Shift + arrows are left to the pane) : left, right the previous, the next point ;
-            // up, down the first, the last one (selected alone)
+            // up, down the first, the last one (selected alone) ; (2026-12-04, the user) b, f : the previous, the next point
+            // (as the cell 0 of the column) ; d : a trajectory, the next display (the order of the menu : Trajectory only,
+            // Points, Points and marks, ed_sShow 2, 1, 0)
             zzmi ? (
                 ((GM_key_mods() & 4) && (GM_key_take('a') || GM_key_take(1))) ? (ed_SelOp(e, 0); ui_GFXdoNow |= 4;) :
                 ((GM_key_mods() & 4) && (GM_key_take('e') || GM_key_take(5))) ? (ed_SelOp(e, 1); ui_GFXdoNow |= 4;) :
-                GM_key_take('v') ? (!st[ed_sLock] ? ed_SetView(e, (max(-1, st[ed_sView]) + 1) % 4); ui_GFXdoNow |= 4;) : // (Lock 2D : no)
+                GM_key_take('v') ? (!st[ed_sLock] ? ed_GoView(e, s3d_ViewNext((st[ed_sView] >= 0) ? st[ed_sView] : 4, 1)); ui_GFXdoNow |= 4;) :
+                GM_key_take('V') ? (!st[ed_sLock] ? ed_GoView(e, s3d_ViewNext((st[ed_sView] >= 0) ? st[ed_sView] : 4, -1)); ui_GFXdoNow |= 4;) : // (2026-12-03 : the previous view) // (Lock 2D : no)
                 GM_key_take('a') ? (ed_Level(e); ui_GFXdoNow |= 4;) :
                 GM_key_take('m') ? (st[ed_sMode] = 1; ui_GFXdoNow |= 4;) :
                 GM_key_take('p') ? (st[ed_sMode] = 2; ui_GFXdoNow |= 4;) :
                 GM_key_take('<') ? (st[ed_sMode] = (st[ed_sMode] + 1) % 3; ui_GFXdoNow |= 4;) :
                 GM_key_take('>') ? (st[ed_sGrid] = (st[ed_sGrid] + 1) % 6; ui_GFXdoNow |= 4;) :
                 GM_key_take('z') ? (ed_Undo(e); ui_GFXdoNow |= 4;) :
+                ((st[ed_sKind] === 2) && GM_key_take('d')) ? (st[ed_sShow] = (st[ed_sShow] + 2) % 3; ui_GFXdoNow |= 4;) :
+                ((n > 0) && GM_key_take('b')) ? (ed_Sel1(e, (cur <= 0) ? n - 1 : cur - 1); ui_GFXdoNow |= 4;) :
+                ((n > 0) && GM_key_take('f')) ? (ed_Sel1(e, (cur + 1) % n); ui_GFXdoNow |= 4;) :
                 (GM_key_take(8) || GM_key_take('del')) ? (ed_DelSelK(e); ui_GFXdoNow |= 4;) :
                 ((n > 0) && (GM_key_mods() === 0)) ? (
                     GM_key_take('left') ? (ed_Sel1(e, (cur <= 0) ? n - 1 : cur - 1); ui_GFXdoNow |= 4;) :

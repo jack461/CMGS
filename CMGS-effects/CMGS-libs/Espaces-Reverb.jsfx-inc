@@ -373,12 +373,171 @@ function rvb_RoomOf(k) local(q, e, d, a, f, r, sz)
     r;
 );
 
+// (@gfx, 2026-12-03, step 8) The blocks "Reverb" of the settings, read without error (rvt_s, rvt_rdy : Espaces-Set-Table) :
+// for each reverb its preset first, then its settings, its inputs ; the levels of the projectors and their inputs
+function rvb_SetApply() local(k, e, b, n, w, x, q, j, p, i, c, t)
+(
+    rvt_rdy ? (
+        rvt_rdy = 0;
+        k = 0;
+        loop(RVB_N,
+            e = rvb_E(k); b = k * RVT_RS; c = 0;
+            // (the keys given, for the log)
+            t = 0; i = 0; loop(RVT_RS, t += rvt_s[2 * (b + i) + 1]; i += 1;);
+            p = 0; loop(RVB_NP, i = 0; loop(4, t += rvt_s[2 * (RVT_P0 + (p * RVB_NS + k + 1) * 4 + i) + 1]; i += 1;); p += 1;);
+            (t > 0) ? (
+                sx_Nth(rvb_PrList, max(0, rvt_s[2 * (b + 40)] - 1), #rvb_t2);
+                sprintf(#rvb_t1, "Reverb %c : read from settings (%d keys%s%s)", 'A' + k, t, rvt_s[2 * (b + 40) + 1] ? ", preset " : "",
+                    rvt_s[2 * (b + 40) + 1] ? #rvb_t2 : "");
+                mSL_log(SysLogBox, #rvb_t1);
+            );
+            rvt_s[2 * (b + 40) + 1] ? ( rvb_Preset(k, rvt_s[2 * (b + 40)] - 1); c = 1; );
+            w = 0;
+            loop(RVB_S,
+                rvt_s[2 * (b + w) + 1] ? (
+                    x = rvt_s[2 * (b + w)];
+                    // (a value as the one in place, within the 6 digits of the exports and the reading of the numbers by
+                    // mSL : not a change, the preset applied is kept)
+                    (abs(x - e[w]) > 0.00001 * max(1, abs(e[w]))) ? (
+                        e[w] = x; c = 1;
+                        ((w !== RVB_Ret) && (w !== RVB_On) && (w !== RVB_Ch)) ? (e[RVB_Pr] = 0);
+                    );
+                );
+                w += 1;
+            );
+            c ? (rvb_chg[k] = 1);
+            // its inputs Decay, Damping, Size (a source given : the default depth when it has none)
+            j = 0;
+            loop(3,
+                n = b + 41 + 3 * j; q = pmi_Q(PMI_NP + k, 15 + j);
+                rvt_s[2 * n + 1] ? (
+                    q[0] = rvt_s[2 * n];
+                    ((q[0] > 0) && (q[1] === 0) && !rvt_s[2 * n + 3]) ? (q[1] = pmi_DefD(15 + j));
+                    ((j === 2) && (rvb_spQ & (1 << k))) ? (rvb_spQ -= (1 << k)); // (a source of the size given : not the LFO of Spirale)
+                );
+                rvt_s[2 * n + 3] ? (q[1] = rvt_s[2 * n + 2]);
+                rvt_s[2 * n + 5] ? (q[2] = rvt_s[2 * n + 4]);
+                j += 1;
+            );
+            k += 1;
+        );
+        // the levels of the projectors : the dry, the sends ; their inputs
+        p = 0;
+        loop(RVB_NP,
+            i = 0;
+            loop(RVB_NS,
+                n = RVT_P0 + (p * RVB_NS + i) * 4;
+                // (as rvb_SetLvl, defined later)
+                rvt_s[2 * n + 1] ? ( x = rvt_s[2 * n]; rvb_snd[p * RVB_NS + i] = (x <= RVB_DbOff) ? RVB_DbOff - 40 : min(RVB_DbMax, x); );
+                q = pmi_Q(p, 10 + i);
+                rvt_s[2 * n + 3] ? (
+                    q[0] = rvt_s[2 * n + 2];
+                    ((q[0] > 0) && (q[1] === 0) && !rvt_s[2 * n + 5]) ? (q[1] = pmi_DefD(10 + i));
+                );
+                rvt_s[2 * n + 5] ? (q[1] = rvt_s[2 * n + 4]);
+                rvt_s[2 * n + 7] ? (q[2] = rvt_s[2 * n + 6]);
+                i += 1;
+            );
+            p += 1;
+        );
+        memset(rvt_s, 0, 2 * RVT_N);
+        prv_dirty = 1; prv_dirtyT = time_precise();
+    );
+);
+
+// (@gfx, 2026-12-03, step 8) A number for the exports : at most 6 significant digits, no useless zero
+function rvb_Num(x, s) ( sprintf(s, "%g", x); s; );
+// a level : Off or dB
+function rvb_XLvl(v, s) ( (v <= RVB_DbOff) ? strcpy(s, "Off") : sprintf(s, "%g", v); s; );
+// an input q (its name nm ; pr : "p " or "") as "mod nm pr B3 depth d [law L] [uni On]" appended to #rvb_xt, if it has a
+// source
+function rvb_XMod(q, nm, pr) local(a)
+(
+    (q[0] > 0) ? (
+        sprintf(#rvb_x1, "  mod %s %sB%d depth %s", nm, pr, q[0], rvb_Num(q[1], #rvb_x2)); strcat(#rvb_xt, #rvb_x1);
+        ((a = (q[2] >> 2) & 7) > 0) ? ( sx_Nth("Default|Add|Scale|Oct|dB", min(4, a), #rvb_x2); strcat(#rvb_xt, " law "); strcat(#rvb_xt, #rvb_x2); );
+        (q[2] & mod_ModF_Uni) ? strcat(#rvb_xt, " uni On");
+    );
+);
+// (2026-12-03) A line of the text of the settings : to the export (xpt_Line), or to the log (rvb_xLog 1 : "Settings -> log")
+rvb_xLog = 0;
+function rvb_XL(str) ( rvb_xLog ? mSL_log(SysLogBox, str) : xpt_Line(str); );
+// The text of the settings of the reverb k (settings(data( Reverb X ... ))) : its settings, its inputs, the levels of the
+// projectors toward it and their dry, their inputs (the blocks of modulation are not written : see the Meta-Blocks)
+function rvb_XText(k) local(e, i, p, w, q, c)
+(
+    e = rvb_E(k);
+    !rvb_xLog ? (
+        sprintf(#rvb_xt, "print(\"Reverb %c, exportee le %s.\");", 'A' + k, xpt_Date(#rvb_x2, 1)); rvb_XL(#rvb_xt);
+        rvb_XL("// (les sources des entrees de modulation, B1 ... B64 : les Meta-Blocks du projet, non ecrits ici)");
+    );
+    rvb_XL("settings(data(");
+    sprintf(#rvb_xt, "Reverb %c  on %s", 'A' + k, e[RVB_On] ? "On" : "Off");
+    (e[RVB_Pr] > 0) ? ( sx_Nth(rvb_PrList, e[RVB_Pr] - 1, #rvb_x2); strcat(#rvb_xt, "  preset "); strcat(#rvb_xt, #rvb_x2); );
+    sprintf(#rvb_x1, "  return %s  channels %d  nearest %d", rvb_XLvl(e[RVB_Ret], #rvb_x2), e[RVB_Ch], max(1, e[RVB_Kn])); strcat(#rvb_xt, #rvb_x1);
+    rvb_XL(#rvb_xt);
+    sx_Nth("Householder|Hadamard|Ring|Mesh", max(0, min(3, e[1]|0)), #rvb_x2); sprintf(#rvb_xt, "    matrix %s", #rvb_x2);
+    sx_Nth("Decay|Freeze|Grow", max(0, min(2, e[7]|0)), #rvb_x2); sprintf(#rvb_x1, "  loop %s", #rvb_x2); strcat(#rvb_xt, #rvb_x1);
+    sx_Nth("Normal|Gate|Swell", max(0, min(2, e[RVB_X + 4]|0)), #rvb_x2); sprintf(#rvb_x1, "  tailmode %s", #rvb_x2); strcat(#rvb_xt, #rvb_x1);
+    sx_Nth("Geometric|Linear|Harmonic|Equal|Random", max(0, min(4, e[9]|0)), #rvb_x2); sprintf(#rvb_x1, "  delays %s", #rvb_x2); strcat(#rvb_xt, #rvb_x1);
+    rvb_XL(#rvb_xt);
+    // the settings of the sliders (but the return), in their order
+    strcpy(#rvb_xt, "   "); i = 1;
+    loop(RVB_SLN - 1,
+        w = rvb_slI[i];
+        sx_Nth(rvt_SL, i, #rvb_x2); sprintf(#rvb_x1, " %s %s ", #rvb_x2, rvb_Num(e[w], #rvb_x3)); strcat(#rvb_xt, #rvb_x1);
+        ((i === 10) || (i === RVB_SLN - 1)) ? ( rvb_XL(#rvb_xt); strcpy(#rvb_xt, "   "); );
+        i += 1;
+    );
+    // its inputs
+    strcpy(#rvb_xt, "  ");
+    rvb_XMod(pmi_Q(PMI_NP + k, 15), "Decay", ""); rvb_XMod(pmi_Q(PMI_NP + k, 16), "Damping", ""); rvb_XMod(pmi_Q(PMI_NP + k, 17), "Size", "");
+    (strlen(#rvb_xt) > 2) ? rvb_XL(#rvb_xt);
+    // the projectors : the send to this reverb, the dry, their inputs
+    p = 0;
+    loop(projucnt,
+        sprintf(#rvb_xt, "    send %d %s  dry %d %s", p + 1, rvb_XLvl(rvb_snd[p * RVB_NS + k + 1], #rvb_x2), p + 1,
+            rvb_XLvl(rvb_snd[p * RVB_NS], #rvb_x3)); // (as rvb_Lvl, defined later)
+        sprintf(#rvb_x3, "%d ", p + 1);
+        rvb_XMod(pmi_Q(p, 11 + k), "Send", #rvb_x3); rvb_XMod(pmi_Q(p, 10), "Dry", #rvb_x3);
+        rvb_XL(#rvb_xt);
+        p += 1;
+    );
+    rvb_XL("End");
+    rvb_XL("));");
+);
+// Its settings in the log (the action "Settings -> log")
+function rvb_LogSet(k) ( rvb_xLog = 1; rvb_XText(k); rvb_xLog = 0; );
+// The export of the reverb k : the same text, a script in the folder Data of the project
+function rvb_Export(k) local(c)
+(
+    ((c = xpt_Ready()) !== 0) ? (
+        sprintf(#rvb_t1, "ERR: 2515    Reverb %c : export : %s", 'A' + k, (c === 1) ? "no auxiliary script (CMGS-auxiliary.eel)" :
+            (c === 2) ? "the auxiliary script CMGS-auxiliary.eel must be started again (an old version)" : "the auxiliary script is busy : try again");
+        mSL_log(SysLogBox, #rvb_t1); mSL_ErrNote(2515, #rvb_t1);
+    ) : (
+        sprintf(#rvb_x1, "Reverb-%c", 'A' + k);
+        xpt_FileName(#rvb_xf, #rvb_x1, "esp", "reverb");
+        xpt_Begin();
+        rvb_XText(k);
+        xpt_Ov ? ( sprintf(#rvb_t1, "ERR: 2515    Reverb %c : export : the text is too long, nothing is written", 'A' + k); mSL_log(SysLogBox, #rvb_t1); ) : (
+            xpt_Who = 'rvb'; xpt_Send(#rvb_xf);
+            sprintf(#rvb_t1, "Reverb %c : export : %s", 'A' + k, #rvb_xf); mSL_log(SysLogBox, #rvb_t1);
+        );
+    );
+);
+
 /*
     @gfx, at each run (even when the window is closed) : the old areas freed ; the settings changed staged for @block
     (a new area when the layout changes) ; the values not finite logged
 */
 function rvb_Gfx() local(k, e, s, nc, a, w, i, same, u)
 (
+    rvb_SetApply(); // (2026-12-03, step 8 : the blocks Reverb of the settings)
+    ((u = xpt_PollFor('rvb')) !== 0) ? (
+        (u > 0) ? ( sprintf(#rvb_t1, "Reverb : export : %s written in the folder of the project", #rvb_xf); mSL_log(SysLogBox, #rvb_t1); ) :
+            ( sprintf(#rvb_t1, "ERR: 2515    Reverb : export : the file %s can't be written", #rvb_xf); mSL_log(SysLogBox, #rvb_t1); mSL_ErrNote(2515, #rvb_t1); );
+    );
     // the profile of the engine, its 2 s done (rvb_Block) : in the log
     (rvb_prQ === 2) ? (
         u = 100 / max(0.001, rvb_prS);
@@ -823,6 +982,7 @@ function rvb_Cell(k, c, ev) local(e, rc, sh, m, i, v, x, d)
         sprintf(#rvb_it, "||All the sends to Reverb %c : off|All the dry levels : 0 dB", 'A' + k); strcat(#rvb_mnu, #rvb_it);
         // (2026-12-03, step 7b) the line of its modulation inputs (Espaces-ModInputs)
         sprintf(#rvb_it, "||%sModulation inputs (Decay, Damping, Size)", pmi_vV[k] ? "!" : ""); strcat(#rvb_mnu, #rvb_it);
+        strcat(#rvb_mnu, "||Settings -> log (mSL settings)|Export (mSL settings)"); // (2026-12-03, step 8)
         gfx_x = mouse_x; gfx_y = mouse_y;
         m = gfx_showmenu(#rvb_mnu); uix_menu_end(m > 0);
         (m === 2) ? (rvb_rst[k] = 1) :
@@ -835,7 +995,9 @@ function rvb_Cell(k, c, ev) local(e, rc, sh, m, i, v, x, d)
         ) :
         (m === 4 + RVB_N) ? ( i = 0; loop(RVB_NP, rvb_SetLvl(i, k + 1, RVB_DbOff); i += 1;); ) :
         (m === 5 + RVB_N) ? ( i = 0; loop(RVB_NP, rvb_SetLvl(i, 0, 0); i += 1;); ) :
-        (m === 6 + RVB_N) ? ( pmi_vV[k] = !pmi_vV[k]; prv_dirty = 1; prv_dirtyT = time_precise(); );
+        (m === 6 + RVB_N) ? ( pmi_vV[k] = !pmi_vV[k]; prv_dirty = 1; prv_dirtyT = time_precise(); ) :
+        (m === 7 + RVB_N) ? rvb_LogSet(k) :
+        (m === 8 + RVB_N) ? rvb_Export(k);
     ) :
     ((c >= 8) && (c < 8 + min(16, projucnt))) ? rvb_LvlCell(c - 8, k + 1, ev);
 );
@@ -876,7 +1038,7 @@ function show_Reverb_Pad(blockId, k) local(e, h1, hm, ht, hs, hneed, zzmi, zz, n
                 sx_Nth("Geometric|Linear|Harmonic|Equal|Random", max(0, min(4, e[9]|0)), #rvb_t1); sprintf(pad_RVB_Labs[5], "Delays : %s", #rvb_t1);
                 nc = max(1, min(128, min(e[RVB_Ch]|0, actchout))); np = rvb_LinesOf(k);
                 sprintf(pad_RVB_Labs[6], "Ch %d (max %d), %d lines", nc, e[RVB_Ch]|0, np);
-                strcpy(pad_RVB_Labs[7], "Actions");
+                strcpy(pad_RVB_Labs[7], "Action");
                 pad_RVB_Colrs[0] = !e[RVB_On] ? Col_P1 : (rvb_fail[k] > 0) ? Col_P6 : Color_Limegreen;
                 pad_RVB_Colrs[1] = (e[RVB_Pr] > 0) ? Col_P2 : Col_P1;
                 i = 2; loop(4, pad_RVB_Colrs[i] = Col_P1; i += 1;);
