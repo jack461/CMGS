@@ -9,7 +9,8 @@ lang: fr-FR
 ce qui est affiché dans le module Patch ». On modifie des réglages et des connexions, on active ou désactive des modules,
 on met des liens en solo ou en mute ; que faire ensuite de ce résultat ? Puis : « conserver la chose sous la forme d'un
 méta, comme cela a été fait dans Espaces ». Ce chapitre prolonge le chapitre « Modulations, méta-algorithmes et
-réverbération », dont l'étape 9 prévoyait les méta-algorithmes dans Interstys. Rien n'est encore réalisé.*
+réverbération », dont l'étape 9 prévoyait les méta-algorithmes dans Interstys. Ajout du 5 décembre 2026, à la relecture :
+scinder le patch en parties indépendantes (voir « Les parties du patch »). Rien n'est encore réalisé.*
 
 ## Principe
 
@@ -134,6 +135,120 @@ supprimés, effets remplacés par un fil.
 Une boîte de dialogue courte, ou un sous-menu : *Delete the silent modules* / *Keep them Off* ; *Bypass → wire* oui ou
 non ; *Only the patch shown* (« Its patch ») ou *All modules*. Les choix sont retenus.
 
+## Les parties du patch
+
+*Question de l'auteur (5 décembre 2026) : « est-il possible de scinder, à la demande, la vision actuelle d'un patch
+décrivant toute la configuration d'Interstys en plusieurs patchs complètement indépendants (c'est-à-dire sans connexions
+entre eux), sous réserve d'attribuer à chacun d'eux un In (entrée audio) et un Out (sortie audio) ? »* Oui. Une grande
+partie du travail est même déjà faite par le graphe du module Patch.
+
+### Ce qui relie deux modules, ce qui ne les relie pas
+
+Le module Patch dessine In et Out comme un seul nœud chacun : toutes les chaînes partent du même In et arrivent au même
+Out, et la configuration paraît former un seul patch. Pourtant, In et Out ne relient rien : deux modules qui lisent In
+reçoivent chacun le signal de l'entrée, sans dépendre l'un de l'autre ; deux modules qui écrivent dans Out s'y
+additionnent, sans s'influencer. Il faut donc séparer ce qui **relie** de ce qui est seulement **partagé** :
+
+| Relie (une même partie) | Partagé, sans relier |
+|-------------------------------------------------|-------------------------------------------------|
+| une source de son : l'entrée d'un effet, la source d'un writer, la sortie d'un reader ou d'un effet vers un module | In : les canaux d'entrée de la piste |
+| une modulation venue d'un module (un LFO, un Random, un Math) | Out : les canaux de sortie, où les parties s'additionnent |
+| un bus écrit par l'un et lu par l'autre | les Controls (Ctl 1 … 64) : un même curseur peut régler deux parties |
+| une ligne, ses writers et ses readers (ils partagent sa mémoire) ; un reader qui suit un writer | les courbes (Curves), les liens MIDI (ils suivent leur module), les réglages du module Global |
+
+### Les parties
+
+Les **parties** sont les composantes connexes du graphe des liens qui relient : deux modules sont dans la même partie
+s'il existe un chemin de liens entre eux, quel qu'en soit le sens. Le calcul reprend les liens que le module Patch
+connaît déjà (its_Xp_Edges), sans In, Out ni les Controls, et les réunit (une recherche d'union, instantanée). Les bus
+et les lignes sont des nœuds comme les modules.
+
+- Les parties sont numérotées dans l'ordre de leur premier module (P1, P2…) et peuvent être nommées.
+- Un module sans aucun lien (un effet sans source ni sortie) forme une partie à lui seul ; elles sont réunies sous
+  « Sans lien » pour ne pas encombrer la liste.
+- Chaque partie a ses **ports** : les canaux d'entrée qu'elle lit (In) et les canaux de sortie qu'elle écrit (Out). Une
+  partie faite seulement de générateurs (Noise, Random, oscillateurs…) n'a pas d'In : « In : none ».
+
+C'est seulement une manière de voir : tant que l'utilisateur ne change rien, le son est le même.
+
+### Attribuer In et Out
+
+Par défaut, une partie garde les canaux qu'elle utilise déjà. L'utilisateur peut donner à chacune ses propres canaux :
+le premier canal d'entrée et leur nombre, le premier canal de sortie et leur nombre. Les références `In:k` et `Out:k`
+de ses modules sont alors décalées d'autant, comme une `Instance` choisit ses ports. Deux parties peuvent lire les mêmes
+canaux d'entrée ; deux parties peuvent aussi écrire les mêmes canaux de sortie, où elles s'additionnent (par exemple
+deux parties qui ont chacune leur réverbération, vers la même paire de sorties) : c'est un usage normal, la liste des
+parties le montre seulement (« Out:0-1, avec P3 »).
+
+**Le volume d'une partie.** Chaque partie a un volume (en dB, 0 par défaut, jusqu'à −inf), appliqué à tout ce qu'elle
+écrit dans ses sorties (Out), avec une rampe courte comme les autres gains ; il s'ajoute au volume de sortie du module
+Global. Il se règle dans la liste des parties (une cellule de valeur : glisser, Shift + clic : 0 dB, clic droit : un
+menu de valeurs), est sauvé avec les noms et les canaux, et peut devenir une cible des liens MIDI et, plus tard, une
+entrée de modulation.
+
+### Scinder là où il y a un lien
+
+Pour séparer deux morceaux reliés, on choisit les liens à couper : dans le module Patch, un mode *Split* où un clic sur
+un lien le marque (un clic sur un bus marque tous ses liens) ; les morceaux qui en résulteraient se colorent pendant le
+choix. Puis *Split* les coupe :
+
+- **un lien de son coupé** : la source reçoit une sortie (Out, sur de nouveaux canaux) ; la cible reçoit une entrée (In,
+  sur les mêmes numéros de canaux). Dans une même instance d'Interstys, les canaux écrits dans Out ne sont pas relus par
+  In pendant le même bloc : les deux parties sont bien indépendantes. On rétablit le chemin, si on le veut, en dehors
+  d'Interstys, par le routage de REAPER, quand les parties sont dans deux instances (ci-dessous) ;
+- **une modulation coupée** : de même (les câbles d'Interstys sont des signaux audio), ou refusée dans une première
+  version ;
+- **ce qui ne se coupe pas** : le lien entre une ligne et ses writers ou ses readers, et celui d'un reader qui suit un
+  writer (ils partagent la mémoire de la ligne) ; une coupure qui laisserait les deux morceaux reliés par un autre
+  chemin est signalée (« still connected through Bus 3 ») et refusée.
+
+**Les Controls communs.** Un Control (Ctl 1 … 64) lu par des modules de plusieurs morceaux ne les relie pas, mais
+après la scission, le même curseur règle encore les deux. Un réglage global d'Interstys (dans le module Global, et
+la clé `splitctl share|copy` de Global) décide :
+
+- **share** (par défaut) : le Control reste commun ;
+- **copy** : chaque morceau, sauf le premier, reçoit une copie du Control sur une cellule libre (avec sa valeur, son
+  nom, ses liens MIDI recopiés), et ses modules la lisent à la place ; faute de cellule libre, le Control reste commun
+  et le journal le dit.
+
+Le même réglage s'applique à *Export the part* et au déplacement d'une partie dans une autre instance (où les
+Controls sont de toute façon recopiés).
+
+*Split* prend d'abord un instantané d'annulation, comme la consolidation ; le journal résume les liens coupés, les
+canaux attribués et les Controls recopiés.
+
+### Ce que l'on fait d'une partie
+
+- **la voir seule** dans le module Patch (une cellule : All, Its patch, ou une partie), ou toutes ensemble, chacune dans
+  sa bande et sur un fond de sa couleur, au lieu de converger vers un seul Out ;
+- **la doser, la couper ou l'isoler** : son volume ; Mute, Solo et Off d'une partie (tous ses modules), avec les
+  rôles Mute et Solo ;
+- **la consolider, en prendre des instantanés, en faire un méta** : *Make a meta…* sur une partie donne ses ports
+  `input` / `output` (ses In et Out) sans autre question. La partie est l'unité naturelle d'un méta ;
+- **l'exporter seule** (*Export the part*, comme *Export the patch*, avec ses ports, et les Controls et courbes qu'elle
+  utilise) pour la recharger ailleurs ;
+- **la déplacer dans une autre instance d'Interstys**, sur une autre piste (le projet « Plusieurs instances d'une
+  application », § 7.2) : REAPER calcule deux pistes sur deux cœurs, et une configuration trop lourde pour un cœur se répartit.
+  C'est sans doute le principal intérêt de la scission.
+
+### La conservation
+
+Les parties elles-mêmes ne sont pas sauvées : elles se recalculent. Leurs noms, leurs canaux et leurs volumes le
+sont, dans un
+enregistrement `prt1` (à la fin de @serialize) et dans les settings, où une partie est désignée par l'un de ses
+modules :
+
+```
+settings(data(
+    // la partie de l'effet 3 : In:0-1, Out:4-5
+    Part "Brume"  Effect 3  in 0 2  out 4 2  level -3
+    // la partie du reader 1, sans entrée, vers les mêmes sorties
+    Part "Grains" Reader 1  in none  out 4 2  level 0
+));
+```
+
+Les coupures n'ont pas besoin de clé : ce sont des sources et des sorties changées, écrites par les clés habituelles.
+
 ## Le méta d'Interstys
 
 ### Ce qu'il est
@@ -253,12 +368,15 @@ Variante plus légère, écartée : la MetaSurface d'Espaces piloterait Intersty
 2. **Les instantanés A … H** : prendre, rappeler (différentiel, avec glissé), comparer ; l'enregistrement `snp1` ; les
    clés `Snapshot` ; le menu Action du Patch.
 3. **La consolidation**, avec son instantané d'annulation et ses options.
-4. **`mSL_Meta`** extrait d'Espaces ; Espaces identique (tests Ex-30xx, essai des Meta-Edit / Meta-Set).
-5. **Les métas d'Interstys** : le format (`Meta … End`, les `param` à cibles, les `preset`), les instances, Meta-Edit et
+4. **Les parties** : leur calcul, leur liste, leurs canaux (In et Out), leur volume, la vue d'une partie et les bandes
+   colorées du module Patch, Mute / Solo / Off d'une partie, la clé `Part` et l'enregistrement `prt1` ; puis le mode
+   *Split* (les coupures, le réglage `splitctl` des Controls communs) et *Export the part* ; un test Ex-10xx.
+5. **`mSL_Meta`** extrait d'Espaces ; Espaces identique (tests Ex-30xx, essai des Meta-Edit / Meta-Set).
+6. **Les métas d'Interstys** : le format (`Meta … End`, les `param` à cibles, les `preset`), les instances, Meta-Edit et
    Meta-Set, l'export ; *Make a meta…* depuis le Patch (les instantanés deviennent paramètres et presets) ; les
    paramètres comme cibles des liens MIDI.
-6. **La MetaSurface de presets dans Interstys** : l'extraction du moteur, puis la cible « meta » comme dans Espaces.
-7. Le manuel d'Interstys, les tests, quelques recettes de la bibliothèque refaites en métas (avec leurs presets).
+7. **La MetaSurface de presets dans Interstys** : l'extraction du moteur, puis la cible « meta » comme dans Espaces.
+8. Le manuel d'Interstys, les tests, quelques recettes de la bibliothèque refaites en métas (avec leurs presets).
 
 Plus tard : les paramètres de méta comme entrées de modulation ; le Game Master (les paramètres des lecteurs).
 
@@ -274,3 +392,5 @@ Plus tard : les paramètres de méta comme entrées de modulation ; le Game Mast
   à terme ?
 - **Les paramètres proposés** : seulement ceux qui varient entre instantanés, ou toujours la liste complète des réglages
   du patch, ceux qui varient en tête et cochés ?
+- **Les parties** : deux parties peuvent écrire les mêmes canaux de sortie ; un réglage global décide si une scission
+  recopie les Controls communs ; chaque partie a un volume. **Décidé (5 décembre 2026).**
