@@ -20,6 +20,13 @@
                         French again) ; the mode does not change
         Up, Down    the last lines run (MCON_NH)
         Left, Right, Home, End, Backspace, Del : edit the line
+        Cmd+V       (2026-12-07 ; also over the module, and the first item of the menu) the text of the clipboard of the
+                    system, inserted at the cursor as one line (mcon_PasteText : the lines joined, the comments removed) ;
+                    read by CMGS-auxiliary.eel (1.8 : its command 32, aux_Clip ; a JSFX can not read the clipboard)
+        Cmd+C       (2026-12-07) the lines selected in the output (a clic on a line selects it, Shift + clic or a drag
+                    extends the selection, a clic beside the lines clears it) into the clipboard, without their prefix
+                    ("> ", "= ", "< ", "? "), one per line (CMGS-auxiliary.eel 1.8 : its command 33, aux_SetClip) ; also
+                    in the menu, with "Copy the lines shown"
     A right clic in the module (without Shift : Shift + right clic is the Studio menu) : the menu of the modes,
     Immediate / Incremental, the context, the columns, the threads, the help.
     (2026-11-25) The threads, in the same menu : "Lock the scripts" pauses every mSL thread of the application, but those
@@ -68,7 +75,7 @@
 
 //====== mSL CONSOLE : THE STATE, THE RUN OF A LINE ======
 MCON_NH = 32;               // the lines kept for Up / Down
-MCON_LMAX = 1000;           // the length of a line, at most
+MCON_LMAX = 4000;           // the length of a line, at most (2026-12-07 : 1000 -> 4000, the texts pasted)
 MCON_NX = 64;               // the names "ext" kept by the context, at most
 mcon_hist = make_array(MCON_NH);
 // (permanent strings of mSL_Strings ; mcon_hmax : those obtained, never the string 0 ; none if the array is missing)
@@ -102,6 +109,10 @@ mcon_ext = make_array(MCON_NX); // and the names declared "ext"
 mcon_extN = 0;
 mcon_prot = -1;             // (the host) the 2 entries of mm_usr_prot that keep mcon_ctxA, mcon_ctxO
 mcon_view = 0;              // the lines shown : 0 the own lines of the console (mcon_box), 1 the whole System Log
+mcon_pq = 0;                // (2026-12-07) the date of the request of the clipboard to CMGS-auxiliary.eel (0 : none)
+mcon_pkd = 0;               // its command : 32 read it (Paste), 33 write it (Copy)
+mcon_cpN = 0;               // (Copy) the lines sent
+mcon_lsel = 0;              // (2026-12-07) the selection of lines in the output (lsel_New, below the functions lsel_*)
 mcon_lang = 0;              // (2026-11-29, the user) the explanations of the errors : 0 French (CMGS-Erreurs.tsv), 1 English
                             // (CMGS-Erreurs-EN.tsv ; missing : the French one) ; the menu, or ? en, ? fr (not saved, as the columns)
 // (2026-11-19) a .mSL file dropped on the console : it runs and becomes its context (its tables of identifiers shared)
@@ -116,7 +127,7 @@ mcon_nm = make_array(MCON_NN); mcon_nf = make_array(MCON_NN);
 
 // (2026-11-19) The own lines of the console : what is typed, and everything its lines write in the System Log while
 // they are compiled and run (mSL_logTee, see mSL_log) ; a ring as SysLogBox, but its strings are permanent strings of
-// the pool (mcon_ring : their numbers, box[7] ; see mSL_logStr) : a series of files dropped meanwhile does not push
+// the pool (mcon_ring : their numbers, -box[7] ; see mSL_logStr) : a series of files dropped meanwhile does not push
 // them away. (A first version used 200 named strings made by a printf of the preprocessor : in the GamePlayer the ring
 // had only 2 strings, the lines vanished at once.)
 MCON_NL = 160;              // the lines kept, at most
@@ -135,7 +146,7 @@ mcon_okmem ? (
     mcon_box[2] = max(2, mcon_ringN);                      // their count
     mcon_box[3] = 0;                                    // the next one
     mcon_box[4] = 100; mcon_box[5] = 1; mcon_box[6] = 6;
-    mcon_box[7] = mcon_ring;                            // the numbers of the strings (see mSL_logStr)
+    mcon_box[7] = -mcon_ring;                           // the numbers of the strings (see mSL_logStr : negative, 2026-12-07)
     mcon_box[8] = 0;                                    // 1 : the ring was filled once
     mcon_box[9] = "conlog";
     (mcon_ringN < 2) ? (mcon_okmem = 0;);                  // (no strings in the pool)
@@ -337,6 +348,8 @@ local(n, i, k, d, c)
         mcon_Log("?   ? en, ? fr : les explications des erreurs et cette aide en anglais, en français (aussi dans le menu)");
         mcon_Log("?   Un fichier .mSL déposé ici s'exécute et devient le contexte : les lignes tapées partagent ses variables");
         mcon_Log("?   Haut, Bas : les dernières lignes ; Échap, ou un clic ailleurs : les touches reviennent au plug-in");
+        mcon_Log("?   Cmd+V (ou le menu) : colle le texte du presse-papiers dans la ligne, en une seule ligne, sans les commentaires");
+        mcon_Log("?   Clic sur une ligne de la sortie : la sélectionne ; Shift + clic, ou glisser : étend ; Cmd+C (ou le menu) : copie, sans les préfixes");
         mcon_Log("?   Clic droit : le menu (les modes, Immediate / Incremental, le contexte, les colonnes)");
         mcon_Log("?   Immediate : chaque ligne oublie ses variables ; Incremental : les variables (var, loc, ext) restent, jusqu'à Clear the context");
     ) :
@@ -350,6 +363,8 @@ local(n, i, k, d, c)
         mcon_Log("?   ? en, ? fr : the explanations of the errors and this help in English, in French (also in the menu)");
         mcon_Log("?   A .mSL file dropped here runs, and becomes the context : the lines typed share its variables");
         mcon_Log("?   Up, Down : the last lines ; Esc, or a clic elsewhere : the keys go back to the plugin");
+        mcon_Log("?   Cmd+V (or the menu) : pastes the text of the clipboard into the line, as one line, without the comments");
+        mcon_Log("?   Clic on a line of the output : selects it ; Shift + clic, or a drag : extends ; Cmd+C (or the menu) : copies, without the prefixes");
         mcon_Log("?   Right clic : the menu (the modes, Immediate / Incremental, the context, the columns)");
         mcon_Log("?   Immediate : each line forgets its variables ; Incremental : the variables (var, loc, ext) stay, until Clear the context");
     ) : (
@@ -759,6 +774,334 @@ local(n, c, c1, i)
     );
 );
 
+// (2026-12-07) Paste : the text of the clipboard, asked to CMGS-auxiliary.eel (its command 32, version 1.8), received
+// by mcon_PastePoll ; in the area infoBStarts of gmem (mSL_clip_lib : as the export of the System Log, sysout)
+// (what : "Paste" or "Copy", for the messages) 1 : CMGS-auxiliary.eel can take a request now
+function mcon_AuxOk(what)
+local(v)
+(
+    v = gmem[versionGMScript];
+    (mcon_pq > 0) ? 0 :
+    (v == 0) ? (sprintf(#mcon_t, "? %s : CMGS-auxiliary.eel is not running (it reaches the clipboard : see the manual, its installation)", what); mcon_Log(#mcon_t); 0) :
+    (v < 0x108) ? (sprintf(#mcon_t, "? %s : CMGS-auxiliary.eel is too old (1.8 at least reaches the clipboard : copy the new one into REAPER/Scripts)", what); mcon_Log(#mcon_t); 0) :
+    (gmem[dateCfrm] > gmem[dateDone]) ? (sprintf(#mcon_t, "? %s : CMGS-auxiliary.eel is busy, try again", what); mcon_Log(#mcon_t); 0) : 1;
+);
+
+// The request kd (32, 33) to CMGS-auxiliary.eel, par1 its parameter, the text at infoBStarts
+function mcon_AuxSend(kd, par1)
+(
+    gmem[cmndPar1] = par1; gmem[cmndPar2] = gmem[cmndPar3] = 0;
+    gmem[scptPar3] = infoBStarts;
+    // the command first, the dates last : the script (another thread) starts on the dates
+    gmem[cmndKode] = kd; mcon_pkd = kd;
+    mcon_pq = time_precise() + timeD;
+    gmem[dateRqst] = gmem[dateCfrm] = mcon_pq;
+);
+
+function mcon_PasteAsk()
+(
+    mcon_AuxOk("Paste") ? (
+        gmem[infoBStarts] = 0;
+        mcon_AuxSend(32, infoBSize);
+    );
+);
+
+// The box of the lines shown : the own lines of the console, or the whole System Log
+function mcon_LBox() ( (mcon_view || !mcon_okmem) ? SysLogBox : mcon_box; );
+
+/*
+    (2026-12-07) THE SELECTION OF WHOLE LINES in a ring of lines (a box of mSL_log : SysLogBox, UsrLogBox, the own lines of
+    the console), and their copy into the clipboard ; shared by the console (mcon_Lines) and the modules System Log
+    (show_SysLog of each application). The age of a line : 0 the newest one, 1 the one before... ; the ages of the lines
+    selected follow the new lines (box[3], the next line, has moved).
+        st = lsel_New()             a state (0 : no memory left ; then the functions do nothing)
+        st = lsel_For(box)          the state of the lines of box (the modules System Log : LSEL_NL boxes at most)
+        lsel_Begin(st, box, n)      before the lines are drawn, the current rect : their zone ; n : the ages possible.
+                                    The mouse : a clic on a line selects it, Shift + clic or a drag extends the
+                                    selection, a clic beside the lines clears it (not with Cmd or Alt)
+        lsel_Line(st, k)            in the rect of each line drawn, k its age : its rectangle kept (the clics of the next
+                                    frame), its background when selected (1 : drawn, the color of the text to set again)
+        lsel_CopySel(st)            Cmd+C : the lines selected into the clipboard, without their prefix ("> ", "= ", "< ",
+                                    "? "), one per line (CMGS-auxiliary.eel 1.8, its command 33 ; the answer : mcon_PastePoll)
+        lsel_CopyShown(st)          the lines drawn at the last frame
+        off = lsel_Scroll(st, off, n, top)  the scrollbar : a strip on the right of the current rect (taken from it, before
+                                    lsel_Begin) ; off : the age of the first line shown (the lines scrolled back), n : the
+                                    lines written, top : 1 the newest line at the top (System Log), 0 at the bottom (the
+                                    console) ; its thumb dragged, a clic in the strip : a page ; the new offset
+    The state : [0] the box, [1] [2] the ages selected (the first one clicked, the other end ; -1 : none), [3] a drag,
+    [4] box[3] seen, [5] the lines drawn, [6] box[3] when they were drawn, [7] [8] the lowest, the highest age drawn,
+    [9] the thumb of the scrollbar dragged, [10] where it was taken (from its top) ;
+    from LSEL_HD : the lines drawn, 5 words each (left, top, right, bottom in ui coordinates, age), LSEL_NV at most.
+*/
+LSEL_HD = 16; LSEL_NV = 256;
+
+function lsel_New()
+local(st)
+(
+    st = make_array(LSEL_HD + 5 * LSEL_NV);
+    (st > 0) ? (
+        memset(st, 0, LSEL_HD);
+        st[1] = st[2] = st[4] = st[6] = -1; st[7] = 0; st[8] = -1;
+    );
+    st;
+);
+
+// the color of the background of a line selected (rgb : the color of the text) : a light blue on a dark background, a
+// darker one on a light background (as the help of the console, mcon_Col)
+function lsel_Col(rgb)
+(
+    ((0.299 * ((rgb >> 16) & 255) + 0.587 * ((rgb >> 8) & 255) + 0.114 * (rgb & 255)) > 128) ? 0x87B5EB : 0x2A52BE;
+);
+
+function lsel_Begin(st, box, n)
+local(siz, d, a, i, v)
+(
+    (st > 0) ? (
+        siz = box[2];
+        (st[0] !== box) ? (st[0] = box; st[1] = st[2] = st[4] = st[6] = -1; st[3] = st[5] = 0;);
+        (box[3] !== st[4]) ? (
+            ((st[1] >= 0) && (st[4] >= 0)) ? (d = (box[3] - st[4] + siz) % siz; st[1] += d; st[2] += d;);
+            st[4] = box[3];
+        );
+        (min(st[1], st[2]) >= n) ? (st[1] = st[2] = -1;) : (st[1] >= 0) ? (st[1] = min(st[1], n - 1); st[2] = min(st[2], n - 1););
+        // the line under the mouse (the rectangles of the last frame : their ages older now by the lines written since)
+        a = -1; i = 0;
+        loop(st[5],
+            v = st + LSEL_HD + 5 * i;
+            ((uix_mouse_x >= v[0]) && (uix_mouse_x < v[2]) && (uix_mouse_y >= v[1]) && (uix_mouse_y < v[3])) ? (a = v[4];);
+            i += 1;
+        );
+        ((a >= 0) && (st[6] >= 0)) ? (a += (box[3] - st[6] + siz) % siz; (a >= n) ? (a = -1;););
+        (ui_mouse_down(1) && !(mouse_cap & 20)) ? (
+            (a < 0) ? (st[1] = st[2] = -1;) :
+            ((mouse_cap & 8) && (st[1] >= 0)) ? (st[2] = a;) : (st[1] = st[2] = a;);
+            st[3] = (a >= 0);
+            ui_GFXdoNow |= 4;
+        ) :
+        st[3] ? (
+            (mouse_cap & 1) ? (((a >= 0) && (a !== st[2])) ? (st[2] = a; ui_GFXdoNow |= 4;);) : (st[3] = 0;);
+        );
+        st[5] = 0; st[6] = box[3]; st[7] = 10^9; st[8] = -1;
+    );
+);
+
+function lsel_Line(st, k)
+local(v, r)
+(
+    r = 0;
+    (st > 0) ? (
+        (st[5] < LSEL_NV) ? (
+            v = st + LSEL_HD + 5 * st[5];
+            v[0] = ui_left(); v[1] = ui_top(); v[2] = ui_right(); v[3] = ui_bottom(); v[4] = k;
+            st[5] += 1;
+        );
+        st[7] = min(st[7], k); st[8] = max(st[8], k);
+        ((st[1] >= 0) && (k >= min(st[1], st[2])) && (k <= max(st[1], st[2]))) ? (
+            ui_pcolor(lsel_Col(ui_jcolor_text), 0.3);
+            gfx_rect(ui_left_retina(), ui_top_retina(), ui_width_retina(), ui_height_retina());
+            r = 1;
+        );
+    );
+    r;
+);
+
+function lsel_Scroll(st, off, n, top)
+local(w, sh, t, h, th, mx, y0, y, a, r, rs, inT, x)
+(
+    r = off;
+    (st > 0) ? (
+        w = 10;
+        ui_split_right(w);
+            sh = max(1, st[8] - st[7] + 1); // (the lines drawn at the last frame)
+            t = ui_top(); h = max(1, ui_height());
+            mx = max(0, n - sh);
+            (n > sh) ? (
+                th = min(h, max(12, h * sh / n));
+                // the top of the thumb for the offset r (the newest lines : at the top, or at the bottom)
+                a = min(r, mx) / max(1, mx);
+                y0 = top ? t + (h - th) * a : t + (h - th) * (1 - a);
+                inT = (uix_mouse_y >= y0) && (uix_mouse_y < y0 + th);
+                ui_mouse_down(1) ? (
+                    inT ? (st[9] = 1; st[10] = uix_mouse_y - y0;) : (
+                        // a page toward the clic (older lines : below the thumb at the top, above it at the bottom)
+                        a = top ? (uix_mouse_y > y0) : (uix_mouse_y < y0);
+                        r = max(0, min(mx, r + (a ? sh : -sh)));
+                    );
+                    ui_GFXdoNow |= 4;
+                ) :
+                st[9] ? (
+                    (mouse_cap & 1) ? (
+                        y = uix_mouse_y - st[10];
+                        a = max(0, min(1, (y - t) / max(1, h - th)));
+                        r = floor(0.5 + mx * (top ? a : 1 - a));
+                        ui_GFXdoNow |= 4;
+                    ) : (st[9] = 0;);
+                );
+                // the strip, the thumb
+                rs = uix_drawconfig_current[9];
+                x = floor((ui_left() + 2) * rs);
+                ui_pcolor(ui_jcolor_text, 0.10);
+                gfx_rect(x, floor(t * rs), max(1, floor((w - 4) * rs)), floor(h * rs));
+                a = min(r, mx) / max(1, mx);
+                y0 = top ? t + (h - th) * a : t + (h - th) * (1 - a);
+                ui_pcolor(ui_jcolor_text, (st[9] || (inT && ui_hover())) ? 0.6 : 0.35);
+                gfx_rect(x, floor(y0 * rs), max(1, floor((w - 4) * rs)), max(2, floor(th * rs)));
+            ) : (
+                st[9] = 0;
+            );
+        ui_pop();
+    );
+    r;
+);
+
+// The lines of box of the ages a1 ... a2 (the oldest one first), without their prefix, one per line, packed (6 characters
+// per word) at infoBStarts, then given to CMGS-auxiliary.eel (its command 33 : the clipboard)
+function lsel_CopyAges(box, a1, a2)
+local(siz, lo, k, ptr, j)
+(
+    (mcon_AuxOk("Copy")) ? (
+        siz = box[2];
+        lo = max(0, min(a1, a2)); k = max(a1, a2);
+        j = 0; mcon_cpN = 0;
+        gmem[infoBStarts] = 0;
+        while ((k >= lo) && (j < infoBSize - 8)) (
+            ptr = (box[3] + 16 * siz - 1 - k) % siz;
+            strcpy(#mcon_cpl, mSL_logStr(box, ptr));
+            ((strncmp(#mcon_cpl, "> ", 2) === 0) || (strncmp(#mcon_cpl, "= ", 2) === 0)
+                || (strncmp(#mcon_cpl, "< ", 2) === 0) || (strncmp(#mcon_cpl, "? ", 2) === 0)) ? (
+                strcpy_from(#mcon_cpw, #mcon_cpl, 2); strcpy(#mcon_cpl, #mcon_cpw);
+            );
+            // (a line feed after each line but the last one)
+            j = mSL_g6packStr(infoBStarts, #mcon_cpl, j, infoBSize, (k > lo) ? 1 : 0);
+            mcon_cpN += 1; k -= 1;
+        );
+        mcon_AuxSend(33, 0);
+    );
+);
+
+function lsel_CopySel(st)
+(
+    ((st > 0) && (st[1] >= 0)) ? lsel_CopyAges(st[0], st[1], st[2]) :
+        mcon_Log("? Copy : no line selected (a clic on a line selects it ; Shift + clic, or a drag, extends the selection)");
+);
+
+function lsel_CopyShown(st)
+(
+    ((st > 0) && (st[8] >= st[7])) ? lsel_CopyAges(st[0], st[7], st[8]) : mcon_Log("? Copy : no line shown");
+);
+
+// the states of the modules System Log, one per box shown (the GamePlayer : SysLogBox and UsrLogBox)
+LSEL_NL = 4;
+lsel_lst = make_array(LSEL_NL);
+(lsel_lst > 0) ? (lsel_i = 0; loop(LSEL_NL, lsel_lst[lsel_i] = lsel_New(); lsel_i += 1;););
+mcon_lsel = lsel_New();
+
+function lsel_For(box)
+local(i, r, st)
+(
+    r = 0;
+    (lsel_lst > 0) ? (
+        i = 0; while ((i < LSEL_NL) && !r) ( st = lsel_lst[i]; ((st > 0) && (st[0] === box)) ? (r = st;); i += 1; );
+        i = 0; while ((i < LSEL_NL) && !r) ( st = lsel_lst[i]; ((st > 0) && (st[0] === 0)) ? (r = st; st[0] = box;); i += 1; );
+    );
+    r;
+);
+
+// A line of the log only (not in the own lines of the console : mSL_logTee off for it)
+function mcon_LogQuiet(str)
+local(t)
+(
+    t = mSL_logTee; mSL_logTee = 0;
+    mSL_log(SysLogBox, str);
+    mSL_logTee = t;
+);
+
+// The text pasted (src) inserted at the cursor of the line, as ONE line : the line feeds, the tabs and the other control
+// characters become spaces, several spaces one space, the comments ( // ... until the end of its line, / * ... * / ) are
+// removed ; the strings "..." and the constants '...' stay as they are (a line feed ends them, as for the compiler)
+function mcon_PasteText(src)
+local(n, i, c, c1, q, sp, nl, j, k)
+(
+    n = strlen(src); i = 0; q = 0; sp = 0; nl = 0; j = 0;
+    strcpy(#mcon_pw, "");
+    while (i < n) (
+        c = str_getchar(src, i, 'cu');
+        c1 = (i + 1 < n) ? str_getchar(src, i + 1, 'cu') : 0;
+        (c === 10) ? (nl = 1;);
+        q ? (
+            (c < 32) ? (q = 0; sp = 1;) : (
+                str_setchar(#mcon_pw, -0.25, c, 'cu');
+                ((c === 92) && (c1 >= 32)) ? (str_setchar(#mcon_pw, -0.25, c1, 'cu'); i += 1;) :
+                (c === q) ? (q = 0;);
+            );
+        ) :
+        ((c === '/') && (c1 === '/')) ? (
+            while ((i + 1 < n) && (str_getchar(src, i + 1, 'cu') !== 10)) (i += 1;);
+            sp = 1;
+        ) :
+        ((c === '/') && (c1 === '*')) ? (
+            i += 2;
+            while ((i + 1 < n) && !((str_getchar(src, i, 'cu') === '*') && (str_getchar(src, i + 1, 'cu') === '/'))) (
+                (str_getchar(src, i, 'cu') === 10) ? (nl = 1;);
+                i += 1;
+            );
+            i += 1; sp = 1;
+        ) :
+        ((c <= 32) || (c === 127)) ? (sp = 1;) : (
+            (strlen(#mcon_pw) > 0) ? (
+                nl ? (j += 1;);
+                sp ? str_setchar(#mcon_pw, -0.25, ' ', 'cu');
+            );
+            sp = nl = 0;
+            str_setchar(#mcon_pw, -0.25, c, 'cu');
+            ((c === 34) || (c === 39)) ? (q = c;);
+        );
+        i += 1;
+    );
+    k = strlen(#mcon_pw);
+    (k === 0) ? mcon_Log("? Paste : nothing to paste (only spaces or comments)") :
+    (strlen(#mcon_line) + k > MCON_LMAX) ? (
+        sprintf(#mcon_t, "? Paste : too long (%d characters ; the line holds %d at most)", k, MCON_LMAX); mcon_Log(#mcon_t);
+    ) : (
+        strcpy_substr(#mcon_w, #mcon_line, 0, mcon_cur); strcat(#mcon_w, #mcon_pw);
+        strcpy_from(#mcon_w2, #mcon_line, mcon_cur); strcat(#mcon_w, #mcon_w2);
+        strcpy(#mcon_line, #mcon_w);
+        mcon_cur += k; mcon_foc = 1;
+        (j > 0) ? (sprintf(#mcon_t, "? Paste : %d lines joined into one (%d characters, without the comments)", j + 1, k); mcon_Log(#mcon_t););
+    );
+);
+
+// Each frame : the answer of CMGS-auxiliary.eel (its dates, as xpt_Poll in mSL_Export) ; gmem[rtrnVal1] : the length of
+// the text, -1 : the clipboard not read
+function mcon_PastePoll()
+local(n)
+(
+    (mcon_pq > 0) ? (
+        (gmem[dateDone] > mcon_pq) ? (
+            mcon_pq = 0;
+            n = gmem[rtrnVal1];
+            (mcon_pkd === 33) ? (
+                // (the user : the count of the lines in the System Log only)
+                (n > 0) ? (sprintf(#mcon_t, "Copy : %d line%s in the clipboard", mcon_cpN, (mcon_cpN > 1) ? "s" : ""); mcon_LogQuiet(#mcon_t);) :
+                    mcon_Log("? Copy : the clipboard could not be written");
+            ) :
+            (n < 0) ? mcon_Log("? Paste : the clipboard could not be read") :
+            (n === 0) ? mcon_Log("? Paste : the clipboard holds no text") : (
+                mSL_g6unpackArray(#mcon_clip, infoBStarts, 0);
+                (strlen(#mcon_clip) < n) ? (
+                    sprintf(#mcon_t, "? Paste : too long (%d characters in the clipboard)", n); mcon_Log(#mcon_t);
+                ) : mcon_PasteText(#mcon_clip);
+            );
+            ui_GFXdoNow |= 4;
+        ) :
+        (time_precise() + timeD > mcon_pq + 5) ? (
+            mcon_pq = 0;
+            sprintf(#mcon_t, "? %s : no answer from CMGS-auxiliary.eel (is it running ?)", (mcon_pkd === 33) ? "Copy" : "Paste");
+            mcon_Log(#mcon_t);
+        );
+    );
+);
+
 // A key typed in the line (it has the keyboard)
 function mcon_Key(c)
 local(n)
@@ -806,6 +1149,8 @@ local(n)
         );
     ) :
     (c === 13) ? mcon_Run() :
+    (c === 22) ? mcon_PasteAsk() : // (2026-12-07) Cmd+V (Ctrl+V)
+    (c === 3) ? lsel_CopySel(mcon_lsel) :   // (2026-12-07) Cmd+C : the lines selected in the output
     (c === 27) ? (mcon_foc = 0; GM_ktext = 0;);
 );
 
@@ -939,9 +1284,13 @@ function mcon_LineCol(s, rgb)
 function mcon_Lines()
 local(box, siz, n, k, ptr, h, flg, c, cw, gap, rgb, x)
 (
-    box = (mcon_view || !mcon_okmem) ? SysLogBox : mcon_box; siz = box[2];
+    box = mcon_LBox(); siz = box[2];
     n = box[8] ? siz - 1 : box[3]; // the lines written (box[3] : the next one)
     (box[3] !== mcon_lseen) ? (mcon_lseen = box[3]; ui_GFXdoNow |= 4;);
+    // (2026-12-07) the scrollbar on the right (lsel_Scroll : its thumb dragged, a clic in the strip : a page), then the
+    // selection of lines (a clic, Shift + clic, a drag : see lsel_Begin)
+    mcon_scr = lsel_Scroll(mcon_lsel, mcon_scr, n, 0);
+    lsel_Begin(mcon_lsel, box, n);
     // the wheel : back in the log
     (ui_hover() && (uix_scroll_y != 0)) ? (
         mcon_scr = max(0, min(n - 1, mcon_scr + ((uix_scroll_y > 0) ? 3 : -3)));
@@ -964,6 +1313,7 @@ local(box, siz, n, k, ptr, h, flg, c, cw, gap, rgb, x)
                 h = ui_wraptext_height(#mcon_t) + 2;
                 (ui_height() >= h) ? (
                     ui_split_bottom(h);
+                        lsel_Line(mcon_lsel, k); // (2026-12-07) its rectangle, its background when selected
                         ui_align(0, 0.5);
                         mcon_LineCol(#mcon_t, rgb);
                         ui_wraptext(#mcon_t);
@@ -992,7 +1342,15 @@ function mcon_Menu()
 local(m, n, nl, np, al, nt, e, i, k)
 (
     n = mcon_CtxCount();
-    strcpy(#mcon_mnu, (mcon_mode === 0) ? "!" : ""); strcat(#mcon_mnu, "mSL with traces  ( > )|");
+    // (2026-12-07) 1 : Paste, 2 : Copy the lines selected, 3 : Copy the lines shown ; then the others, numbered from 1 (m - 3)
+    strcpy(#mcon_mnu, "Paste the clipboard into the line  (Cmd+V)|");
+    e = mcon_lsel; // (the selection : lsel_*)
+    al = (e > 0) && (e[1] >= 0);
+    strcat(#mcon_mnu, al ? "" : "#");
+    i = al ? abs(e[2] - e[1]) + 1 : 0;
+    strcat(#mcon_mnu, al ? sprintf(#mcon_mnw, "Copy the %d line%s selected  (Cmd+C)|", i, (i > 1) ? "s" : "") : "Copy the lines selected  (Cmd+C)|");
+    strcat(#mcon_mnu, ((e > 0) && (e[8] >= e[7])) ? "" : "#"); strcat(#mcon_mnu, "Copy the lines shown||");
+    strcat(#mcon_mnu, (mcon_mode === 0) ? "!" : ""); strcat(#mcon_mnu, "mSL with traces  ( > )|");
     strcat(#mcon_mnu, (mcon_mode === 1) ? "!" : ""); strcat(#mcon_mnu, "mSL, silent  ( . )|");
     strcat(#mcon_mnu, (mcon_mode === 2) ? "!" : ""); strcat(#mcon_mnu, "Settings  ( < )||");
     strcat(#mcon_mnu, mcon_inc ? "" : "!"); strcat(#mcon_mnu, "Immediate : each line forgets its variables|");
@@ -1004,7 +1362,7 @@ local(m, n, nl, np, al, nt, e, i, k)
     strcat(#mcon_mnu, (mcon_cols === 3) ? "!3|" : "3|");
     strcat(#mcon_mnu, (mcon_cols === 4) ? "<!4||" : "<4||");
     strcat(#mcon_mnu, mcon_view ? "!" : ""); strcat(#mcon_mnu, "Show the whole System Log (else : the console only)||");
-    // (2026-11-25) the threads : 12 Lock, 13 Resume all, the sub-menu of the threads to connect (14 ... 14 + max(1, nt) - 1),
+    // (2026-11-25) the threads (numbers without Paste and Copy : m - 3) : 12 Lock, 13 Resume all, the sub-menu of the threads to connect (14 ... 14 + max(1, nt) - 1),
     // then k Disconnect, k + 1 Resume the connected thread, k + 2 Pause it ; k + 3 Help
     nl = mcon_LockableN(); np = mcon_PausedN(); al = mcon_ConnAlive();
     strcat(#mcon_mnu, (nl > 0) ? "" : "#");
@@ -1034,12 +1392,16 @@ local(m, n, nl, np, al, nt, e, i, k)
     gfx_x = mouse_x; gfx_y = mouse_y;
     m = gfx_showmenu(#mcon_mnu);
     uix_menu_end(m > 0); // (see ui-lib : the clic that closed the menu is not seen by the controls)
+    (m === 1) ? (mcon_foc = 1; mcon_PasteAsk();) :
+    (m === 2) ? lsel_CopySel(mcon_lsel) :
+    (m === 3) ? lsel_CopyShown(mcon_lsel);
+    m -= 3;
     ((m >= 1) && (m <= 3)) ? (mcon_mode = m - 1;) :
     (m === 4) ? (mcon_inc = 0;) :
     (m === 5) ? (mcon_inc = 1;) :
     (m === 6) ? (mcon_CtxClear(); mcon_Log("? The context of the console is cleared");) :
     ((m >= 7) && (m <= 10)) ? (mcon_cols = m - 6;) :
-    (m === 11) ? (mcon_view = !mcon_view; mcon_scr = 0; mcon_lseen = -1;) :
+    (m === 11) ? (mcon_view = !mcon_view; mcon_scr = 0; mcon_lseen = -1;) : // (the selection : cleared by lsel_Begin, another box)
     (m === 12) ? mcon_LockAll() :
     (m === 13) ? mcon_ResumeAll() :
     ((m >= 14) && (m < 14 + nt)) ? mcon_Connect(mcon_mT[m - 14]) :
@@ -1069,8 +1431,11 @@ local(hneed, hmin, zzmi, hi, n)
             mcon_visT = time_precise();
             (zzmi && !mcon_foc) ? (
                 (GM_key_take('+') || GM_key_take('=')) ? (ui_jheight_set(blockId, min(1200, max(hmin, hneed) + 40)); ui_GFXdoNow |= 4;) :
-                GM_key_take('-') ? (ui_jheight_set(blockId, max(hmin, hneed - 40)); ui_GFXdoNow |= 4;);
+                GM_key_take('-') ? (ui_jheight_set(blockId, max(hmin, hneed - 40)); ui_GFXdoNow |= 4;) :
+                GM_key_take(22) ? (mcon_foc = 1; mcon_PasteAsk();) : // (2026-12-07) Cmd+V : Paste
+                GM_key_take(3) ? lsel_CopySel(mcon_lsel); // (2026-12-07) Cmd+C : Copy the lines selected
             );
+            mcon_PastePoll();
             // a right clic (Shift + right clic : the Studio menu)
             (ui_click(2) && !(mouse_cap & 8)) ? mcon_Menu();
             (zzmi || mcon_foc) ? (

@@ -23,7 +23,8 @@
 
 wArea = 0x100; // an array to keep infos.
 
-versionGMS=0x000107; // 1.6 : command 30 : a name with a folder ("Data/Toto.mSL"), a long text ; 1.7 (2026-11-25) : the automatic tests (REAPER/CMGS-run.txt)
+versionGMS=0x000108; // 1.6 : command 30 : a name with a folder ("Data/Toto.mSL"), a long text ; 1.7 (2026-11-25) : the automatic tests (REAPER/CMGS-run.txt) ;
+                     // 1.8 (2026-12-07) : commands 32 and 33, the clipboard read and written (the mSL Console : Paste, Copy)
 
 
 <? include("mSL_gmem_map.jsfx-inc"); ?>
@@ -149,6 +150,83 @@ ShowConsoleMsg("***STRING TEST END***\n");
 
 //======================================================>
 /*
+    (2026-12-07, 1.8) The text of the clipboard of the system, in str : a JSFX can not read it (the mSL Console : its
+    Paste, the command 32). ExecProcess (REAPER, no extension needed) : pbpaste on macOS (in UTF-8), Get-Clipboard of
+    PowerShell on Windows, xclip on Linux. Its length ; -1 : not read (the command failed, or was not found).
+*/
+function aux_Clip(str) local(n, i, c, r)
+(
+    strcpy(str, "");
+    GetOS(#aux_os);
+    (strncmp(#aux_os, "Win", 3) === 0) ? (
+        strcpy(#aux_cmd, "powershell.exe -NoProfile -NonInteractive -Command Get-Clipboard -Raw");
+    ) : ((strncmp(#aux_os, "OSX", 3) === 0) || (strncmp(#aux_os, "macOS", 5) === 0)) ? (
+        strcpy(#aux_cmd, "/usr/bin/env LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 /usr/bin/pbpaste");
+    ) : (
+        strcpy(#aux_cmd, "xclip -o -selection clipboard");
+    );
+    // its answer : the return code of the command, a line feed, then what it wrote
+    r = -1;
+    strcpy(#aux_out, "");
+    ExecProcess(#aux_out, #aux_cmd, 5000);
+    ((n = strlen(#aux_out)) > 0) ? (
+        i = 0;
+        while ((i < n) && ((c = str_getchar(#aux_out, i, 'cu')) !== '\n')) (i += 1;);
+        (i < n) ? (
+            strcpy_substr(#aux_rc, #aux_out, 0, i);
+            (match("%d", #aux_rc, r) && (r === 0)) ? (
+                strcpy_from(str, #aux_out, i + 1);
+                r = strlen(str);
+            ) : (r = -1);
+        );
+    );
+    (gmem[scptTrcs] & 2) ? (sprintf(#st, "Clipboard (%s) : %d\n", #aux_cmd, r); ShowConsoleMsg(#st);); // trace
+    r;
+);
+
+/*
+    (2026-12-07, 1.8) The text packed at gmem[add] (6 characters per word, as the command 30) put into the clipboard of the
+    system (the mSL Console : Copy, the command 33). Written in a file, then : pbcopy on macOS (a small shell script : no
+    quotes in the command line of ExecProcess), Set-Clipboard of PowerShell on Windows, xclip on Linux. 1 done ; -1 not.
+*/
+function aux_SetClip(add) local(fp, ptin, rpt, r, win, mac)
+(
+    r = -1;
+    GetOS(#aux_os);
+    win = (strncmp(#aux_os, "Win", 3) === 0);
+    mac = (strncmp(#aux_os, "OSX", 3) === 0) || (strncmp(#aux_os, "macOS", 5) === 0);
+    win ? (GetResourcePath(#aux_f); strcat(#aux_f, "\\CMGS-clipboard.txt");) : strcpy(#aux_f, "/tmp/CMGS-clipboard.txt");
+    fp = fopen(#aux_f, "w");
+    (fp > 0) ? (
+        ptin = 0; rpt = (gmem[add] != 0);
+        while (rpt) (
+            ptin = g6chunk(#aux_ch, add, ptin);
+            fwrite(fp, #aux_ch, 0);
+            rpt = (gmem[add + ptin] != 0);
+        );
+        fclose(fp);
+        win ? (
+            sprintf(#aux_cmd, "powershell.exe -NoProfile -NonInteractive -Command Set-Clipboard -Value (Get-Content -Raw -Encoding UTF8 -LiteralPath '%s')", #aux_f);
+        ) : (
+            fp = fopen("/tmp/CMGS-clipboard.sh", "w");
+            (fp > 0) ? (
+                fwrite(fp, mac ? "LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 /usr/bin/pbcopy < /tmp/CMGS-clipboard.txt\n" :
+                    "xclip -selection clipboard -i < /tmp/CMGS-clipboard.txt\n", 0);
+                fclose(fp);
+            );
+            strcpy(#aux_cmd, "/bin/sh /tmp/CMGS-clipboard.sh");
+        );
+        strcpy(#aux_out, "");
+        ExecProcess(#aux_out, #aux_cmd, 5000);
+        // (its answer : the return code of the command, a line feed, what it wrote)
+        r = (strncmp(#aux_out, "0\n", 2) === 0) ? 1 : -1;
+    );
+    (gmem[scptTrcs] & 2) ? (sprintf(#st, "Clipboard set (%s) : %d\n", #aux_cmd, r); ShowConsoleMsg(#st);); // trace
+    r;
+);
+
+//======================================================>
+/*
     (2026-11-25) The automatic tests : the instructions of REAPER/CMGS-run.txt (REAPER : its resource folder ; see
     CMGS-aux/tools/autotest/README.md), read once, at the start of the script (started by Scripts/__startup.lua at the start
     of REAPER). The file is copied at once as CMGS-run-<date UTC>.txt, then emptied (a new start of REAPER does not run it
@@ -162,6 +240,10 @@ ShowConsoleMsg("***STRING TEST END***\n");
                                at most s seconds
         log App                App exports its system log (as the key p) : "log <the file>" in the results
         save                   save the project (the shell works on a copy of the project)
+        clip                   (2026-12-07) the text of the clipboard (aux_Clip), in the results : "clip n : text" (its
+                               length, its first 200 characters, a line feed as |)
+        clipset                (2026-12-07) a text of test put into the clipboard (aux_SetClip, through rmtStr) :
+                               "CMGS clipboard test : copie, été" and "line 2" (2 lines) ; "clipset : ok" or "failed"
         quit                   save the project, then quit REAPER
         end                    the end (REAPER stays open)
     The results, REAPER/CMGS-run-result.txt : one line per instruction ("ok", "timeout", "no answer"...), "log <file>" for
@@ -288,13 +370,24 @@ function drv_Step()
             (strcmp(#drv_W1, "save") === 0) ? (
                 Main_SaveProject(0, 0); drv_Res("save : ok");
             ) :
+            (strcmp(#drv_W1, "clip") === 0) ? (
+                drv_N = aux_Clip(#drv_Clip);
+                strcpy_substr(#drv_W3, #drv_Clip, 0, 200);
+                drv_i = 0; loop(strlen(#drv_W3), (str_getchar(#drv_W3, drv_i, 'cu') === '\n') ? str_setchar(#drv_W3, drv_i, '|', 'cu'); drv_i += 1;);
+                sprintf(#drv_C, "clip %d : %s", drv_N, #drv_W3); drv_Res(#drv_C);
+            ) :
+            (strcmp(#drv_W1, "clipset") === 0) ? (
+                mSL_g6packStr(rmtStr, "CMGS clipboard test : copie, été\nline 2", 0, 64, 0);
+                drv_Res((aux_SetClip(rmtStr) > 0) ? "clipset : ok" : "clipset : failed");
+                gmem[rmtStr] = 0;
+            ) :
             (strcmp(#drv_W1, "quit") === 0) ? (
                 drv_Done();
                 Main_SaveProject(0, 0);
                 Main_OnCommand(40004, 0); // File: Quit REAPER
             ) :
             (strcmp(#drv_W1, "end") === 0) ? drv_Done() : (
-                sprintf(#drv_C, "%s : unknown instruction (wait, run, idle, log, save, quit, end)", #drv_L); drv_Res(#drv_C);
+                sprintf(#drv_C, "%s : unknown instruction (wait, run, idle, log, save, clip, clipset, quit, end)", #drv_L); drv_Res(#drv_C);
             );
         );
     ) :
@@ -561,11 +654,21 @@ function doWork()
             //===31===//
         );););););):((Cmd<48)?((Cmd<40)?((Cmd<36)?((Cmd<34)?((Cmd<33)?(
             //===32===//
-            Err=32;
+            // (2026-12-07) the text of the clipboard (aux_Clip), packed (6 characters per word, mSL_g6packStr) from
+            // gmem[scptPar3], at most Par1 words (the last one 0) ; gmem[rtrnVal1] : its length (it may be longer than the
+            // part written), -1 : the clipboard could not be read
+            gmem[rtrnVal1] = n = aux_Clip(#aux_ctext);
+            add = gmem[scptPar3];
+            (add > 0) ? (
+                gmem[add] = 0;
+                ((n > 0) && (Par1 > 4)) ? mSL_g6packStr(add, #aux_ctext, 0, Par1, 0);
+            );
             //===32===//
         ):(
             //===33===//
-            Err=33;
+            // (2026-12-07) the text packed from gmem[scptPar3] (6 characters per word) put into the clipboard
+            // (aux_SetClip) ; gmem[rtrnVal1] : 1 done, -1 not
+            gmem[rtrnVal1] = aux_SetClip(gmem[scptPar3]);
             //===33===//
         );):((Cmd<35)?(
             //===34===//

@@ -1,0 +1,1330 @@
+/*
+    Espaces-Listener.jsfx-inc  (2026-12-05)
+
+    The listening points of Espaces (CMGS-Internals, chapter "Le point d'écoute d'Espaces (projet)") : the speakers are
+    heard from a point of the room, as virtual sources ; step 1 : the engine, the stereo output (two microphones), the
+    modules "Listener A" ... "D", the room, the record 'lsn1'.
+
+    The engine : each output of Espaces (after the reverbs and the modules Limiter : what the speakers really play) is
+    written into a delay line of its own (lsn_lines : 128 lines of LSN_LMAX samples, the length used lsn_L, a power of 2
+    from the diagonal of the room) ; the receivers of a listener read them, each at its delay (Hermite, 4 points). For a
+    receiver point j and a speaker i : a delay (the distance / 343 m/s ; "Aligned" : none) and, for each channel the point
+    feeds, a gain (1 / max(distance, the minimal distance), or 1 ; times the directivity a + (1 - a) cos(angle) of the
+    microphone).
+    The points of the stereo output : two spaced microphones (AB, ORTF, NOS) are two points (each one feeds its channel) ;
+    coincident microphones (XY, Blumlein, a spacing of 0) are one point that feeds both channels ; MS (a cardioid forward,
+    a figure 8 toward the left, decoded L = M + w S, R = M - w S) is one point too (2026-12-07 : the width w for every pair,
+    L = l (1 + w) / 2 + r (1 - w) / 2, R = l (1 - w) / 2 + r (1 + w) / 2 : two spaced points feed both channels) ; Mono (2026-12-07, the user) : one
+    microphone, forward, the same signal on both channels.
+    The axes are those of Espaces : x right, y front (the stage), z up ; a listener without orientation looks toward +y ;
+    its yaw turns it toward the left (as the yaw of the spatial projectors), its pitch toward the top. The positions are in
+    metres, in the room [0, W] x [0, D] x [0, H] (its size : hppos size, hp_Geo 3 ... 5 ; none : a cube of 10 m, the cell
+    Room in alert) ; the speakers, brought into the cube [-1, 1] by hp_Cube, are brought back to the room.
+
+    The threads : @gfx (lsn_Gfx, at each run, even when the window is closed) scans the speakers (their channels, their
+    positions in metres, the length of the lines : lsn_gS, published by lsn_gP) and stages the settings of each listener
+    that changed (lsn_stg, lsn_pend ; the first channel "Auto" resolved there) ; @block (lsn_Block) puts them in place
+    (lsn_gR, lsn_inu), computes the targets (lsn_Targets : delays, gains) and the ramps that lead to them (about 30 ms :
+    a move is heard with its natural Doppler) ; @sample (lsn_Sample, after the modules Limiter) writes the lines and the
+    channels of the listeners : "Replace" silences the speakers (outputs of Espaces) first, "Add" keeps them ; the channels
+    beyond the outputs of Espaces (but in the track) are written by lsn_Beyond, after the outputs.
+
+    The modules "Listener A" ... "D" (show_Listener_Pad) : a pad (the output, the channels, the mode, the level, Mute, the
+    delays, the law of distance, Action ; the pair of microphones, the room, Place), a line of state, then the settings
+    (sliders or dials). Saved with the project : record 'lsn1', the last one (lsn_Serialize).
+
+    Included after Espaces-Reverb (rvb_Menu, sx_Nth). Prefix lsn_ (functions, arrays), LSN_ (constants).
+*/
+
+LSN_N = 4;              // listeners (the modules "Listener A" ... "D")
+LSN_S = 40;             // words of the settings of a listener
+// the settings (lsn_ed, saved) : the output (0 Off, 1 Stereo), the first channel (0 Auto, else 1 ...), the mode (0 Replace,
+// 1 Add), the level (dB), Mute ; the position (m), the orientation (degrees) ; the pair of microphones (LSN_PrList), their
+// spacing (m), their angle (+- degrees), their directivity (1 omni ... 0 figure 8), the width of MS ; the delays (0 Real, 1
+// Aligned), the law of distance (0 1/d, 1 none), the minimal distance (m) ; the position set (0 : at the next start, the
+// centre of the room)
+LSN_Out = 0; LSN_Ch = 1; LSN_Md = 2; LSN_Lvl = 3; LSN_Mute = 4;
+LSN_X = 5; LSN_Y = 6; LSN_Z = 7; LSN_Yaw = 8; LSN_Pit = 9; LSN_Rol = 10;
+LSN_Pair = 11; LSN_Sp = 12; LSN_Ang = 13; LSN_Dir = 14; LSN_Wd = 15;
+LSN_Dly = 16; LSN_Law = 17; LSN_MinD = 18; LSN_Set = 19;
+// (2026-12-07, the user) its limits : 0 the room ; 1, 2, 3 the room and 1, 2, 4 rooms beyond each wall (lsn_ExtF,
+// lsn_Keep : far positions, strong Doppler effects)
+LSN_Ext = 20;
+function lsn_ExtF(v) ( v = 0|v; (v <= 0) ? 0 : (v === 1) ? 1 : (v === 2) ? 2 : 4; );
+// (the copies staged and in use only) the first channel resolved (0 ...), the channels, 1 when the listener runs (its
+// channels in the track, speakers heard)
+LSN_C0 = 32; LSN_G = 33; LSN_Run = 34;
+LSN_OutN = 2;           // the outputs (Off, Stereo ; later Binaural, Ambisonic, Binaural HRTF)
+LSN_PRN = 7;            // the pairs (2026-12-07 : Mono)
+LSN_PM = 2;             // receiver points per listener at most
+LSN_GM = 2;             // channels fed by a point at most (step 3, the ambisonic : more)
+LSN_C = 343;            // the speed of sound (m/s)
+LSN_DbMin = -60; LSN_DbMax = 24;
+LSN_RT = 0.03;          // the ramps toward the targets (s)
+LSN_GW = 8 + 4 * 128;   // the speakers (lsn_gS, lsn_gR) : 0 their count, 1 the length of the lines, 2 3 4 the room (m), 5 its
+                        // size known, 6 the speakers without position on an output ; then 4 words each from 8 : the channel
+                        // (0 ...), x y z (m)
+LSN_PSIZ = 16;          // the pad : 2 lines of 8
+LSN_SLN = 12;           // the settings shown as sliders
+
+lsn_ed = make_array(LSN_N * LSN_S);     // the settings (@gfx)
+lsn_stg = make_array(LSN_N * LSN_S);    // staged for @block
+lsn_inu = make_array(LSN_N * LSN_S);    // in use (@block, @sample)
+lsn_tmp = make_array(LSN_S);
+lsn_pend = make_array(LSN_N);           // 1 : settings staged
+lsn_rc = make_array(LSN_N);             // (@block) the targets to compute again
+lsn_act = make_array(LSN_N);            // (@block) the listener runs
+lsn_actL = make_array(LSN_N);           // (@gfx) the state logged (see lsn_Gfx)
+// (2026-12-07, the user) the ring of the listening positions : shared by the listeners, saved with the project (lsn1) ;
+// LSN_RINGW words each : the words LSN_X ... LSN_Wd of a listener (position, orientation, microphones), its limits, the
+// listener noted ; the newest first ; lsn_rgCur the position recalled last (-1 : none)
+LSN_RINGN = 16; LSN_RINGW = 16;
+lsn_rgArr = make_array(LSN_RINGN * LSN_RINGW);
+lsn_rgCnt = 0; lsn_rgCur = -1;
+lsn_ringRq = 0;                         // (a view Space : 1 note, 2 the next one, 3 the previous one, 4 remove ; 5, 6 the
+                                        // next, the previous pair of microphones)
+lsn_gExt = 0;                           // (@gfx, lsn_Scan) the rooms beyond the walls a listener may reach : longer lines
+lsn_sigL = make_array(LSN_N);           // (@gfx) the output, pair, mode, channels logged (a running listener)
+lsn_gS = make_array(LSN_GW);            // the speakers, staged (@gfx)
+lsn_gR = make_array(LSN_GW);            // in use
+lsn_gP = 0;                             // 1 : the speakers staged
+lsn_gHP = -1; lsn_gSeq = -1; lsn_gOut = -1; lsn_gSr = -1; // (@gfx) what the speakers staged depend on
+lsn_np = make_array(LSN_N);             // the receiver points of each listener
+lsn_pg0 = make_array(LSN_N * LSN_PM);   // a point : its first channel (in the channels of the listener), its count
+lsn_pgn = make_array(LSN_N * LSN_PM);
+lsn_dt = make_array(LSN_N * LSN_PM * 128);  // the delays (samples) : the targets, the current values, their increments
+lsn_dc = make_array(LSN_N * LSN_PM * 128);
+lsn_di = make_array(LSN_N * LSN_PM * 128);
+lsn_gt = make_array(LSN_N * LSN_PM * 128 * LSN_GM);  // the gains (a point, a speaker, a channel)
+lsn_gc = make_array(LSN_N * LSN_PM * 128 * LSN_GM);
+lsn_gi = make_array(LSN_N * LSN_PM * 128 * LSN_GM);
+lsn_rmp = make_array(LSN_N);            // (@block -> @sample) the ramps run
+lsn_lt = make_array(LSN_N);             // the level (linear) : the target, the current value
+lsn_lc = make_array(LSN_N);
+lsn_ych = make_array(128);                // the channels of a listener (@sample)
+lsn_obuf = make_array(128);              // the channels of all the listeners
+lsn_pk = make_array(LSN_N);             // (@sample) the peak of each listener ; (@gfx) shown, decreasing
+lsn_pkS = make_array(LSN_N);
+lsn_tA = make_array(LSN_N);             // (@sample) the seconds of computation in the current block
+lsn_cpu = make_array(LSN_N);            // (@block) the share of the real time (the mean)
+lsn_blD = 0; lsn_blT = 0;
+lsn_chg = make_array(LSN_N);            // (@gfx) the settings changed (staged at once)
+lsn_err = make_array(LSN_N);            // (@gfx) 1 : its channels beyond the track
+lsn_v = make_array(3);                  // a vector turned (lsn_Rot)
+lsn_axg = make_array(9);                 // (@gfx) the axes of a listener drawn (lsn_Draw)
+lsn_gv = make_array(3);
+lsn_rm = make_array(9);                // (@block) the rotation of the listener : its right, front, up axes in the room
+lsn_pp = make_array(3 * LSN_PM);        // the receiver points (m)
+lsn_ax = make_array(3 * 4);             // the axes of the microphones : left, right (MS : mid, side)
+lsn_hdr = make_array(4);
+lsn_any = 0;                            // (@block) a listener runs
+lsn_rep = 0;                            // (@block) a listener runs in mode Replace
+lsn_top = 0;                            // (@block) the last channel written by the listeners + 1
+lsn_wp = 0;                             // (@sample) the position of the writes
+lsn_L = 0; lsn_msk = 0;                 // (@block) the length of the lines, its mask
+lsn_rtOwn = 0; lsn_rtK = 0;             // (@gfx) the prompt of the room open, for the listener k
+lsn_slI = make_array(LSN_SLN); lsn_slLo = make_array(LSN_SLN); lsn_slHi = make_array(LSN_SLN);
+lsn_slDf = make_array(LSN_SLN); lsn_slRn = make_array(LSN_SLN);
+
+// The lines : 128 of LSN_LMAX samples (2026-12-07 : 65536, 1.37 s at 48 kHz, a path of 467 m ; 8 MW : the listeners far
+// beyond the walls), else smaller if the static memory is short (an instance that kept an older maxmem, until it is
+// loaded again)
+LSN_LMAX0 = 65536; LSN_LMAX = LSN_LMAX0; lsn_lines = 0;
+while ((lsn_lines <= 0) && (LSN_LMAX >= 2048)) (
+    lsn_lines = mSL_StM_Alloc(128 * LSN_LMAX, 'lsnl', mSL_StM_FlClear);
+    (lsn_lines <= 0) ? ( lsn_lines = 0; mSL_StM_Err = 0; LSN_LMAX /= 2; );
+);
+(lsn_lines <= 0) ? (LSN_LMAX = 0);
+lsn_memLog = 0;
+
+pad_LSN = make_jpad(ui_jpad_ty_act | ui_jpad_mk_labs | ui_jpad_mk_colors, 2, 8, LSN_PSIZ);
+pad_LSN_Labs = pad_LSN + pad_LSN[ui_jpad_labs];
+pad_LSN_Colrs = pad_LSN + pad_LSN[ui_jpad_clrs];
+
+lsn_OutList = "Off|Stereo";
+lsn_PrList = "AB|XY|ORTF|NOS|Blumlein|MS|Mono";
+lsn_ChList = "Auto|1|3|5|7|9|11|13|15|17|33|65|81|97|113|127";
+lsn_ChCnt = 16;
+lsn_DbList = "-24|-18|-12|-6|-3|0|3|6|12|18|24";
+lsn_DbCnt = 11;
+strcpy(#lsn_t1, ""); strcpy(#lsn_t2, ""); strcpy(#lsn_ttl, ""); strcpy(#lsn_st, ""); strcpy(#lsn_mnu, ""); strcpy(#lsn_it, "");
+strcpy(#lsn_rt, ""); strcpy(#lsn_rtT, "");
+strcpy(#lsn_xt, ""); strcpy(#lsn_xf, ""); strcpy(#lsn_x1, ""); strcpy(#lsn_x2, ""); strcpy(#lsn_x3, ""); strcpy(#lsn_x4, ""); strcpy(#lsn_x5, ""); strcpy(#lsn_x6, "");
+
+function lsn_E(k) ( lsn_ed + max(0, min(LSN_N - 1, k|0)) * LSN_S; );
+function lsn_Dirty() ( prv_dirty = 1; prv_dirtyT = time_precise(); );
+// (2026-12-07) The position of the listener e kept in its limits (lsn_rq : the room ; LSN_Ext : one room beyond each wall)
+function lsn_Keep(e) local(f)
+(
+    f = lsn_ExtF(e[LSN_Ext]);
+    e[LSN_X] = max(- f * lsn_rq[0], min((1 + f) * lsn_rq[0], e[LSN_X]));
+    e[LSN_Y] = max(- f * lsn_rq[1], min((1 + f) * lsn_rq[1], e[LSN_Y]));
+    e[LSN_Z] = max(- f * lsn_rq[2], min((1 + f) * lsn_rq[2], e[LSN_Z]));
+);
+
+// a slider : its setting (the word of the settings), its range, its default, its rounding (the position : the range and the
+// default set by the room, see show_Listener_Pad)
+function lsn_SlDef(i, w, lo, hi, df, rn)
+(
+    lsn_slI[i] = w; lsn_slLo[i] = lo; lsn_slHi[i] = hi; lsn_slDf[i] = df; lsn_slRn[i] = rn;
+);
+lsn_SlDef(0, LSN_Lvl, LSN_DbMin, LSN_DbMax, 0, 0.1);
+lsn_SlDef(1, LSN_X, 0, 10, 5, 0.01);
+lsn_SlDef(2, LSN_Y, 0, 10, 5, 0.01);
+lsn_SlDef(3, LSN_Z, 0, 10, 1.2, 0.01);
+lsn_SlDef(4, LSN_Yaw, -180, 180, 0, 0.5);
+lsn_SlDef(5, LSN_Pit, -90, 90, 0, 0.5);
+lsn_SlDef(6, LSN_Rol, -180, 180, 0, 0.5);
+lsn_SlDef(7, LSN_Sp, 0, 2, 0.17, 0.005);
+lsn_SlDef(8, LSN_Ang, 0, 90, 55, 0.5);
+lsn_SlDef(9, LSN_Dir, 0, 1, 0.5, 0.01);
+lsn_SlDef(10, LSN_Wd, 0, 2, 1, 0.01);
+lsn_SlDef(11, LSN_MinD, 0.1, 5, 0.5, 0.01);
+
+function lsn_SlLab(i)
+(
+    (i === 0) ? "Level (of the channels of the listener): %.1f dB" :
+    (i === 1) ? "X (metres, toward the right): %.2f m" :
+    (i === 2) ? "Y (metres, toward the front, the stage): %.2f m" :
+    (i === 3) ? "Z (metres, the height of the ears ; seated : 1.2 m): %.2f m" :
+    (i === 4) ? "Yaw (turned toward the left): %.1f deg" :
+    (i === 5) ? "Pitch (toward the top): %.1f deg" :
+    (i === 6) ? "Roll: %.1f deg" :
+    (i === 7) ? "Spacing (of the microphones): %.3f m" :
+    (i === 8) ? "Angle (of each microphone, +-): %.1f deg" :
+    (i === 9) ? "Directivity (1 omni, 0.5 cardioid, 0.25 hypercardioid, 0 figure 8): %.2f" :
+    (i === 10) ? "Width (of the stereo image : 0 mono, 1 as taken, 2 wider ; MS : the gain of the side): %.2f" : "Minimal distance (the gain 1 / d stops there): %.2f m";
+);
+
+// The room (m) into q[0 ... 2] ; 1 if its size is known (hppos size), else a cube of 10 m
+function lsn_Room(q)
+(
+    (hp_Geo[3] > 0) ? ( q[0] = hp_Geo[3]; q[1] = hp_Geo[4]; q[2] = hp_Geo[5]; 1; ) : ( q[0] = q[1] = q[2] = 10; 0; );
+);
+lsn_rq = make_array(3);
+
+/*
+    The axes of the listener of the settings s in the room, into m (9 words : its right, its front, its up) : the roll
+    (around the front), then the pitch (around the right), then the yaw (around z, toward the left). Called by @block
+    (lsn_Targets, m : lsn_rm) and by @gfx (lsn_Draw, m : lsn_axg).
+*/
+function lsn_Axes(s, m) local(cy, sy, cp, sp, cr, sr, j, x, y, z, u)
+(
+    cy = cos(s[LSN_Yaw] * $pi / 180); sy = sin(s[LSN_Yaw] * $pi / 180);
+    cp = cos(s[LSN_Pit] * $pi / 180); sp = sin(s[LSN_Pit] * $pi / 180);
+    cr = cos(s[LSN_Rol] * $pi / 180); sr = sin(s[LSN_Rol] * $pi / 180);
+    j = 0;
+    loop(3,
+        x = (j === 0); y = (j === 1); z = (j === 2);
+        u = x * cr + z * sr; z = -x * sr + z * cr; x = u;           // roll (around y)
+        u = y * cp - z * sp; z = y * sp + z * cp; y = u;            // pitch (around x)
+        u = x * cy - y * sy; y = x * sy + y * cy; x = u;            // yaw (around z)
+        m[3 * j] = x; m[3 * j + 1] = y; m[3 * j + 2] = z;
+        j += 1;
+    );
+);
+
+
+// The pair j of microphones applied to the listener k : its spacing, its angle, its directivity (the width of MS : 1)
+// (2026-12-07) the standard values of the pair j : lsn_pdef 0 the spacing, 1 the angle, 2 the directivity, 3 the width (the stereo image, every pair)
+lsn_pdef = make_array(4);
+function lsn_PairDef(j)
+(
+    lsn_pdef[3] = 1;
+    (j === 0) ? ( lsn_pdef[0] = 0.5; lsn_pdef[1] = 0; lsn_pdef[2] = 1; ) :       // AB : 2 omnis, 50 cm, parallel
+    (j === 1) ? ( lsn_pdef[0] = 0; lsn_pdef[1] = 45; lsn_pdef[2] = 0.5; ) :      // XY : 2 cardioids, coincident, +- 45
+    (j === 2) ? ( lsn_pdef[0] = 0.17; lsn_pdef[1] = 55; lsn_pdef[2] = 0.5; ) :   // ORTF
+    (j === 3) ? ( lsn_pdef[0] = 0.3; lsn_pdef[1] = 45; lsn_pdef[2] = 0.5; ) :    // NOS
+    (j === 4) ? ( lsn_pdef[0] = 0; lsn_pdef[1] = 45; lsn_pdef[2] = 0; ) :        // Blumlein : 2 figures 8, coincident, +- 45
+    (j === 5) ? ( lsn_pdef[0] = 0; lsn_pdef[1] = 0; lsn_pdef[2] = 0.5; ) :       // MS : a cardioid (mid), a figure 8
+                ( lsn_pdef[0] = 0; lsn_pdef[1] = 0; lsn_pdef[2] = 1; );          // Mono : an omni, the same signal on both channels
+);
+function lsn_SetPair(k, j) local(e)
+(
+    e = lsn_E(k); j = max(0, min(LSN_PRN - 1, j|0));
+    e[LSN_Pair] = j;
+    lsn_PairDef(j);
+    e[LSN_Sp] = lsn_pdef[0]; e[LSN_Ang] = lsn_pdef[1]; e[LSN_Dir] = lsn_pdef[2];
+    e[LSN_Wd] = lsn_pdef[3]; // (2026-12-07 : the width, every pair)
+    lsn_chg[k] = 1;
+);
+// (2026-12-07, the user) 1 when the settings w (LSN_X ... : a listener, or an entry of the ring at w - LSN_X) differ from
+// the standard values of its pair (the spacing, the angle : not for MS and Mono ; the directivity ; the width : not Mono)
+function lsn_PairMod(w) local(j)
+(
+    j = 0|w[LSN_Pair]; lsn_PairDef(j);
+    (((j < 5) && ((abs(w[LSN_Sp] - lsn_pdef[0]) > 0.0005) || (abs(w[LSN_Ang] - lsn_pdef[1]) > 0.05))) ||
+        (abs(w[LSN_Dir] - lsn_pdef[2]) > 0.0005) || ((j !== 6) && (abs(w[LSN_Wd] - lsn_pdef[3]) > 0.0005))) ? 1 : 0;
+);
+
+// The default settings of the listener k (its output kept) : channels Auto, Replace, 0 dB, ORTF, real delays, 1 / d from
+// 0.5 m ; the position : the centre of the room at its next start
+function lsn_Defaults(k) local(e, o)
+(
+    e = lsn_E(k); o = e[LSN_Out];
+    memset(e, 0, LSN_S);
+    e[LSN_Out] = o; e[LSN_MinD] = 0.5; e[LSN_Z] = 1.2; e[LSN_Wd] = 1;
+    lsn_SetPair(k, 2);
+    lsn_chg[k] = 1;
+);
+function lsn_Init() local(k) ( memset(lsn_ed, 0, LSN_N * LSN_S); k = 0; loop(LSN_N, lsn_Defaults(k); k += 1;); );
+lsn_Init();
+
+// The listener k placed at the centre of the room (z : 1.2 m, at most the height)
+function lsn_Centre(k) local(e)
+(
+    e = lsn_E(k); lsn_Room(lsn_rq);
+    e[LSN_X] = lsn_rq[0] / 2; e[LSN_Y] = lsn_rq[1] / 2; e[LSN_Z] = min(1.2, lsn_rq[2]); e[LSN_Set] = 1;
+    lsn_chg[k] = 1;
+);
+// (2026-12-07, the user) The standard position of the listener k : the centre of the room (z too : half its height),
+// looking toward +y, all its angles 0 (key Z, menu of the views Space A ... D : lsn_homeRq, done by lsn_Gfx)
+lsn_homeRq = 0;                         // 1 : asked by a view Space
+lsn_last = -1;                          // the listener dragged last in a view (-1 : none)
+lsn_setRq = 0;                          // (2026-12-07) its values changed by the cells of a view Space (the mouse Head) : k + 1
+function lsn_Home(k) local(e)
+(
+    e = lsn_E(k); lsn_Room(lsn_rq);
+    e[LSN_X] = lsn_rq[0] / 2; e[LSN_Y] = lsn_rq[1] / 2; e[LSN_Z] = lsn_rq[2] / 2;
+    e[LSN_Yaw] = e[LSN_Pit] = e[LSN_Rol] = 0; e[LSN_Set] = 1;
+    lsn_chg[k] = 1; lsn_Dirty();
+    sprintf(#lsn_t1, "Listener %c : standard position (x %.2f  y %.2f  z %.2f m, angles 0)", 'A' + k, e[LSN_X], e[LSN_Y], e[LSN_Z]);
+    mSL_log(SysLogBox, #lsn_t1);
+);
+// (2026-12-07) The listener of the commands of the views Space : the one dragged last, if on ; else the first one on
+// (-1 : none)
+function lsn_CurK() local(k, i, e)
+(
+    k = -1;
+    (lsn_last >= 0) ? ( e = lsn_E(lsn_last); (e[LSN_Out] > 0) ? (k = lsn_last); );
+    i = 0; while ((i < LSN_N) && (k < 0)) ( e = lsn_E(i); (e[LSN_Out] > 0) ? (k = i); i += 1; );
+    k;
+);
+
+/*
+    (2026-12-07, the user) The ring of the listening positions (lsn_rgArr) : to compare listenings quickly. Noted from a
+    listener (p in a view Space, the cell Note), recalled into a listener (j / Shift + j, the cell Ring : the next, the
+    previous one ; its menu : one of them) : its position, its orientation, its microphones and its limits.
+*/
+// the entry i described in str : "3 : x 5.00 y 4.20 z 1.20 m, yaw 30, ORTF (A)"
+function lsn_RingDesc(i, str) local(r)
+(
+    r = lsn_rgArr + i * LSN_RINGW;
+    sx_Nth(lsn_PrList, max(0, min(LSN_PRN - 1, r[LSN_Pair - LSN_X]|0)), #lsn_x4);
+    lsn_PairMod(r - LSN_X) ? strcat(#lsn_x4, "*");
+    sprintf(str, "%d : x %.2f  y %.2f  z %.2f m, yaw %.0f, pitch %.0f, roll %.0f, %s%s (noted from %c)", i + 1, r[0], r[1], r[2],
+        r[3], r[4], r[5], #lsn_x4, (r[11] > 0) ? sprintf(#lsn_x6, ", room + %d", lsn_ExtF(r[11])) : "", 'A' + r[12]);
+    str;
+);
+function lsn_RingLog(k, what, i)
+(
+    lsn_RingDesc(i, #lsn_x5);
+    sprintf(#lsn_t1, "Listener %c : %s %s (ring of %d)", 'A' + k, what, #lsn_x5, lsn_rgCnt);
+    mSL_log(SysLogBox, #lsn_t1);
+);
+// the position of the listener k noted : the newest first (the ring full : the oldest one forgotten)
+function lsn_RingNote(k) local(e, r)
+(
+    e = lsn_E(k);
+    lsn_rgCnt = min(LSN_RINGN - 1, lsn_rgCnt);
+    memcpy(lsn_rgArr + LSN_RINGW, lsn_rgArr, lsn_rgCnt * LSN_RINGW);
+    r = lsn_rgArr; memset(r, 0, LSN_RINGW);
+    memcpy(r, e + LSN_X, LSN_Wd - LSN_X + 1); r[11] = e[LSN_Ext]; r[12] = k;
+    lsn_rgCnt += 1; lsn_rgCur = 0;
+    lsn_RingLog(k, "noted", 0);
+    lsn_Dirty();
+);
+// the position i recalled into the listener k
+function lsn_RingGo(k, i) local(e, r)
+(
+    (lsn_rgCnt > 0) ? (
+        i = (i + lsn_rgCnt) % lsn_rgCnt; lsn_rgCur = i;
+        e = lsn_E(k); r = lsn_rgArr + i * LSN_RINGW;
+        memcpy(e + LSN_X, r, LSN_Wd - LSN_X + 1); e[LSN_Ext] = r[11]; e[LSN_Set] = 1;
+        lsn_Room(lsn_rq); lsn_Keep(e);
+        lsn_chg[k] = 1; lsn_Dirty();
+        lsn_RingLog(k, "recalled", i);
+    ) : mSL_log(SysLogBox, "Listener : the ring of the positions is empty (p in a view Space, or the cell Note : note one)");
+);
+// the next (d 1) or the previous (d -1) position (none recalled yet : the newest, the oldest)
+function lsn_RingStep(k, d)
+(
+    lsn_RingGo(k, (lsn_rgCur < 0) ? ((d > 0) ? 0 : lsn_rgCnt - 1) : lsn_rgCur + d);
+);
+// the position recalled last : forgotten ; replaced by the listener k
+function lsn_RingRemove()
+(
+    ((lsn_rgCur >= 0) && (lsn_rgCur < lsn_rgCnt)) ? (
+        sprintf(#lsn_t1, "Listener : the position %d removed from the ring", lsn_rgCur + 1); mSL_log(SysLogBox, #lsn_t1);
+        memcpy(lsn_rgArr + lsn_rgCur * LSN_RINGW, lsn_rgArr + (lsn_rgCur + 1) * LSN_RINGW, (lsn_rgCnt - lsn_rgCur - 1) * LSN_RINGW);
+        lsn_rgCnt -= 1; lsn_rgCur = (lsn_rgCnt > 0) ? min(lsn_rgCur, lsn_rgCnt - 1) : -1;
+        lsn_Dirty();
+    ) : mSL_log(SysLogBox, "Listener : no position of the ring recalled (j : the next one)");
+);
+function lsn_RingReplace(k) local(e, r)
+(
+    ((lsn_rgCur >= 0) && (lsn_rgCur < lsn_rgCnt)) ? (
+        e = lsn_E(k); r = lsn_rgArr + lsn_rgCur * LSN_RINGW; memset(r, 0, LSN_RINGW);
+        memcpy(r, e + LSN_X, LSN_Wd - LSN_X + 1); r[11] = e[LSN_Ext]; r[12] = k;
+        lsn_RingLog(k, "replaced", lsn_rgCur);
+        lsn_Dirty();
+    );
+);
+// the menu of the ring (the cell Ring, right clic) for the listener k
+function lsn_RingMenu(k) local(m, i)
+(
+    sprintf(#lsn_mnu, "#The ring of the listening positions (%d / %d, shared by the listeners)|Note the position of %c (p)|%sReplace the position %d|%sRemove the position %d (Backspace)|%sClear the ring|",
+        lsn_rgCnt, LSN_RINGN, 'A' + k, (lsn_rgCur < 0) ? "#" : "", lsn_rgCur + 1, (lsn_rgCur < 0) ? "#" : "", lsn_rgCur + 1,
+        (lsn_rgCnt === 0) ? "#" : "");
+    i = 0;
+    loop(lsn_rgCnt,
+        lsn_RingDesc(i, #lsn_x5);
+        sprintf(#lsn_it, "|%s%s", (i === lsn_rgCur) ? "!" : "", #lsn_x5); strcat(#lsn_mnu, #lsn_it);
+        i += 1;
+    );
+    gfx_x = mouse_x; gfx_y = mouse_y;
+    m = gfx_showmenu(#lsn_mnu); uix_menu_end(m > 0);
+    (m === 2) ? lsn_RingNote(k) : (m === 3) ? lsn_RingReplace(k) : (m === 4) ? lsn_RingRemove() :
+    (m === 5) ? ( lsn_rgCnt = 0; lsn_rgCur = -1; mSL_log(SysLogBox, "Listener : the ring of the positions cleared"); lsn_Dirty(); ) :
+    (m >= 6) ? lsn_RingGo(k, m - 6);
+);
+// The listener k placed at the centre of the speakers (their mean position ; z : 1.2 m)
+function lsn_SpkCentre(k) local(e, n, i, x, y)
+(
+    e = lsn_E(k); n = lsn_gS[0];
+    (n > 0) ? (
+        x = y = 0; i = 0; loop(n, x += lsn_gS[8 + 4 * i + 1]; y += lsn_gS[8 + 4 * i + 2]; i += 1;);
+        lsn_Room(lsn_rq);
+        e[LSN_X] = max(0, min(lsn_rq[0], x / n)); e[LSN_Y] = max(0, min(lsn_rq[1], y / n)); e[LSN_Z] = min(1.2, lsn_rq[2]);
+        e[LSN_Set] = 1; lsn_chg[k] = 1;
+    ) : lsn_Centre(k);
+);
+
+/*
+    (@gfx) The room set to W x D x H metres : the size of hppos (hp_Geo 3 ... 5 : saved with the configuration of the
+    project, written by its exports, as if it had been declared). With frame Metres, a dimension stays above the
+    coordinates of the speakers on its axis. The listeners are kept in the room. The spatial laws follow (their weights).
+*/
+function lsn_SetRoom(w, d, h) local(i, n, mx, my, mz, k, e)
+(
+    mx = my = mz = 0;
+    ((hp_Geo[0] === 2) && (HP_Positions > 0)) ? (
+        i = 0;
+        while (i < HP_Positions[-1]) (
+            n = HP_Positions[i];
+            ((n >= 1) && (n <= 128)) ? ( mx = max(mx, HP_Positions[i+1]); my = max(my, HP_Positions[i+2]); mz = max(mz, HP_Positions[i+3]); );
+            i += 4;
+        );
+    );
+    w = max(max(0.5, mx), min(1000, w)); d = max(max(0.5, my), min(1000, d)); h = max(max(0.5, mz), min(1000, h));
+    hp_Geo[3] = w; hp_Geo[4] = d; hp_Geo[5] = h;
+    hp_Seq += 1;
+    (hpl_cur >= 0) ? hpl_Store(hpl_cur); // (the named layout in use)
+    sp_defSeq += 1; // (the spatial laws : the real proportions of the room)
+    k = 0;
+    loop(LSN_N,
+        e = lsn_E(k);
+        lsn_rq[0] = w; lsn_rq[1] = d; lsn_rq[2] = h; lsn_Keep(e);
+        lsn_chg[k] = 1;
+        k += 1;
+    );
+    sprintf(#lsn_t1, "Listener : the room is %g x %g x %g m (hppos size)", w, d, h);
+    mSL_log(SysLogBox, #lsn_t1);
+    lsn_Dirty();
+);
+// The size of the room removed (no frame Metres : it needs it) : the listeners compute in a cube of 10 m
+function lsn_NoRoom()
+(
+    (hp_Geo[0] === 2) ? mSL_log(SysLogBox, "Listener : the room keeps its size (frame Metres needs it)") : (
+        hp_Geo[3] = hp_Geo[4] = hp_Geo[5] = 0;
+        hp_Seq += 1;
+        (hpl_cur >= 0) ? hpl_Store(hpl_cur);
+        sp_defSeq += 1;
+        mSL_log(SysLogBox, "Listener : the room has no size (a cube of 10 m)");
+        lsn_Dirty();
+    );
+);
+// The prompt of the room (three values : W D H, metres ; "8.9 12.5 4.5", "8.9 x 12.5 x 4.5"), for the listener k
+function lsn_RoomAsk(k)
+(
+    lsn_Room(lsn_rq);
+    sprintf(#lsn_rt, "%g %g %g", lsn_rq[0], lsn_rq[1], lsn_rq[2]);
+    strcpy(#lsn_rtT, "The room (metres) : its width X, its depth Y, its height Z");
+    ui_screen_open("control.prompt");
+    ui_screen_arg(0, #lsn_rt);
+    ui_screen_arg(1, #lsn_rtT);
+    lsn_rtOwn = 1; lsn_rtK = k;
+);
+// (@gfx, each frame) The prompt closed : its three numbers read (another count : nothing changes, a line in the log)
+function lsn_RoomPoll() local(i, n, c, a, s, v, q, d)
+(
+    (lsn_rtOwn && !(ui_screen() == "control.prompt")) ? (
+        lsn_rtOwn = 0;
+        // the numbers of the text : digits, ".", "-" ; the other characters separate them
+        n = 0; i = 0; s = -1; a = strlen(#lsn_rt);
+        while (i <= a) (
+            c = (i < a) ? str_getchar(#lsn_rt, i, 'cu') : 32;
+            d = ((c >= '0') && (c <= '9')) || (c === '.') || (c === '-');
+            (d && (s < 0)) ? (s = i);
+            (!d && (s >= 0)) ? (
+                strcpy_substr(#lsn_t2, #lsn_rt, s, i - s);
+                v = ui_parsenumber(#lsn_t2, -1);
+                (n < 3) ? (lsn_rq[n] = v);
+                n += 1; s = -1;
+            );
+            i += 1;
+        );
+        q = (n === 3) && (lsn_rq[0] > 0) && (lsn_rq[1] > 0) && (lsn_rq[2] > 0);
+        q ? lsn_SetRoom(lsn_rq[0], lsn_rq[1], lsn_rq[2]) :
+            (strlen(#lsn_rt) > 0) ? mSL_log(SysLogBox, "Listener : the room needs three positive values (metres) : X Y Z") : 0;
+    );
+);
+
+/*
+    (@gfx) The speakers, staged for @block when the layout, the outputs or the sample rate change : the outputs of Espaces
+    that have a position (speaker n : the output n), their positions in metres ; the length of the lines (the diagonal
+    of the room, and 2 m around it, in samples, a power of 2)
+*/
+function lsn_Scan() local(c, i, n, m, q, f, k, x, y, z, d, L, a)
+(
+    // (2026-12-07) a listener that may leave the room : lines for twice the room
+    k = 0; a = 0; loop(LSN_N, q = lsn_E(k); (q[LSN_Out] > 0) ? (a = max(a, lsn_ExtF(q[LSN_Ext]))); k += 1;);
+    ((lsn_gP === 0) && ((HP_Positions !== lsn_gHP) || (hp_Seq !== lsn_gSeq) || (actchout !== lsn_gOut) || (srate !== lsn_gSr) ||
+        (a !== lsn_gExt))) ? (
+        lsn_gHP = HP_Positions; lsn_gSeq = hp_Seq; lsn_gOut = actchout; lsn_gSr = srate; lsn_gExt = a;
+        f = lsn_Room(lsn_rq);
+        memset(lsn_gS, 0, LSN_GW);
+        k = 0; a = 0;
+        (HP_Positions > 0) ? (
+            c = HP_Positions[-1]; i = 0; m = hp_Old(); q = lsn_tmp;
+            while (i < c) (
+                n = HP_Positions[i];
+                ((n >= 1) && (n <= 128)) ? (
+                    (n <= actchout) ? (
+                        hp_Cube(i, m, q);
+                        lsn_gS[8 + 4 * k] = n - 1;
+                        lsn_gS[8 + 4 * k + 1] = (q[0] + 1) * 0.5 * lsn_rq[0];
+                        lsn_gS[8 + 4 * k + 2] = (q[1] + 1) * 0.5 * lsn_rq[1];
+                        lsn_gS[8 + 4 * k + 3] = (q[2] + 1) * 0.5 * lsn_rq[2];
+                        k += 1;
+                    ) : (a += 1);
+                );
+                i += 4;
+            );
+        );
+        x = (1 + lsn_gExt) * lsn_rq[0] + 4; y = (1 + lsn_gExt) * lsn_rq[1] + 4; z = (1 + lsn_gExt) * lsn_rq[2] + 4;
+        d = sqrt(x * x + y * y + z * z) / LSN_C * srate + 16;
+        L = 1024; while ((L < d) && (L < LSN_LMAX)) (L *= 2);
+        lsn_gS[0] = k; lsn_gS[1] = min(L, LSN_LMAX); lsn_gS[2] = lsn_rq[0]; lsn_gS[3] = lsn_rq[1]; lsn_gS[4] = lsn_rq[2];
+        lsn_gS[5] = f; lsn_gS[6] = a;
+        ((L > LSN_LMAX) || (d > LSN_LMAX)) ? (
+            sprintf(#lsn_t1, "Listener : the room needs lines of %d samples, %d at most : the far speakers are heard closer", d, LSN_LMAX);
+            mSL_log(SysLogBox, #lsn_t1);
+        );
+        lsn_gP = 1;
+        k = 0; loop(LSN_N, lsn_chg[k] = 1; k += 1;);
+    );
+);
+
+/*
+    (@gfx) The blocks "Listener" of the settings, read without error (lst_s, lst_rdy : Espaces-Set-Table) : the room first
+    (for all the listeners), then for each listener its pair, then its other settings ; a position kept in the room
+*/
+function lsn_SetApply() local(k, e, b, t, i, n, x)
+(
+    lst_rdy ? (
+        lst_rdy = 0;
+        (lst_s[2 * LST_R0 + 1] || lst_s[2 * LST_R0 + 3] || lst_s[2 * LST_R0 + 5]) ? (
+            lsn_Room(lsn_rq);
+            lsn_SetRoom(lst_s[2 * LST_R0 + 1] ? lst_s[2 * LST_R0] : lsn_rq[0], lst_s[2 * LST_R0 + 3] ? lst_s[2 * LST_R0 + 2] : lsn_rq[1],
+                lst_s[2 * LST_R0 + 5] ? lst_s[2 * LST_R0 + 4] : lsn_rq[2]);
+        );
+        lsn_Room(lsn_rq);
+        k = 0;
+        loop(LSN_N,
+            e = lsn_E(k); b = k * LST_RS;
+            t = 0; i = 0; loop(LST_RS, t += lst_s[2 * (b + i) + 1]; i += 1;);
+            (t > 0) ? (
+                lst_s[2 * (b + 40) + 1] ? lsn_SetPair(k, lst_s[2 * (b + 40)] - 1);
+                i = 0;
+                loop(LSN_S, lst_s[2 * (b + i) + 1] ? (e[i] = lst_s[2 * (b + i)]); i += 1;);
+                lsn_Keep(e);
+                lsn_chg[k] = 1;
+                sprintf(#lsn_t1, "Listener %c : read from settings (%d keys)", 'A' + k, t);
+                mSL_log(SysLogBox, #lsn_t1);
+            );
+            k += 1;
+        );
+        memset(lst_s, 0, 2 * LST_N);
+        lsn_Dirty();
+    );
+);
+
+// (@gfx) A number for the exports : at most 6 significant digits, no useless zero
+function lsn_Num(x, s) ( sprintf(s, "%g", x); s; );
+// A line of the text of the settings : to the export (xpt_Line), or to the log (lsn_xLog 1 : "Settings -> log")
+lsn_xLog = 0;
+function lsn_XL(str) ( lsn_xLog ? mSL_log(SysLogBox, str) : xpt_Line(str); );
+// The text of the settings of the listener k (settings(data( Listener X ... End ))) ; the room (hppos size) when it has one
+function lsn_XText(k) local(e)
+(
+    e = lsn_E(k);
+    (!lsn_xLog && !esp_xBody) ? ( // (2026-12-05 : esp_xBody, the module Settings : only the settings)
+        sprintf(#lsn_xt, "print(\"Listener %c, exporte le %s.\");", 'A' + k, xpt_Date(#lsn_x2, 1)); lsn_XL(#lsn_xt);
+    );
+    lsn_XL("settings(data(");
+    sx_Nth(lsn_OutList, max(0, min(LSN_OutN - 1, e[LSN_Out]|0)), #lsn_x2);
+    (e[LSN_Ch] >= 1) ? sprintf(#lsn_x3, "%d", e[LSN_Ch]) : strcpy(#lsn_x3, "Auto");
+    sprintf(#lsn_xt, "Listener %c  output %s  channel %s  mode %s  level %s  mute %s", 'A' + k, #lsn_x2, #lsn_x3,
+        (e[LSN_Md] === 0) ? "Replace" : "Add", lsn_Num(e[LSN_Lvl], #lsn_x4), e[LSN_Mute] ? "On" : "Off");
+    lsn_XL(#lsn_xt);
+    sprintf(#lsn_xt, "    at %s %s %s", lsn_Num(e[LSN_X], #lsn_x2), lsn_Num(e[LSN_Y], #lsn_x3), lsn_Num(e[LSN_Z], #lsn_x4));
+    sprintf(#lsn_x1, "  yaw %s  pitch %s  roll %s", lsn_Num(e[LSN_Yaw], #lsn_x2), lsn_Num(e[LSN_Pit], #lsn_x3), lsn_Num(e[LSN_Rol], #lsn_x4));
+    strcat(#lsn_xt, #lsn_x1);
+    lsn_XL(#lsn_xt);
+    sx_Nth(lsn_PrList, max(0, min(LSN_PRN - 1, e[LSN_Pair]|0)), #lsn_x2);
+    sprintf(#lsn_xt, "    pair %s  spacing %s  angle %s", #lsn_x2, lsn_Num(e[LSN_Sp], #lsn_x3), lsn_Num(e[LSN_Ang], #lsn_x4));
+    sprintf(#lsn_x1, "  directivity %s  width %s", lsn_Num(e[LSN_Dir], #lsn_x2), lsn_Num(e[LSN_Wd], #lsn_x3));
+    strcat(#lsn_xt, #lsn_x1);
+    lsn_XL(#lsn_xt);
+    sprintf(#lsn_xt, "    delays %s  gain %s  mindist %s  outside %s", (e[LSN_Dly] === 0) ? "Real" : "Aligned",
+        (e[LSN_Law] === 0) ? "Distance" : "None", lsn_Num(e[LSN_MinD], #lsn_x2), sprintf(#lsn_x6, "%d", lsn_ExtF(e[LSN_Ext])));
+    (hp_Geo[3] > 0) ? (
+        sprintf(#lsn_x1, "  room %s %s %s", lsn_Num(hp_Geo[3], #lsn_x2), lsn_Num(hp_Geo[4], #lsn_x3), lsn_Num(hp_Geo[5], #lsn_x4));
+        strcat(#lsn_xt, #lsn_x1);
+    );
+    lsn_XL(#lsn_xt);
+    lsn_XL("End");
+    lsn_XL("));");
+);
+// Its settings in the log (the action "Settings -> log")
+function lsn_LogSet(k) ( lsn_xLog = 1; lsn_XText(k); lsn_xLog = 0; );
+// The export of the listener k : the same text, a script in the folder Data of the project
+function lsn_Export(k) local(c)
+(
+    ((c = xpt_Ready()) !== 0) ? (
+        sprintf(#lsn_t1, "ERR: 2523    Listener %c : export : %s", 'A' + k, (c === 1) ? "no auxiliary script (CMGS-auxiliary.eel)" :
+            (c === 2) ? "the auxiliary script CMGS-auxiliary.eel must be started again (an old version)" : "the auxiliary script is busy : try again");
+        mSL_log(SysLogBox, #lsn_t1); mSL_ErrNote(2523, #lsn_t1);
+    ) : (
+        sprintf(#lsn_x1, "Listener-%c", 'A' + k);
+        xpt_FileName(#lsn_xf, #lsn_x1, "esp", "listener");
+        xpt_Begin();
+        lsn_XText(k);
+        xpt_Ov ? ( sprintf(#lsn_t1, "ERR: 2523    Listener %c : export : the text is too long, nothing is written", 'A' + k); mSL_log(SysLogBox, #lsn_t1); ) : (
+            xpt_Who = 'lsn'; xpt_Send(#lsn_xf);
+            sprintf(#lsn_t1, "Listener %c : export : %s", 'A' + k, #lsn_xf); mSL_log(SysLogBox, #lsn_t1);
+        );
+    );
+);
+
+/*
+    (@gfx) The listeners in the 3D views (Space A ... D, the box of the speakers of the Live screen ; the objects of the
+    host of mSL_ui_Space3D) : each listener on (its output not Off) as a head (a ball of its color, its letter ; muted :
+    grey), its nose (the front), its ears ; stereo : the axes of its microphones (left red, right green ; MS : the mid and
+    the side). In the units of the views (the room brought into [-1, 1]), the head and its axes enlarged to be seen. Its
+    head dragged by the mouse (s3d_xmv) : the listener moved (kept in the room), turned (Alt).
+*/
+// a vector of the frame of the listener (right, front, up : x y z) in the room, then in the units of the view (the room
+// q : W D H), of length len : lsn_gv
+function lsn_GVec(x, y, z, q, len) local(a, b, c, d)
+(
+    a = (x * lsn_axg[0] + y * lsn_axg[3] + z * lsn_axg[6]) * 2 / q[0];
+    b = (x * lsn_axg[1] + y * lsn_axg[4] + z * lsn_axg[7]) * 2 / q[1];
+    c = (x * lsn_axg[2] + y * lsn_axg[5] + z * lsn_axg[8]) * 2 / q[2];
+    d = sqrt(a * a + b * b + c * c); (d < 0.000001) ? (d = 1);
+    lsn_gv[0] = a * len / d; lsn_gv[1] = b * len / d; lsn_gv[2] = c * len / d;
+);
+// a ball, a segment of the objects of the views
+function lsn_GBall(x, y, z, r, cr, cg, cb, ch, id, lim) local(e)
+(
+    (s3d_xnb < S3D_HBMAX) ? (
+        e = s3d_hob + S3D_HBW * s3d_xnb;
+        e[0] = x; e[1] = y; e[2] = z; e[3] = r; e[4] = cr; e[5] = cg; e[6] = cb; e[7] = ch; e[8] = id; e[9] = lim;
+        s3d_xnb += 1;
+    );
+);
+lsn_lw = 2; // (2026-12-07) the width of the next segments (1 : thin)
+function lsn_GLine(x, y, z, dx, dy, dz, cr, cg, cb) local(e)
+(
+    (s3d_xnl < S3D_HLMAX) ? (
+        e = s3d_hol + S3D_HLW * s3d_xnl; e[9] = lsn_lw;
+        e[0] = x; e[1] = y; e[2] = z; e[3] = x + dx; e[4] = y + dy; e[5] = z + dz; e[6] = cr; e[7] = cg; e[8] = cb;
+        s3d_xnl += 1;
+    );
+);
+// (2026-12-07, the user) The polar pattern of a microphone (its point bx by bz in the cube, its axis ux uy in the
+// horizontal plane of the head, its directivity a : a + (1 - a) cos) : LSN_PLN segments around it, the rear lobe of
+// opposite polarity (a figure 8, a hypercardioid) darker ; lsn_axg : the axes of the head
+LSN_PLN = 36; LSN_PLR = 0.13;
+function lsn_GPolar(bx, by, bz, ux, uy, a, cr, cg, cb) local(i, f, g, px, py, pz, qx, qy, qz, gp)
+(
+    a = max(0, min(1, a));
+    i = 0;
+    loop(LSN_PLN + 1,
+        f = 2 * $pi * i / LSN_PLN;
+        g = a + (1 - a) * (sin(f) * ux + cos(f) * uy);
+        lsn_GVec(sin(f), cos(f), 0, lsn_rq, LSN_PLR * abs(g));
+        qx = bx + lsn_gv[0]; qy = by + lsn_gv[1]; qz = bz + lsn_gv[2];
+        (i > 0) ? (
+            ((g < 0) && (gp < 0)) ? lsn_GLine(px, py, pz, qx - px, qy - py, qz - pz, cr * 0.45, cg * 0.45, cb * 0.45) :
+                lsn_GLine(px, py, pz, qx - px, qy - py, qz - pz, cr, cg, cb);
+        );
+        px = qx; py = qy; pz = qz; gp = g;
+        i += 1;
+    );
+);
+LSN_DRS = 0.35; // (2026-12-07) the drawing of the spacing of the microphones : cube units per metre (the head : ~ 15 cm)
+function lsn_Draw() local(k, e, cx, cy, cz, cr, cg, cb, rx, ry, rz, al, co, ms, sx, sy, sz)
+(
+    lsn_Room(lsn_rq);
+    // (2026-12-07, the mouse Head of the views Space) a head chosen by a clic or a menu ; its values set by the cells
+    (s3d_xpick >= 0) ? ( lsn_last = max(0, min(LSN_N - 1, s3d_xpick)); s3d_xpick = -1; );
+    (lsn_setRq > 0) ? (
+        k = lsn_setRq - 1; e = lsn_E(k); lsn_last = k;
+        lsn_Keep(e);
+        e[LSN_Yaw] -= 360 * floor((e[LSN_Yaw] + 180) / 360); e[LSN_Rol] -= 360 * floor((e[LSN_Rol] + 180) / 360);
+        e[LSN_Pit] = max(-90, min(90, e[LSN_Pit]));
+        e[LSN_Set] = 1; lsn_chg[k] = 1; lsn_Dirty();
+        lsn_setRq = 0;
+    );
+    // (2026-12-07) the standard position, the ring, asked by a view : the listener dragged last, else the first one on
+    (lsn_homeRq || lsn_ringRq) ? (
+        k = lsn_CurK();
+        (k < 0) ? mSL_log(SysLogBox, "Listener : no listener is on") :
+        lsn_homeRq ? lsn_Home(k) :
+        (lsn_ringRq === 1) ? lsn_RingNote(k) : (lsn_ringRq === 2) ? lsn_RingStep(k, 1) :
+        (lsn_ringRq === 3) ? lsn_RingStep(k, -1) : (lsn_ringRq === 4) ? lsn_RingRemove() :
+        (lsn_ringRq >= 5) ? ( e = lsn_E(k); lsn_SetPair(k, ((e[LSN_Pair]|0) + ((lsn_ringRq === 5) ? 1 : LSN_PRN - 1)) % LSN_PRN); lsn_Dirty(); );
+        lsn_homeRq = lsn_ringRq = 0;
+    );
+    // the head dragged : the listener moved or turned
+    s3d_xmv ? (
+        k = s3d_xmvId;
+        ((k >= 0) && (k < LSN_N)) ? (
+            e = lsn_E(k); lsn_last = k;
+            e[LSN_X] = (s3d_xmvX + 1) * 0.5 * lsn_rq[0]; e[LSN_Y] = (s3d_xmvY + 1) * 0.5 * lsn_rq[1];
+            e[LSN_Z] = (s3d_xmvZ + 1) * 0.5 * lsn_rq[2];
+            lsn_Keep(e);
+            e[LSN_Yaw] += s3d_xmvYaw * 180 / $pi;
+            e[LSN_Yaw] -= 360 * floor((e[LSN_Yaw] + 180) / 360);
+            e[LSN_Pit] = max(-90, min(90, e[LSN_Pit] + s3d_xmvPit * 180 / $pi)); // (2026-12-07 : Cmd vertical, Cmd + Alt)
+            e[LSN_Rol] += s3d_xmvRol * 180 / $pi;
+            e[LSN_Rol] -= 360 * floor((e[LSN_Rol] + 180) / 360);
+            e[LSN_Set] = 1; lsn_chg[k] = 1; lsn_Dirty();
+            sprintf(#s3d_xLbl, "Listener %c : x %.2f  y %.2f  z %.2f m   yaw %.0f  pitch %.0f  roll %.0f", 'A' + k,
+                e[LSN_X], e[LSN_Y], e[LSN_Z], e[LSN_Yaw], e[LSN_Pit], e[LSN_Rol]);
+        );
+        s3d_xmv = 0; s3d_xmvYaw = s3d_xmvPit = s3d_xmvRol = 0;
+    );
+    s3d_xsel = lsn_CurK(); // (the head of the mouse Head, its golden ring)
+    s3d_xnb = s3d_xnl = 0;
+    k = 0;
+    loop(LSN_N,
+        e = lsn_E(k);
+        (e[LSN_Out] > 0) ? (
+            lsn_Axes(e, lsn_axg);
+            cx = 2 * e[LSN_X] / lsn_rq[0] - 1; cy = 2 * e[LSN_Y] / lsn_rq[1] - 1; cz = 2 * e[LSN_Z] / lsn_rq[2] - 1;
+            e[LSN_Mute] ? ( cr = cg = cb = 0.55; ) :
+            (k === 0) ? ( cr = 0.2; cg = 0.95; cb = 0.6; ) : (k === 1) ? ( cr = 1; cg = 0.6; cb = 0.2; ) :
+            (k === 2) ? ( cr = 0.75; cg = 0.45; cb = 1; ) : ( cr = 1; cg = 0.95; cb = 0.3; );
+            // (2026-12-07, the user : larger) the head, its nose, its ears ; the drag kept in its limits (the cube [-1, 1],
+            // or [-3, 3] : one room beyond each wall)
+            lsn_GBall(cx, cy, cz, 0.052, cr, cg, cb, 'A' + k, k, 1 + 2 * lsn_ExtF(e[LSN_Ext]));
+            lsn_GVec(0, 1, 0, lsn_rq, 0.16); lsn_GLine(cx, cy, cz, lsn_gv[0], lsn_gv[1], lsn_gv[2], 1, 1, 1);
+            lsn_GVec(1, 0, 0, lsn_rq, 0.06); rx = lsn_gv[0]; ry = lsn_gv[1]; rz = lsn_gv[2];
+            lsn_GBall(cx - rx, cy - ry, cz - rz, 0.017, cr * 0.7, cg * 0.7, cb * 0.7, 0, -1, 1);
+            lsn_GBall(cx + rx, cy + ry, cz + rz, 0.017, cr * 0.7, cg * 0.7, cb * 0.7, 0, -1, 1);
+            (e[LSN_Out] === 1) ? (
+                // the microphones : from the centre (coincident, MS, Mono), or (2026-12-07, the user) from their spacing,
+                // a thin segment across the head (LSN_DRS : at the scale of the head), its ends the bases of the microphones
+                ms = (e[LSN_Pair] === 5); co = ms || (e[LSN_Pair] === 6) || (e[LSN_Sp] < 0.001); al = e[LSN_Ang] * $pi / 180;
+                sx = sy = sz = 0;
+                !co ? (
+                    lsn_GVec(1, 0, 0, lsn_rq, LSN_DRS * e[LSN_Sp] / 2); sx = lsn_gv[0]; sy = lsn_gv[1]; sz = lsn_gv[2];
+                    lsn_lw = 1; lsn_GLine(cx - sx, cy - sy, cz - sz, 2 * sx, 2 * sy, 2 * sz, 0.85, 0.85, 0.85); lsn_lw = 2;
+                    lsn_GBall(cx - sx, cy - sy, cz - sz, 0.008, 1, 0.35, 0.35, 0, -1, 1);
+                    lsn_GBall(cx + sx, cy + sy, cz + sz, 0.008, 0.35, 1, 0.35, 0, -1, 1);
+                );
+                (e[LSN_Pair] === 6) ? (
+                    // Mono : one microphone, forward
+                    lsn_GVec(0, 1, 0, lsn_rq, 0.14); lsn_GLine(cx, cy, cz, lsn_gv[0], lsn_gv[1], lsn_gv[2], 1, 1, 0.35);
+                ) :
+                ms ? (
+                    lsn_GVec(0, 1, 0, lsn_rq, 0.14); lsn_GLine(cx, cy, cz, lsn_gv[0], lsn_gv[1], lsn_gv[2], 1, 0.35, 0.35);
+                    lsn_GVec(-1, 0, 0, lsn_rq, 0.14); lsn_GLine(cx, cy, cz, lsn_gv[0], lsn_gv[1], lsn_gv[2], 0.35, 1, 0.35);
+                    lsn_GLine(cx, cy, cz, -lsn_gv[0], -lsn_gv[1], -lsn_gv[2], 0.35, 1, 0.35);
+                ) : (
+                    lsn_GVec(-sin(al), cos(al), 0, lsn_rq, 0.14);
+                    lsn_GLine(cx - sx, cy - sy, cz - sz, lsn_gv[0], lsn_gv[1], lsn_gv[2], 1, 0.35, 0.35);
+                    lsn_GVec(sin(al), cos(al), 0, lsn_rq, 0.14);
+                    lsn_GLine(cx + sx, cy + sy, cz + sz, lsn_gv[0], lsn_gv[1], lsn_gv[2], 0.35, 1, 0.35);
+                );
+                // (2026-12-07, the user) the polar patterns of the microphones, in the horizontal plane of the head
+                (e[LSN_Pair] === 6) ? lsn_GPolar(cx, cy, cz, 0, 1, e[LSN_Dir], 1, 1, 0.35) :
+                ms ? (
+                    lsn_GPolar(cx, cy, cz, 0, 1, e[LSN_Dir], 1, 0.35, 0.35);
+                    lsn_GPolar(cx, cy, cz, -1, 0, 0, 0.35, 1, 0.35);
+                ) : (
+                    lsn_GPolar(cx - sx, cy - sy, cz - sz, -sin(al), cos(al), e[LSN_Dir], 1, 0.35, 0.35);
+                    lsn_GPolar(cx + sx, cy + sy, cz + sz, sin(al), cos(al), e[LSN_Dir], 0.35, 1, 0.35);
+                );
+            );
+        );
+        k += 1;
+    );
+);
+
+/*
+    @gfx, at each run (even when the window is closed) : the prompt of the room, the speakers, the settings of each
+    listener staged when they changed (the first channel Auto : 1 in Replace ; in Add, after the last speaker, then after
+    the listeners before it), the peaks shown
+*/
+function lsn_Gfx() local(k, e, s, i, d, top, g, c0, u, sg)
+(
+    lsn_SetApply(); // (the blocks Listener of the settings)
+    ((u = xpt_PollFor('lsn')) !== 0) ? (
+        (u > 0) ? ( sprintf(#lsn_t1, "Listener : export : %s written in the folder of the project", #lsn_xf); mSL_log(SysLogBox, #lsn_t1); ) :
+            ( sprintf(#lsn_t1, "ERR: 2523    Listener : export : the file %s can't be written", #lsn_xf); mSL_log(SysLogBox, #lsn_t1); mSL_ErrNote(2523, #lsn_t1); );
+    );
+    !lsn_memLog ? (
+        lsn_memLog = 1;
+        (LSN_LMAX <= 0) ? mSL_log(SysLogBox, "Listener : no memory for the delay lines (the listeners are off)") :
+        (LSN_LMAX < LSN_LMAX0) ? (
+            sprintf(#lsn_t1, "Listener : delay lines of %d samples (remove the plugin and insert it again for %d)", LSN_LMAX, LSN_LMAX0);
+            mSL_log(SysLogBox, #lsn_t1);
+        );
+    );
+    lsn_RoomPoll();
+    lsn_Scan();
+    lsn_Draw(); // (the listeners in the 3D views, their heads dragged)
+    // the last speaker (its channel + 1), for Auto in Add
+    top = 0; i = 0; loop(lsn_gS[0], top = max(top, lsn_gS[8 + 4 * i] + 1); i += 1;);
+    k = 0;
+    loop(LSN_N,
+        e = lsn_E(k);
+        // a listener that starts without a position : the centre of the room
+        ((e[LSN_Out] > 0) && !e[LSN_Set]) ? lsn_Centre(k);
+        g = (e[LSN_Out] === 1) ? 2 : 0;
+        c0 = (e[LSN_Ch] >= 1) ? e[LSN_Ch] - 1 : (e[LSN_Md] === 0) ? 0 : top;
+        ((e[LSN_Ch] < 1) && (e[LSN_Md] === 1) && (g > 0)) ? (top = c0 + g);
+        lsn_err[k] = (g > 0) && (c0 + g > actch);
+        (lsn_pend[k] === 0) ? (
+            memcpy(lsn_tmp, e, LSN_S);
+            lsn_tmp[LSN_C0] = c0; lsn_tmp[LSN_G] = g;
+            lsn_tmp[LSN_Run] = (g > 0) && !lsn_err[k] && (LSN_LMAX > 0);
+            s = lsn_stg + k * LSN_S;
+            d = lsn_chg[k]; i = 0; loop(LSN_S, (s[i] !== lsn_tmp[i]) ? (d = 1); i += 1;);
+            d ? ( memcpy(s, lsn_tmp, LSN_S); lsn_chg[k] = 0; lsn_pend[k] = 1; );
+        );
+        // the state of the listener, a line in the log when it changes : 0 off, 1 it runs (@block), 2 no speaker with a
+        // position, 3 its channels beyond the track, 4 no memory for the lines, 5 no audio ; -1 : asked, not yet running
+        u = (e[LSN_Out] === 0) ? 0 : (LSN_LMAX <= 0) ? 4 : lsn_err[k] ? 3 : (lsn_gS[0] === 0) ? 2 : lsn_act[k] ? 1 : -1;
+        // (5 : asked, no audio block for 1 s : the audio of REAPER does not run)
+        ((u === -1) && (time_precise() - lsn_blT > 1)) ? (u = 5);
+        ((u === 0) && lsn_act[k]) ? (u = -1); // (still running until @block stops it)
+        // a running listener : a line again when its output, pair, mode or channels change (not its moves)
+        s = lsn_stg + k * LSN_S;
+        sg = (u === 1) ? 1 + (s[LSN_Out]|0) + 16 * (s[LSN_Pair]|0) + 256 * (s[LSN_Md]|0) + 512 * (s[LSN_C0]|0) + 512 * 1024 * (s[LSN_G]|0) : 0;
+        ((u >= 0) && ((u !== lsn_actL[k]) || (sg !== lsn_sigL[k]))) ? (
+            lsn_actL[k] = u; lsn_sigL[k] = sg;
+            (u === 1) ? (
+                sx_Nth(lsn_OutList, max(0, min(LSN_OutN - 1, s[LSN_Out]|0)), #lsn_t2);
+                sx_Nth(lsn_PrList, max(0, min(LSN_PRN - 1, s[LSN_Pair]|0)), #lsn_x2);
+                sprintf(#lsn_t1, "Listener %c : %s %s on the channels %d-%d (%s), %d speakers heard", 'A' + k, #lsn_t2, #lsn_x2,
+                    s[LSN_C0] + 1, s[LSN_C0] + s[LSN_G], (s[LSN_Md] === 0) ? "Replace" : "Add", lsn_gR[0]);
+            ) :
+            (u === 2) ? sprintf(#lsn_t1, "Listener %c : no speaker with a position (hppos) on the outputs of Espaces (%d) : silent", 'A' + k, actchout) :
+            (u === 3) ? sprintf(#lsn_t1, "Listener %c : its channels %d-%d are beyond the track (%d channels) : silent", 'A' + k, c0 + 1, c0 + g, actch) :
+            (u === 4) ? sprintf(#lsn_t1, "Listener %c : no memory for the delay lines : silent", 'A' + k) :
+            (u === 5) ? sprintf(#lsn_t1, "Listener %c : waiting for the audio (no audio block for %.1f s)", 'A' + k, time_precise() - lsn_blT) :
+                sprintf(#lsn_t1, "Listener %c : off", 'A' + k);
+            mSL_log(SysLogBox, #lsn_t1);
+        );
+        // the peak shown : falls 20 dB per second
+        lsn_pkS[k] = max(lsn_pk[k], lsn_pkS[k] * 0.9);
+        lsn_pk[k] = 0;
+        k += 1;
+    );
+);
+
+// (@block) the vector (x y z), in the frame of the listener (right, front, up), turned into the room : lsn_v
+function lsn_Rot(x, y, z)
+(
+    lsn_v[0] = x * lsn_rm[0] + y * lsn_rm[3] + z * lsn_rm[6];
+    lsn_v[1] = x * lsn_rm[1] + y * lsn_rm[4] + z * lsn_rm[7];
+    lsn_v[2] = x * lsn_rm[2] + y * lsn_rm[5] + z * lsn_rm[8];
+);
+
+/*
+    (@block) The targets of the listener k : its points, their channels, the delay and the gains of each speaker. The
+    rotation : the roll (around the front), then the pitch (around the right), then the yaw (around z, toward the left).
+*/
+function lsn_Targets(k) local(s, j, i, n, b, a, al, w, ms, co, px, py, pz, d, e0, e1, e2, sd, att, dm, db, gb, gl, gr, m, sg, L, ha, hb)
+(
+    s = lsn_inu + k * LSN_S;
+    lsn_Axes(s, lsn_rm);
+    a = max(0, min(1, s[LSN_Dir])); al = s[LSN_Ang] * $pi / 180; w = s[LSN_Wd];
+    ms = (s[LSN_Pair] === 5); co = ms || (s[LSN_Sp] < 0.001);
+    // (2026-12-07) Mono : one point, both axes forward (the same gain on both channels)
+    (s[LSN_Pair] === 6) ? ( co = 1; al = 0; );
+    // the points and the axes of the microphones (left, right ; MS : mid, side toward the left)
+    ms ? (
+        lsn_Rot(0, 1, 0); lsn_ax[0] = lsn_v[0]; lsn_ax[1] = lsn_v[1]; lsn_ax[2] = lsn_v[2];
+        lsn_Rot(-1, 0, 0); lsn_ax[3] = lsn_v[0]; lsn_ax[4] = lsn_v[1]; lsn_ax[5] = lsn_v[2];
+    ) : (
+        lsn_Rot(-sin(al), cos(al), 0); lsn_ax[0] = lsn_v[0]; lsn_ax[1] = lsn_v[1]; lsn_ax[2] = lsn_v[2];
+        lsn_Rot(sin(al), cos(al), 0); lsn_ax[3] = lsn_v[0]; lsn_ax[4] = lsn_v[1]; lsn_ax[5] = lsn_v[2];
+    );
+    co ? (
+        lsn_np[k] = 1; lsn_pg0[k * LSN_PM] = 0; lsn_pgn[k * LSN_PM] = 2;
+        lsn_pp[0] = s[LSN_X]; lsn_pp[1] = s[LSN_Y]; lsn_pp[2] = s[LSN_Z];
+    ) : (
+        // (2026-12-07 : the width of the image) each point feeds both channels (L = l (1 + w) / 2 + r (1 - w) / 2)
+        lsn_np[k] = 2;
+        lsn_pg0[k * LSN_PM] = 0; lsn_pgn[k * LSN_PM] = 2; lsn_pg0[k * LSN_PM + 1] = 0; lsn_pgn[k * LSN_PM + 1] = 2;
+        lsn_Rot(-s[LSN_Sp] / 2, 0, 0);
+        lsn_pp[0] = s[LSN_X] + lsn_v[0]; lsn_pp[1] = s[LSN_Y] + lsn_v[1]; lsn_pp[2] = s[LSN_Z] + lsn_v[2];
+        lsn_pp[3] = s[LSN_X] - lsn_v[0]; lsn_pp[4] = s[LSN_Y] - lsn_v[1]; lsn_pp[5] = s[LSN_Z] - lsn_v[2];
+    );
+    n = lsn_gR[0]; L = max(16, lsn_gR[1]);
+    dm = max(0.01, s[LSN_MinD]);
+    // (2026-12-07, the user) the width of the stereo image, for every pair : 0 mono, 1 as taken, 2 wider (MS : the gain of
+    // its side, in its decoding ; Mono : none)
+    ha = (1 + w) / 2; hb = (1 - w) / 2;
+    j = 0;
+    loop(lsn_np[k],
+        px = lsn_pp[3 * j]; py = lsn_pp[3 * j + 1]; pz = lsn_pp[3 * j + 2];
+        db = (k * LSN_PM + j) * 128; gb = db * LSN_GM;
+        i = 0;
+        loop(n,
+            b = lsn_gR + 8 + 4 * i;
+            e0 = b[1] - px; e1 = b[2] - py; e2 = b[3] - pz;
+            d = sqrt(e0 * e0 + e1 * e1 + e2 * e2);
+            (d > 0.000001) ? ( e0 /= d; e1 /= d; e2 /= d; ) : ( e0 = lsn_rm[3]; e1 = lsn_rm[4]; e2 = lsn_rm[5]; );
+            sd = (s[LSN_Dly] === 0) ? min(L - 8, d / LSN_C * srate) : 0;
+            att = (s[LSN_Law] === 0) ? 1 / max(d, dm) : 1;
+            ms ? (
+                m = a + (1 - a) * (e0 * lsn_ax[0] + e1 * lsn_ax[1] + e2 * lsn_ax[2]);
+                sg = e0 * lsn_ax[3] + e1 * lsn_ax[4] + e2 * lsn_ax[5];
+                gl = att * (m + w * sg); gr = att * (m - w * sg);
+            ) : (
+                gl = att * (a + (1 - a) * (e0 * lsn_ax[0] + e1 * lsn_ax[1] + e2 * lsn_ax[2]));
+                gr = att * (a + (1 - a) * (e0 * lsn_ax[3] + e1 * lsn_ax[4] + e2 * lsn_ax[5]));
+            );
+            lsn_dt[db + i] = sd;
+            co ? (
+                ms ? ( lsn_gt[gb + i * LSN_GM] = gl; lsn_gt[gb + i * LSN_GM + 1] = gr; ) : (
+                    lsn_gt[gb + i * LSN_GM] = ha * gl + hb * gr; lsn_gt[gb + i * LSN_GM + 1] = hb * gl + ha * gr;
+                );
+            ) : (j === 0) ? (
+                lsn_gt[gb + i * LSN_GM] = ha * gl; lsn_gt[gb + i * LSN_GM + 1] = hb * gl;
+            ) : (
+                lsn_gt[gb + i * LSN_GM] = hb * gr; lsn_gt[gb + i * LSN_GM + 1] = ha * gr;
+            );
+            i += 1;
+        );
+        j += 1;
+    );
+    lsn_lt[k] = s[LSN_Mute] ? 0 : 10 ^ (max(LSN_DbMin, min(LSN_DbMax, s[LSN_Lvl])) / 20);
+);
+
+/*
+    @block : the speakers and the settings staged by @gfx put in place ; the lines cleared when their length changes ; the
+    targets of the listeners that changed ; the ramps toward them (about LSN_RT ; a listener that starts : at once)
+*/
+function lsn_Block() local(k, s, c, j, i, n, db, gb, g, R, f, t, u, any, rep, top)
+(
+    // the time of computation of each listener in the previous block, as a share of its duration (see rvb_Block)
+    k = 0;
+    loop(LSN_N,
+        (lsn_blD > 0) ? ( u = lsn_tA[k] / lsn_blD; lsn_cpu[k] += 0.02 * (min(1.5, u) - lsn_cpu[k]); );
+        lsn_tA[k] = 0;
+        k += 1;
+    );
+    lsn_blD = samplesblock / srate;
+    lsn_blT = time_precise(); // (the last audio block, for @gfx)
+    // (new speakers : the targets of each listener at once, as at a start)
+    (lsn_gP === 1) ? (
+        memcpy(lsn_gR, lsn_gS, LSN_GW); lsn_gP = 0;
+        k = 0; loop(LSN_N, lsn_rc[k] = 1; lsn_act[k] = 0; k += 1;);
+    );
+    ((lsn_gR[1] !== lsn_L) && (lsn_lines > 0)) ? (
+        lsn_L = lsn_gR[1]; lsn_msk = lsn_L - 1;
+        c = 0; loop(128, memset(lsn_lines + c * LSN_LMAX, 0, lsn_L); c += 1;);
+        lsn_wp = 0;
+    );
+    k = 0;
+    loop(LSN_N,
+        lsn_pend[k] ? ( memcpy(lsn_inu + k * LSN_S, lsn_stg + k * LSN_S, LSN_S); lsn_pend[k] = 0; lsn_rc[k] = 1; );
+        k += 1;
+    );
+    R = max(samplesblock, LSN_RT * srate); any = rep = top = 0;
+    k = 0;
+    loop(LSN_N,
+        s = lsn_inu + k * LSN_S;
+        t = s[LSN_Run] && (lsn_gR[0] > 0) && (lsn_L > 0);
+        t ? (
+            lsn_rc[k] ? (
+                lsn_rc[k] = 0;
+                lsn_Targets(k);
+                // a start : the targets at once
+                !lsn_act[k] ? (
+                    n = lsn_gR[0];
+                    j = 0;
+                    loop(lsn_np[k],
+                        db = (k * LSN_PM + j) * 128; gb = db * LSN_GM;
+                        memcpy(lsn_dc + db, lsn_dt + db, n); memset(lsn_di + db, 0, n);
+                        memcpy(lsn_gc + gb, lsn_gt + gb, n * LSN_GM); memset(lsn_gi + gb, 0, n * LSN_GM);
+                        j += 1;
+                    );
+                    lsn_lc[k] = lsn_lt[k];
+                ) : (lsn_rmp[k] = 1);
+            );
+            // the ramps : a share samplesblock / R of the distance to the targets in this block (snapped when close)
+            lsn_rmp[k] ? (
+                f = 0; n = lsn_gR[0];
+                j = 0;
+                loop(lsn_np[k],
+                    db = (k * LSN_PM + j) * 128; gb = db * LSN_GM;
+                    i = 0;
+                    loop(n,
+                        u = lsn_dt[db + i] - lsn_dc[db + i];
+                        (abs(u) < 0.0001) ? ( lsn_dc[db + i] = lsn_dt[db + i]; lsn_di[db + i] = 0; ) : ( lsn_di[db + i] = u / R; f = 1; );
+                        i += 1;
+                    );
+                    g = 0;
+                    loop(n * LSN_GM,
+                        u = lsn_gt[gb + g] - lsn_gc[gb + g];
+                        (abs(u) < 0.0000001) ? ( lsn_gc[gb + g] = lsn_gt[gb + g]; lsn_gi[gb + g] = 0; ) : ( lsn_gi[gb + g] = u / R; f = 1; );
+                        g += 1;
+                    );
+                    j += 1;
+                );
+                lsn_rmp[k] = f;
+            );
+            any = 1; (s[LSN_Md] === 0) ? (rep = 1);
+            top = max(top, min(actch, s[LSN_C0] + s[LSN_G]));
+        ) : ( lsn_rmp[k] = 0; );
+        lsn_act[k] = t;
+        k += 1;
+    );
+    lsn_any = any; lsn_rep = rep; lsn_top = top;
+);
+
+/*
+    @sample, after the modules Limiter : the outputs written into the lines ; the channels of each listener (its points, a
+    Hermite read of each speaker at its delay, its gains) ; Replace : the outputs silenced ; the channels of the listeners
+    added to the outputs (those beyond the outputs of Espaces : lsn_Beyond, after them)
+*/
+function lsn_Sample() local(k, s, c, j, i, n, db, gb, g0, gn, g, b, ch, D, r, ii, f, xm, x0, x1, x2, v, rmp, msk, wp, L,
+    nG, c0, lc, q, t0, c1, c2, c3)
+(
+    lsn_any ? (
+        L = lsn_L; msk = lsn_msk;
+        wp = lsn_wp = (lsn_wp + 1) & msk;
+        c = 0; loop(min(actchout, 128), lsn_lines[c * LSN_LMAX + wp] = outputs[c]; c += 1;);
+        memset(lsn_obuf, 0, lsn_top);
+        n = lsn_gR[0];
+        k = 0;
+        loop(LSN_N,
+            lsn_act[k] ? (
+                t0 = time_precise();
+                s = lsn_inu + k * LSN_S; nG = s[LSN_G]; c0 = s[LSN_C0]; rmp = lsn_rmp[k];
+                memset(lsn_ych, 0, nG);
+                j = 0;
+                loop(lsn_np[k],
+                    db = (k * LSN_PM + j) * 128; gb = db * LSN_GM;
+                    g0 = lsn_pg0[k * LSN_PM + j]; gn = lsn_pgn[k * LSN_PM + j];
+                    i = 0;
+                    loop(n,
+                        ch = lsn_gR[8 + 4 * i];
+                        D = lsn_dc[db + i]; rmp ? (lsn_dc[db + i] = D + lsn_di[db + i]);
+                        r = wp - D - 2 + L; ii = floor(r); f = r - ii;
+                        b = lsn_lines + ch * LSN_LMAX;
+                        xm = b[(ii - 1) & msk]; x0 = b[ii & msk]; x1 = b[(ii + 1) & msk]; x2 = b[(ii + 2) & msk];
+                        c1 = 0.5 * (x1 - xm); c2 = xm - 2.5 * x0 + 2 * x1 - 0.5 * x2; c3 = 0.5 * (x2 - xm) + 1.5 * (x0 - x1);
+                        v = ((c3 * f + c2) * f + c1) * f + x0;
+                        q = gb + i * LSN_GM;
+                        g = 0;
+                        loop(gn,
+                            lsn_ych[g0 + g] += lsn_gc[q + g] * v;
+                            rmp ? (lsn_gc[q + g] += lsn_gi[q + g]);
+                            g += 1;
+                        );
+                        i += 1;
+                    );
+                    j += 1;
+                );
+                lc = (lsn_lc[k] += (lsn_lt[k] - lsn_lc[k]) * RVB_K);
+                q = 0;
+                g = 0;
+                loop(nG,
+                    ((c = c0 + g) < actch) ? ( v = lc * lsn_ych[g]; lsn_obuf[c] += v; q = max(q, abs(v)); );
+                    g += 1;
+                );
+                lsn_pk[k] = max(lsn_pk[k], q);
+                lsn_tA[k] += time_precise() - t0;
+            );
+            k += 1;
+        );
+        lsn_rep ? memset(outputs, 0, actchout);
+        c = 0; loop(min(actchout, lsn_top), outputs[c] += lsn_obuf[c]; c += 1;);
+    );
+);
+// @sample, after the outputs : the channels of the listeners beyond the outputs of Espaces (in the track)
+function lsn_Beyond() local(c)
+(
+    (lsn_any && (lsn_top > actchout)) ? ( c = actchout; loop(lsn_top - actchout, spl(c) = lsn_obuf[c]; c += 1;); );
+);
+
+// a level (dB) into dst : "-6.0", "+3.0"
+function lsn_DbFmt(v, dst) ( sprintf(dst, (v > 0) ? "+%.1f" : "%.1f", v); dst; );
+
+// The next value of the list (numbers ; "Auto" : 0) above v (dir 1) or below (dir -1), around
+function lsn_Next(list, cnt, v, dir) local(k, x, r, lo, hi)
+(
+    lo = hi = r = -1000;
+    k = 0;
+    loop(cnt,
+        sx_Nth(list, k, #lsn_it); x = (strcmp(#lsn_it, "Auto") === 0) ? 0 : ui_parsenumber(#lsn_it, 0);
+        (k === 0) ? (lo = x); hi = x;
+        ((dir > 0) && (r === -1000) && (x > v + 0.001)) ? (r = x);
+        ((dir < 0) && (x < v - 0.001)) ? (r = x);
+        k += 1;
+    );
+    (r === -1000) ? (r = (dir > 0) ? lo : hi);
+    r;
+);
+
+// A choice : the word w of the settings of the listener k, among n names (left the next, Shift the previous, right the menu)
+function lsn_Choice(k, w, title, list, n, ev) local(e, m, v)
+(
+    e = lsn_E(k); v = e[w]|0;
+    m = (ev & ui_jpad_ev_rmc) ? rvb_Menu(title, list, n, v) : (v + ((mouse_cap & 8) ? n - 1 : 1)) % n;
+    ((m >= 0) && (m !== v)) ? ( e[w] = m; lsn_chg[k] = 1; lsn_Dirty(); );
+    m;
+);
+
+// The value of a cell of value (the level : 3 ; the first channel : 1), set
+function lsn_SetV(k, c, v) local(e)
+(
+    e = lsn_E(k);
+    (c === 3) ? ( e[LSN_Lvl] = max(LSN_DbMin, min(LSN_DbMax, v)); ) :
+    (c === 1) ? ( e[LSN_Ch] = max(0, min(128, floor(v + 0.5))); );
+    lsn_chg[k] = 1; lsn_Dirty();
+);
+
+// A clic on the cell c of the module "Listener" of the listener k
+function lsn_Cell(k, c, ev) local(e, rc, sh, m, v, x, i, d)
+(
+    e = lsn_E(k); rc = ev & ui_jpad_ev_rmc; sh = mouse_cap & 8;
+    (c === 0) ? lsn_Choice(k, LSN_Out, "#The output of the listener", lsn_OutList, LSN_OutN, ev) :
+    ((c === 1) || (c === 3)) ? (
+        // the first channel, the level (the rule Std : the values of the list ; Cmd + Shift + left : Auto, 0 dB)
+        v = (c === 1) ? e[LSN_Ch] : e[LSN_Lvl];
+        ((ev & ui_jpad_ev_rmc) && ui_jtype_recent()) ? 0 :
+        ui_jreset_std(ev) ? lsn_SetV(k, c, 0) :
+        rc ? (
+            !(mouse_cap & 4) ? (
+                m = (c === 1) ? rvb_Menu("#The first channel of the listener (Auto : 1 in Replace, after the speakers in Add)", lsn_ChList, lsn_ChCnt, -1) :
+                    rvb_Menu("#The level of the listener (dB)", lsn_DbList, lsn_DbCnt, -1);
+                (m >= 0) ? (
+                    sx_Nth((c === 1) ? lsn_ChList : lsn_DbList, m, #lsn_it);
+                    lsn_SetV(k, c, (strcmp(#lsn_it, "Auto") === 0) ? 0 : ui_parsenumber(#lsn_it, v));
+                );
+            );
+        ) : !(mouse_cap & 4) ? (
+            lsn_SetV(k, c, (c === 1) ? lsn_Next(lsn_ChList, lsn_ChCnt, v, sh ? -1 : 1) : lsn_Next(lsn_DbList, lsn_DbCnt, v, sh ? -1 : 1));
+        );
+    ) :
+    (c === 2) ? lsn_Choice(k, LSN_Md, "#The channels of the listener", "Replace (the speakers silenced)|Add (the speakers kept)", 2, ev) :
+    (c === 4) ? ( e[LSN_Mute] = !e[LSN_Mute]; lsn_chg[k] = 1; lsn_Dirty(); ) :
+    (c === 5) ? lsn_Choice(k, LSN_Dly, "#The delays of the speakers", "Real (their distance)|Aligned (none : a room aligned)", 2, ev) :
+    (c === 6) ? lsn_Choice(k, LSN_Law, "#The gain of the distance", "1 / d (from the minimal distance)|None", 2, ev) :
+    (c === 7) ? (
+        // Action
+        sprintf(#lsn_mnu, "#Listener %c|Default settings|>Copy the settings to", 'A' + k);
+        i = 0; loop(LSN_N, sprintf(#lsn_it, "|%s%sListener %c", (i === LSN_N - 1) ? "<" : "", (i === k) ? "#" : "", 'A' + i); strcat(#lsn_mnu, #lsn_it); i += 1;);
+        strcat(#lsn_mnu, "||Settings -> log (mSL settings)|Export (mSL settings)");
+        gfx_x = mouse_x; gfx_y = mouse_y;
+        m = gfx_showmenu(#lsn_mnu); uix_menu_end(m > 0);
+        (m === 2) ? ( lsn_Defaults(k); lsn_Dirty(); ) :
+        ((m >= 3) && (m < 3 + LSN_N)) ? (
+            ((i = m - 3) !== k) ? ( d = lsn_E(i); x = d[LSN_Out]; memcpy(d, e, LSN_S); d[LSN_Out] = x; lsn_chg[i] = 1; lsn_Dirty(); );
+        ) :
+        (m === 3 + LSN_N) ? lsn_LogSet(k) :
+        (m === 4 + LSN_N) ? lsn_Export(k);
+    ) :
+    (c === 8) ? (
+        // the pair : its spacing, its angle, its directivity
+        v = e[LSN_Pair]|0;
+        m = rc ? rvb_Menu("#The pair of microphones (then adjusted by the sliders)", "AB (2 omnis, 50 cm)|XY (2 cardioids, coincident, +- 45)|ORTF (2 cardioids, 17 cm, +- 55)|NOS (2 cardioids, 30 cm, +- 45)|Blumlein (2 figures 8, coincident, +- 45)|MS (a cardioid forward, a figure 8 sideways)|Mono (one omni, the same signal on both channels)", LSN_PRN, v) :
+            (v + (sh ? LSN_PRN - 1 : 1)) % LSN_PRN;
+        (m >= 0) ? ( lsn_SetPair(k, m); lsn_Dirty(); );
+    ) :
+    (c === 9) ? (
+        // the room : left the prompt (its three dimensions), right a menu
+        !rc ? lsn_RoomAsk(k) : (
+            m = rvb_Menu("#The room where the speakers are installed (hppos size)", "Its dimensions (X Y Z, metres)...|None (a cube of 10 m)", 2, -1);
+            (m === 0) ? lsn_RoomAsk(k) : (m === 1) ? lsn_NoRoom();
+        );
+    ) :
+    (c === 10) ? (
+        // Place
+        m = rvb_Menu("#The listener placed", "At the centre of the room|At the centre of the speakers|Turned toward the front (yaw, pitch, roll 0)", 3, -1);
+        (m === 0) ? lsn_Centre(k) : (m === 1) ? lsn_SpkCentre(k) :
+        (m === 2) ? ( e[LSN_Yaw] = e[LSN_Pit] = e[LSN_Rol] = 0; lsn_chg[k] = 1; );
+        (m >= 0) ? lsn_Dirty();
+    ) :
+    // (2026-12-07, the user) the limits ; the ring of the positions : left the next one, Shift the previous one, right its
+    // menu ; Note : the position noted
+    (c === 11) ? (
+        lsn_Choice(k, LSN_Ext, "#The limits of the listener (its position ; far : strong Doppler effects)", "The room|One room beyond each wall|Two rooms beyond each wall|Four rooms beyond each wall", 4, ev);
+        lsn_Room(lsn_rq); lsn_Keep(e);
+    ) :
+    (c === 12) ? ( rc ? lsn_RingMenu(k) : lsn_RingStep(k, sh ? -1 : 1); ) :
+    (c === 13) ? lsn_RingNote(k);
+);
+
+/*
+    The module "Listener A" ... "D" (k) : the pad, a line of state, then its settings (sliders, or dials : the rubric GUI)
+*/
+function show_Listener_Pad(blockId, k) local(e, s, h1, ht, hs, hneed, zzmi, zz, nl, c, dr, i, v, o, w, r, df, lo, hi, g, c0, f)
+(
+    e = lsn_E(k);
+    nl = ui_jpad_fit(pad_LSN, ui_jpad_modw(3), LSN_PSIZ);
+    h1 = uix_jpadHeight(nl);
+    hs = ui_jsl_h(blockId, LSN_SLN, 6);
+    ht = ui_texth() + 4;
+    hneed = h1 + ht + hs + ui_jd_ctgr + 8;
+    (ui_height() >= hneed) ? (
+        ui_split_top(hneed);
+            zzmi = ui_hover();
+            keepBlockInfos(blockId);
+            zzmi ? (ui_push(); ui_color(Col_Frame); ui_border(); ui_pop(););
+            sprintf(#lsn_ttl, "Listener %c", 'A' + k);
+            control_group(#lsn_ttl);
+            ui_pad(0, ui_cg_pad_top, 0, ui_cg_pad_bottom);
+            f = lsn_Room(lsn_rq);
+            s = lsn_stg + k * LSN_S; g = s[LSN_G]; c0 = s[LSN_C0];
+            ui_split_top(h1 + 4);
+                ui_pad(1, 2, 2, 2);
+                mSL_setStrArray(pad_LSN_Labs, LSN_PSIZ);
+                // line 1 : the output, the channels, the mode, the level, Mute, the delays, the law, Action
+                sx_Nth(lsn_OutList, max(0, min(LSN_OutN - 1, e[LSN_Out]|0)), #lsn_t1);
+                sprintf(pad_LSN_Labs[0], "%c : %s", 'A' + k, #lsn_t1);
+                (e[LSN_Out] === 0) ? (
+                    (e[LSN_Ch] >= 1) ? sprintf(pad_LSN_Labs[1], "Ch %d", e[LSN_Ch]) : strcpy(pad_LSN_Labs[1], "Ch Auto");
+                ) : (
+                    sprintf(pad_LSN_Labs[1], "Ch %s%d-%d", (e[LSN_Ch] >= 1) ? "" : "Auto ", c0 + 1, c0 + g);
+                );
+                strcpy(pad_LSN_Labs[2], (e[LSN_Md] === 0) ? "Replace" : "Add");
+                lsn_DbFmt(e[LSN_Lvl], #lsn_t1); sprintf(pad_LSN_Labs[3], "Level %s", #lsn_t1);
+                strcpy(pad_LSN_Labs[4], "Mute");
+                strcpy(pad_LSN_Labs[5], (e[LSN_Dly] === 0) ? "Delays : Real" : "Delays : Aligned");
+                strcpy(pad_LSN_Labs[6], (e[LSN_Law] === 0) ? "Gain : 1 / d" : "Gain : none");
+                strcpy(pad_LSN_Labs[7], "Action");
+                // line 2 : the pair, the room, Place
+                sx_Nth(lsn_PrList, max(0, min(LSN_PRN - 1, e[LSN_Pair]|0)), #lsn_t1);
+                sprintf(pad_LSN_Labs[8], "Pair : %s%s", #lsn_t1, lsn_PairMod(e) ? "*" : ""); // (2026-12-07 : * modified)
+                f ? sprintf(pad_LSN_Labs[9], "Room %g x %g x %g", lsn_rq[0], lsn_rq[1], lsn_rq[2]) : strcpy(pad_LSN_Labs[9], "Room : ? (10 m)");
+                strcpy(pad_LSN_Labs[10], "Place");
+                (e[LSN_Ext] > 0) ? sprintf(pad_LSN_Labs[11], "Limits : room + %d", lsn_ExtF(e[LSN_Ext])) : strcpy(pad_LSN_Labs[11], "Limits : room");
+                (lsn_rgCnt === 0) ? strcpy(pad_LSN_Labs[12], "Ring : empty") :
+                (lsn_rgCur < 0) ? sprintf(pad_LSN_Labs[12], "Ring : %d", lsn_rgCnt) :
+                    sprintf(pad_LSN_Labs[12], "Ring %d / %d", lsn_rgCur + 1, lsn_rgCnt);
+                strcpy(pad_LSN_Labs[13], "Note");
+                i = 14; loop(LSN_PSIZ - 14, strcpy(pad_LSN_Labs[i], ""); i += 1;);
+                i = 0; loop(LSN_PSIZ, pad_LSN_Colrs[i] = Col_P1; i += 1;);
+                pad_LSN_Colrs[0] = (e[LSN_Out] === 0) ? Col_P1 : lsn_err[k] ? Col_P6 : Color_Limegreen;
+                pad_LSN_Colrs[1] = lsn_err[k] ? Col_P6 : Col_P1;
+                pad_LSN_Colrs[7] = Col_InfoA;
+                pad_LSN_Colrs[9] = f ? Col_P1 : Col_P6;
+                pad_LSN_Colrs[11] = (e[LSN_Ext] > 0) ? Color_Limegreen : Col_P1;
+                i = 14; loop(LSN_PSIZ - 14, pad_LSN_Colrs[i] = Col_Inactive; i += 1;);
+                ui_jpad_roles_set(pad_LSN, 0, "cvcvmcca");
+                ui_jpad_roles_set(pad_LSN, 8, f ? "caacca" : "cwacca");
+                d3_Pad_Modes(pad_LSN, pad_LSN_Labs, pad_LSN_Colrs, LSN_PSIZ);
+                ui_jpad_mark(pad_LSN, 0, (e[LSN_Out] > 0) && !lsn_err[k], 0);
+                ui_jpad_mark(pad_LSN, 4, e[LSN_Mute], 0);
+                zz = control_jpad(pad_LSN, nl, ui_jfit_nc, 3);
+                c = ui_jpad_cell_at();
+                o = blockId + 0.5;
+                // the drag and the value typed : the first channel (cell 1), the level (cell 3)
+                ((c === 1) || (c === 3)) ? (
+                    v = (c === 1) ? e[LSN_Ch] : e[LSN_Lvl]; lo = (c === 1) ? 0 : LSN_DbMin; hi = (c === 1) ? 128 : LSN_DbMax;
+                    ui_jdrag_can_start_std() ? ui_jdrag_start(o, c, v, lo, hi, 600, (c === 1) ? 2 : 0);
+                    ui_jtype_can_start_std() ? ui_jtype_start(o, c, v, lo, hi, (c === 1) ? "First channel (0 : Auto)" : "Level (dB)");
+                );
+                dr = ui_jdrag(o);
+                (dr & 1) ? lsn_SetV(k, ui_jdrag_cell, ui_jdrag_v);
+                ui_jtype(o) ? lsn_SetV(k, ui_jtype_cell, ui_jtype_v);
+                (zz > 0) ? (
+                    ui_GFXdoNow |= 4;
+                    ((zz & (ui_jpad_ev_lmc | ui_jpad_ev_rmc)) && !((zz & ui_jpad_ev_lmc) && (dr & 2))) ? lsn_Cell(k, pad_LSN[ui_jpad_last] - 1, zz);
+                );
+            ui_pop();
+            // the line of state : the speakers heard, the room, the cost, the peak
+            ui_split_top(ht);
+                ui_pad(4, 2, 4, 2);
+                ui_pcolor(ui_jcolor_text);
+                ui_align(0, 0);
+                (e[LSN_Out] === 0) ? sprintf(#lsn_st, "Listener %c is off.", 'A' + k) :
+                (LSN_LMAX <= 0) ? strcpy(#lsn_st, "No memory for the delay lines.") :
+                lsn_err[k] ? sprintf(#lsn_st, "Its channels %d-%d are beyond the track (%d channels) : another first channel, or more channels.", c0 + 1, c0 + g, actch) :
+                (lsn_gS[0] === 0) ? strcpy(#lsn_st, "No speaker with a position on the outputs of Espaces (hppos).") : (
+                    (lsn_pkS[k] > 0.000001) ? sprintf(#lsn_t2, "peak %.1f dB", 20 * log10(lsn_pkS[k])) : strcpy(#lsn_t2, "silence");
+                    sprintf(#lsn_st, "%d speakers heard%s, %s ; CPU %.1f %% ; %s.", lsn_gS[0],
+                        (lsn_gS[6] > 0) ? sprintf(#lsn_t1, " (%d beyond the outputs)", lsn_gS[6]) : "",
+                        f ? "in the room" : "the room has no size : a cube of 10 m", 100 * lsn_cpu[k], #lsn_t2);
+                );
+                ui_text(#lsn_st);
+            ui_pop();
+            // the settings
+            ui_pad(1, 3, 1, 0);
+            ui_jdials_begin(blockId);
+            i = 0;
+            loop(LSN_SLN,
+                w = lsn_slI[i]; lo = lsn_slLo[i]; hi = lsn_slHi[i]; df = lsn_slDf[i];
+                ((i >= 1) && (i <= 3)) ? (
+                    hi = lsn_rq[i - 1]; df = (i === 3) ? min(1.2, hi) : hi / 2;
+                    (e[LSN_Ext] > 0) ? ( lo = - lsn_ExtF(e[LSN_Ext]) * hi; hi *= 1 + lsn_ExtF(e[LSN_Ext]); ); // (2026-12-07 : rooms beyond the walls)
+                );
+                r = slider_ctl(lsn_SlLab(i), e[w], lo, hi, 0, df, lsn_slRn[i]);
+                (r & 8) ? ( e[w] = df; ) : (r & 1) ? ( e[w] = max(lo, min(hi, uix_jsl_val)); );
+                (r & 9) ? (
+                    ((i >= 1) && (i <= 3)) ? (e[LSN_Set] = 1);
+                    lsn_chg[k] = 1; lsn_Dirty();
+                );
+                i += 1;
+            );
+            ui_jdials_end();
+        ui_pop();
+    );
+);
+
+// Save / load with the project : the settings (record 'lsn1', the last one : older projects end before it)
+function lsn_Serialize() local(k)
+(
+    (file_avail(0) >= 0) ? (
+        (file_avail(0) > 0) ? (
+            memset(lsn_hdr, 0, 4);
+            load_mem(0, lsn_hdr, 4);
+            ((lsn_hdr[0] === 'lsn1') && (lsn_hdr[1] === LSN_N) && (lsn_hdr[2] === LSN_S)) ? (
+                load_mem(0, lsn_ed, LSN_N * LSN_S);
+                k = 0; loop(LSN_N, lsn_chg[k] = 1; k += 1;);
+                // (2026-12-07) the word 3 : the positions of the ring (older : 0), LSN_RINGW words each
+                lsn_rgCnt = max(0, min(LSN_RINGN, lsn_hdr[3]|0)); lsn_rgCur = -1;
+                memset(lsn_rgArr, 0, LSN_RINGN * LSN_RINGW);
+                (lsn_rgCnt > 0) ? load_mem(0, lsn_rgArr, lsn_rgCnt * LSN_RINGW);
+                mSL_log(SysLogBox, "The listeners loaded");
+            );
+        );
+    ) : (
+        lsn_hdr[0] = 'lsn1'; lsn_hdr[1] = LSN_N; lsn_hdr[2] = LSN_S; lsn_hdr[3] = lsn_rgCnt;
+        save_mem(0, lsn_hdr, 4);
+        save_mem(0, lsn_ed, LSN_N * LSN_S);
+        (lsn_rgCnt > 0) ? save_mem(0, lsn_rgArr, lsn_rgCnt * LSN_RINGW);
+    );
+);

@@ -104,9 +104,12 @@ Un menu propose les couples classiques, que l'on règle ensuite librement :
 | NOS | 2 cardioïdes | 30 cm | ± 45° |
 | Blumlein | 2 figures 8 coïncidentes | 0 | ± 45° |
 | MS | une cardioïde vers l'avant, une figure 8 latérale | 0 | décodés en gauche / droite, largeur réglable |
+| Mono | un seul microphone (omni, directivité réglable) vers l'avant | 0 | le même signal sur les deux canaux |
 
 Le moteur accepte N récepteurs : le même module pourra plus tard faire un arbre Decca (3 microphones) ou une prise
-surround (5 microphones).
+surround (5 microphones). Pour beaucoup plus tard (demande de l'auteur, 2026-12-07) : le placement libre des deux
+microphones, chacun avec sa position et son orientation (six valeurs de plus par point d'écoute), au lieu d'un couple
+défini par un écartement et un angle autour de la tête.
 
 ### Binaurale paramétrique : une tête sphérique
 
@@ -197,21 +200,86 @@ une ligne d'état (le coût, les canaux écrits, la salle utilisée) et les rég
 - **le mouvement** : les trajectoires, la vitesse et le repère, comme dans les vues Space.
 
 **Dans les vues 3D.** Les vues Space A … D et la boîte des haut-parleurs de l'écran Live dessinent chaque point
-d'écoute actif : une tête (une sphère, un nez vers l'avant, deux oreilles) ou les microphones (leur lobe de
-directivité). On le déplace à la souris comme un point des éditeurs Edit (glisser dans le plan de l'écran, Cmd + glissé
-vertical en profondeur) et on le tourne comme une trajectoire.
+d'écoute actif : une tête (une boule de sa couleur, sa lettre, un nez vers l'avant, deux oreilles ; grise s'il est muet)
+et, en stéréo, les axes de ses microphones (gauche en rouge, droite en vert ; MS : le milieu et le côté), agrandis pour
+être vus. On saisit la tête à la souris : glissée, elle suit l'écran ; Cmd + glissé vertical, en profondeur ; Alt +
+glissé horizontal, elle tourne (le lacet). La position reste dans ses limites : la salle, ou (la cellule Limits, la clé
+`outside 0|1|2|4`, demande de l'auteur du 7 décembre 2026) la salle et 1, 2 ou 4 salles de plus au-delà de chaque mur :
+de forts effets Doppler. Les lignes de retard (65 536 échantillons au plus, 1,37 s à 48 kHz : un trajet de 467 m ; 8 MW)
+s'allongent quand il le faut ; un changement de longueur les vide (une brève coupure).
+
+**Demandes de l'auteur du 7 décembre 2026.** La tête et les microphones sont dessinés plus gros (traits de 2 pixels). Dans
+une vue Space : `z` garde les têtes dans leur plan horizontal (Alt + glissé ne change pas z ; Shift + Alt + glissé vertical monte ou
+descend le plan) ; Shift + `z` ramène la tête à la position standard (le centre de la salle, à mi-hauteur, tournée vers
++y, angles nuls) ; `?` montre une aide brève de la souris et des touches, selon le mode de la souris
+et Frame, à droite, puis à gauche, puis la cache. Le couple **Mono** : un seul
+microphone vers l'avant, le même signal sur les deux canaux ; `i` et Shift + `i` passent au couple suivant, précédent.
+Les flèches déplacent la salle dans la vue d'un cinquantième (Home : au milieu ; End : la distance 1), et l'aide la pousse de côté. Autour de la tête, le
+**diagramme polaire** de chaque microphone (a + (1 - a) cos θ dans son plan horizontal : un cercle pour l'omni, un
+cœur pour la cardioïde, deux lobes pour la figure 8, le lobe arrière, de polarité inverse, plus sombre). L'écartement des microphones espacés est dessiné à l'échelle de
+la tête (un mince segment qui la traverse, les bases des microphones à ses bouts) ; le nom du couple porte une étoile
+(« ORTF* ») quand l'écartement, l'angle, la directivité ou la largeur diffèrent de ses valeurs standard. **La largeur**
+(Width) de l'image stéréo vaut pour tous les couples : G = g (1 + w) / 2 + d (1 - w) / 2, D = g (1 - w) / 2 + d (1 + w) / 2
+(0 : mono, 1 : la prise telle quelle, 2 : élargie) ; pour MS, c'est le gain du côté dans son décodage ; deux microphones
+espacés alimentent chacun les deux canaux (l'interpolation de la ligne reste commune).
+
+**Les quatre modes de la souris des vues Space** (demande de l'auteur du 7 décembre 2026 : Shift, Cmd ou Alt + glissé
+ne faisaient rien quand le glissé partait près de la tête, qui le prenait quels que soient les modificateurs). Le mode
+dit ce que les glissés avec Shift, Cmd ou Alt déplacent, et ce que montre la ligne 3 du pad (la cellule Mouse à gauche,
+Reset à droite) ; `<`, ou la cellule Mouse, passe au suivant :
+
+| Mode | Ce qui bouge | Ligne 3 |
+|---|---|---|
+| Path | tout le chemin des trajectoires A … D | X Y Z, taille, rotation, inclinaison, Room |
+| Traj. A … D | le placement d'une trajectoire dans le chemin | X Y Z, taille, 3 inclinaisons |
+| Sources | leur groupe autour du point mobile | Frame, Spread, Size, Yaw, Pitch, Roll |
+| Head A … D | un point d'écoute, dans la salle | X Y Z (m), yaw, pitch, roll, Plane |
+
+Les mêmes gestes partout : Alt déplace dans le plan de l'écran, Shift + Alt en profondeur, Shift change la taille, Cmd
+tourne, Cmd + Alt tourne dans le plan de l'écran ; le glissé seul reste l'orbite de la caméra, Cmd + Shift le mix. La
+vitesse ne se règle plus à la souris (la cellule Anim). Une tête se choisit d'un clic (un anneau doré) ou par le menu de
+Mouse. La tête reste dans le repère de la salle : elle est commune à tous les projecteurs. Le mode de chaque vue est
+sauvé avec le projet. Étape suivante : un sous-menu Show (le chemin, la trajectoire courante ou interpolée, les sources,
+les têtes), la cible en or, les autres estompés.
+
+**L'anneau des positions d'écoute**, pour comparer vite plusieurs écoutes : 16 positions au plus, partagées par les
+points d'écoute, sauvées avec le projet. Une position garde la place, l'orientation, les microphones (couple,
+écartement, angle, directivité, largeur) et les limites. Dans une vue Space : `p` note la position du point d'écoute
+déplacé en dernier (sinon le premier actif), `j` et Shift + `j` rappellent la suivante et la précédente, Backspace retire
+celle rappelée ; dans le module Listener : la cellule Note, et la cellule Ring (clic : la suivante, Shift : la
+précédente, clic droit : un menu avec chaque position, Remplacer, Retirer, Vider).
+
+**Les niveaux montrés par une vue Space** (demande de l'auteur, 5 décembre 2026). Les halos des haut-parleurs montraient
+la sortie finale : un point d'écoute en Replace sur 1-2 ne laissait voir que ces deux canaux. Chaque vue choisit
+maintenant l'endroit du chemin où elle mesure (menu Options, « Levels shown », touche e, Shift + e pour revenir ; sauvé avec
+le projet) :
+
+- le projecteur de la vue seul (sa part des sorties, avant les réverbérations) ;
+- tous les projecteurs (avant les réverbérations) ;
+- après les réverbérations et les limiteurs : ce qu'entendent les points d'écoute, l'endroit où l'on veut les déplacer ;
+- les sorties (après les points d'écoute), comme avant.
+
+Une mesure n'est faite par @sample que si une vue la demande (une crête par canal, puis la même puissance que les
+sorties toutes les 40 ms). Un texte dans la vue rappelle le choix, sauf pour les sorties.
 
 **Sauvé** avec le projet (un enregistrement 'lsn1' à la fin de @serialize) et dans les presets de session.
 
-**mSL** : des settings `Listener "A" … End`, comme ceux des réverbérations, exportés et relus :
+**mSL** : des settings `Listener A … End`, comme ceux des réverbérations (A à D, ou 1 à 4), exportés et relus
+(l'action Export, ou Settings -> log, du module) :
 
 ```
-Listener "A"
-    output binaural  channel 1  mode replace  level 0
-    at 4.45 3.0 1.2  yaw 0
-    head 0.0875  delays real  mindist 0.5
+settings(data(
+Listener A  output Stereo  channel Auto  mode Replace  level 0  mute Off
+    at 4.45 6.25 1.2  yaw 0  pitch 0  roll 0
+    pair ORTF  spacing 0.17  angle 55  directivity 0.5  width 1
+    delays Real  gain Distance  mindist 0.5  outside Off  room 8.9 12.5 4.5
 End
+));
 ```
+
+La paire (pair) s'applique d'abord, les valeurs données ensuite la corrigent ; room donne la taille de la salle (hppos
+size), pour tous les points d'écoute. Erreurs 2520 (le point d'écoute), 2521 (une valeur hors de sa plage), 2522 (un
+mot hors de la liste de sa clé), 2523 (l'export).
 
 Les entrées de modulation (les modulateurs M1 … M16, les courbes) agissent sur X, Y, Z, Yaw et le niveau.
 
@@ -265,6 +333,11 @@ L'écriture des lignes à retard (une par haut-parleur) s'y ajoute, une fois pou
 
 ## Les étapes proposées
 
+*Avancement : l'étape 1 est écrite le 5 décembre 2026 (Espaces-Listener : le moteur, la sortie stéréo, les modules
+Listener A … D dans un sous-menu Listener, la cellule Room, l'enregistrement 'lsn1', les settings Listener et leur
+export, le dessin et le glisser des têtes dans les vues Space et la boîte des haut-parleurs ; le test Ex-3017 passe).
+Le glissement des retards et des gains se fait par rampes d'environ 30 ms : le fondu des sauts reste pour l'étape 4.*
+
 1. **Le moteur, la sortie stéréo et le placement** : les lignes à retard, les récepteurs, le module Listener A … D,
    Replace / Add, le dessin et le déplacement dans les vues Space, l'enregistrement 'lsn1', les settings Listener et
    leur export, des tests Ex-30xx.
@@ -279,6 +352,6 @@ L'écriture des lignes à retard (une par haut-parleur) s'y ajoute, une fois pou
 
 ## Questions ouvertes
 
-- Le sous-menu des modules Listener A … D : Space, Effects, ou un sous-menu Listeners ?
+- Le sous-menu des modules Listener A … D : un sous-menu Listener pour l'instant (comme Reverb) ; Space, Effects ?
 - basspos : les numéros de sortie suffisent-ils, ou faut-il aussi nommer les caissons (LFE 1 … 4, comme MCBM) ?
 - Les têtes livrées avec CMGS : combien, et lesquelles, après écoute.

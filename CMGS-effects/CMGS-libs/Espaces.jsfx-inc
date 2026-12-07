@@ -845,7 +845,7 @@ mSL_dcl_JSFX_vars();
 // Global objects
 menu_uix_jlog = make_jmenu(
     ui_jmenu_typ_sel | ui_jmenu_opt_rndrect | ui_jmenu_opt_usesel | ui_jmenu_opt_rclick | ui_jmenu_opt_notitle,
-    "Log Layout", "!&X1 column|&X2 columns|&X3 columns|&X4 columns|&X5 columns|&X6 columns|&X7 columns|&X8 columns||&/height +|&/height -|&/blank|&/clear");
+    "Log Layout", "!&X1 column|&X2 columns|&X3 columns|&X4 columns|&X5 columns|&X6 columns|&X7 columns|&X8 columns||&/height +|&/height -|&/blank|&/clear||&/copy the lines selected  (Cmd+C)|&/copy the lines shown");
 
 menu_uix_jgbox = make_jmenu(
     ui_jmenu_typ_opt | ui_jmenu_opt_rndrect | ui_jmenu_opt_usesel | ui_jmenu_opt_rclick | ui_jmenu_opt_notitle,
@@ -1541,6 +1541,25 @@ HP_Tagets = make_array(129);
 HP_Power = make_array(129);
 HP_Model = make_array(129);
 HP_Samples = make_array(129);
+// (2026-12-05, the user) the levels of the views "Space A" ... "D" taken at other points of the path than the outputs
+// (see Espaces-Space3D, sx_LvMode) : tap 0 all the projectors (their dry, before the reverbs), 1 the inputs of the
+// listeners (after the reverbs and the limiters, before Espaces-Listener), 2 ... 5 the projector of the view A ... D
+// alone (its own share of the outputs : the outputs after it minus before it, lvt_snap). Measured in @sample only when
+// asked : @gfx writes the time of its last request (lvt_req) and the projector of the view (lvt_vp, 1 ...) ; @block
+// turns them on (lvt_on, within 0.5 s), maps each projector to its tap (lvt_pm : tap + 1) and the view to the tap it
+// reads (lvt_tv : two views of one projector share the first one) ; the peaks lvt_smp become the powers lvt_pow
+// every 40 ms, as HP_Samples -> HP_Power
+LVT_N = 6;
+LVT_PMX = 64;
+lvt_smp = make_array(LVT_N * 128);
+lvt_pow = make_array(LVT_N * 128);
+lvt_req = make_array(LVT_N);
+lvt_on = make_array(LVT_N);
+lvt_vp = make_array(4);
+lvt_tv = make_array(4);
+lvt_pm = make_array(LVT_PMX);
+lvt_snap = make_array(128);
+i__k = 0; loop(4, lvt_tv[i__k] = 2 + i__k; i__k += 1;);
 HP_Pos_X = make_array(129);
 HP_Pos_Y = make_array(129);
 HP_Flgs = make_array(129);
@@ -2926,6 +2945,13 @@ local(pp, i, a, b)
 // or curve(`points, c, a [, type]) (see crv_OpCurve, mSL_Curves)
 function mSL_141(argc, argv) ( crv_OpCurve(argc, argv); );
 
+// A text file written by CMGS-auxiliary.eel in the folder Data of the project (the exports of the modules "Edit", "Curves",
+// "MetaSurface" ... ; 2026-11-24 : before the editors of the curves ; 2026-12-05 : before mSL_Layout and Espaces-Set-Table)
+<? include("CMGS-libs/mSL_Export.jsfx-inc"); ?>
+esp_xBody = 0; // (2026-12-05) 1 : the exports of the modules write only their settings (the module Settings, scr_HostPart)
+// The rubric "Layout" (2026-12-05 in Espaces, see mSL_Layout) : the tabs, the panes, the modules, their heights (before
+// Set_Table) ; settings(data( Settings log session ... )) : the texts of the module Settings in the log
+<? include("CMGS-libs/mSL_Layout.jsfx-inc"); ?>
 <? include("CMGS-libs/Espaces-Set-Table.jsfx-inc"); ?>
 
 <? include("CMGS-libs/Espaces-XML.jsfx-inc"); ?>
@@ -3126,7 +3152,17 @@ function pns_Host_Modules(itdsp)
     blockDispNames[(itdsp += 1)] = "Reverb A"; blockDispNames[(itdsp += 1)] = "Reverb B";
     blockDispNames[(itdsp += 1)] = "Reverb C"; blockDispNames[(itdsp += 1)] = "Reverb D";
     pns_GrpTtl[8] = ">Reverb"; pns_GrpSum[8] = 0; pns_GrpFst[8] = blockRvb0; pns_GrpNb[8] = 4; // (4, not RVB_N : set later in @init)
-    pns_GrpCnt = 9;
+    // the modules "Listener A" ... "D" (2026-12-05, step 1 of "Le point d'écoute", see Espaces-Listener ; after "Reverb D" : the
+    // numbers of the modules are saved), in the sub-menu "Listener"
+    blockLsn0 = itdsp + 1;
+    blockDispNames[(itdsp += 1)] = "Listener A"; blockDispNames[(itdsp += 1)] = "Listener B";
+    blockDispNames[(itdsp += 1)] = "Listener C"; blockDispNames[(itdsp += 1)] = "Listener D";
+    pns_GrpTtl[9] = ">Listener"; pns_GrpSum[9] = 0; pns_GrpFst[9] = blockLsn0; pns_GrpNb[9] = 4; // (4 : LSN_N, set later)
+    // the module "Settings" (2026-12-05, see mSL_Settings : the exports of the state by parts, the Profile ; after "Listener D" :
+    // the numbers of the modules are saved)
+    blockSettings = (itdsp += 1);
+    blockDispNames[blockSettings] = "Settings";
+    pns_GrpCnt = 10;
     itdsp;
 );
 
@@ -3158,9 +3194,7 @@ function d3_Pad_Modes(pad, labs, colrs, n) local(i, c)
     );
 );
 
-// A text file written by CMGS-auxiliary.eel in the folder Data of the project (the exports of the modules "Edit", "Curves",
-// "MetaSurface" ... ; 2026-11-24 : before the editors of the curves)
-<? include("CMGS-libs/mSL_Export.jsfx-inc"); ?>
+// (mSL_Export : 2026-12-05, moved before Espaces-Set-Table, with mSL_Layout)
 
 // The curves (2026-11-24, see mSL_Curves : from the module Curves of Interstys) : 64 envelopes and waveforms, saved with the
 // project, the editors "Curves A" ... "D" ; their tables read by the MetaSurfaces and the spatial projectors (before them) ;
@@ -3182,6 +3216,8 @@ crv_trjHost = 1; // (2026-11-29 : the curves and the trajectories of the modules
 // (2026-12-03, step 7) the reverbs A ... D, the dry and the sends of the projectors, the modules "Reverb A" ... "D" (see
 // Espaces-Reverb ; after Space3D : sx_Nth ; before Projectors : the line of the reverbs of the views "Projector A" ... "H")
 <? include("CMGS-libs/Espaces-Reverb.jsfx-inc"); ?>
+// (2026-12-05) the listening points, the modules "Listener A" ... "D" (see Espaces-Listener ; after Reverb : rvb_Menu, RVB_K)
+<? include("CMGS-libs/Espaces-Listener.jsfx-inc"); ?>
 
 // The modules "Global", "Projector A" ... "H" and "Projectors" : the settings of the projectors (part 2 : after sliderevent)
 <? prv_part = 1; include("CMGS-libs/Espaces-Projectors.jsfx-inc"); ?>
@@ -3220,6 +3256,113 @@ fm_Init();
 
 // The rubric "GUI" (2026-11-21, see mSL_GUI), part 2 : the module "GUI" (functions only)
 <? jg_part = 2; include("CMGS-libs/mSL_GUI.jsfx-inc"); ?>
+
+/*
+    (2026-12-05) The module "Settings" (see mSL_Settings) : the exports of the state of Espaces by parts, and the Profile.
+    The parts of Espaces, after Layout and GUI, in the order of the file (what a part uses comes before it) ; each one written
+    by the functions of the export of its module, as settings(data( ... )) :
+        Clear           clear (the configuration emptied : the configurations, the sources, the speakers ...)
+        Speakers        hppos : the named layouts, the one in use (cg_XpSpk)
+        Sources         source n : the sources of the spatial projectors (cg_XpSrc)
+        Configurations  conf n, defaultconf, scene / group, end (cg_XpConf)
+        Presets         prop n : the presets of projectors (cg_XpProp)
+        Edit            Edit A ... D : the editors that have points (ed_XpLines)
+        Trajectories    trajectory n : the library (tr_XpLines)
+        Curves          Curve ... : the curves, then the exact values of the sampled ones (crv_XpCurve, crv_XpSamples)
+        MetaSurfaces    MetaSurface n : those used (a configuration, or a name : as ms_ExportK)
+        Sound Brushes   SoundBrush n : those used (a setting changed, or a name)
+        Metas           Meta "name" ... End : the meta-algorithms (ma_XpMark, ma_XpBody)
+        Reverbs         Reverb A ... D : their settings, the sends and the dry of the projectors (rvb_XText)
+        Listeners       Listener A ... D (lsn_XText)
+        Background      bgcolor : the colors of the background, when they were set
+    The session : all of them ; the profile (the stable environment) : Clear, the place, the diffusion, Background, Layout,
+    GUI ; the selection by default : all but Clear.
+*/
+#scr_App = "Espaces";
+function scr_HostRun(fname) ( doMslCompile(fname); );
+// the MetaSurface or Sound Brush i is exported (as ms_ExportK : used, or named)
+function esp_XpMsUsed(i, sb) local(b)
+(
+    b = ms_E(i);
+    (sb ? b[ms_eUsed] : (ms_N(i) > 0)) || (strlen(ms_Name(i, #esp_xe)) > 0);
+);
+function scr_HostHas(tag) local(i, r, q)
+(
+    r = 0;
+    ((tag === 'clr') || (tag === 'cnf') || (tag === 'rvb') || (tag === 'lsn')) ? (r = 1) :
+    (tag === 'spk') ? (r = cg_XpHas(0)) :
+    (tag === 'src') ? (r = cg_XpHas(1)) :
+    (tag === 'prp') ? (r = cg_XpHas(3)) :
+    (tag === 'edt') ? ( i = 0; loop(ED_NV, q = ed_St(i); (q[ed_sN] > 0) ? (r = 1); i += 1;); ) :
+    (tag === 'trj') ? ( i = 0; loop(SP_NTRJ, (sp_trN[i] > 0) ? (r = 1); i += 1;); ) :
+    (tag === 'crv') ? ( i = 0; loop(CRV_MX, crv_Ex(i) ? (r = 1); i += 1;); ) :
+    (tag === 'msf') ? ( i = 0; loop(MS_NLIB, esp_XpMsUsed(i, 0) ? (r = 1); i += 1;); ) :
+    (tag === 'sbr') ? ( i = MS_NLIB; loop(MS_NLIB, esp_XpMsUsed(i, 1) ? (r = 1); i += 1;); ) :
+    (tag === 'mta') ? ( i = 0; loop(MA_N, ma_Def(i) ? (r = 1); i += 1;); ) :
+    (tag === 'bgc') ? (r = cg_bgSet);
+    r;
+);
+function scr_HostPart(tag, kind) local(i, q)
+(
+    (tag === 'clr') ? xpt_Line("settings(data( clear ));") :
+    (tag === 'spk') ? ( xpt_Line("settings(data("); cg_XpSpk(); xpt_Line("));"); ) :
+    (tag === 'src') ? ( xpt_Line("settings(data("); cg_XpSrc(); xpt_Line("));"); ) :
+    (tag === 'cnf') ? ( xpt_Line("settings(data("); cg_XpConf(); xpt_Line("));"); ) :
+    (tag === 'prp') ? ( xpt_Line("settings(data("); cg_XpProp(); xpt_Line("));"); ) :
+    (tag === 'edt') ? (
+        xpt_Line("settings(data(");
+        i = 0; loop(ED_NV, q = ed_St(i); (q[ed_sN] > 0) ? ed_XpLines(i); i += 1;);
+        xpt_Line("));");
+    ) :
+    (tag === 'trj') ? (
+        xpt_Line("settings(data(");
+        i = 0; loop(SP_NTRJ, (sp_trN[i] > 0) ? tr_XpLines(i); i += 1;);
+        xpt_Line("));");
+    ) :
+    (tag === 'crv') ? (
+        xpt_Line("settings(data(");
+        i = 0; loop(CRV_MX, crv_Ex(i) ? crv_XpCurve(i); i += 1;);
+        xpt_Line("));");
+        crv_xLog = 0; i = 0; loop(CRV_MX, crv_Ex(i) ? crv_XpSamples(i); i += 1;); // (the sampled curves : their exact values)
+    ) :
+    (tag === 'msf') ? (
+        ms_xpK = 0; xpt_Line("settings(data(");
+        i = 0; loop(MS_NLIB, esp_XpMsUsed(i, 0) ? ms_XpEntry(i); i += 1;);
+        xpt_Line("));");
+    ) :
+    (tag === 'sbr') ? (
+        ms_xpK = 1; xpt_Line("settings(data(");
+        i = MS_NLIB; loop(MS_NLIB, esp_XpMsUsed(i, 1) ? ms_XpEntry(i); i += 1;);
+        xpt_Line("));"); ms_xpK = 0;
+    ) :
+    (tag === 'mta') ? (
+        i = 0;
+        loop(MA_N,
+            ma_Def(i) ? ( ma_XpMark(i); xpt_Line("settings(data("); ma_XpBody(i); xpt_Line("));"); );
+            i += 1;
+        );
+    ) :
+    (tag === 'rvb') ? ( esp_xBody = 1; i = 0; loop(RVB_N, rvb_XText(i); i += 1;); esp_xBody = 0; ) :
+    (tag === 'lsn') ? ( esp_xBody = 1; i = 0; loop(LSN_N, lsn_XText(i); i += 1;); esp_xBody = 0; ) :
+    (tag === 'bgc') ? ( sprintf(#esp_xl, "settings(data( bgcolor 0x%06X 0x%06X ; ));", cg_bg1, cg_bg2); xpt_Line(#esp_xl); );
+);
+<? include("CMGS-libs/mSL_Settings.jsfx-inc"); ?>
+// the parts of Espaces (after Layout and GUI ; see above)
+i__a = SCR_FSES | SCR_FPRO | SCR_FDEF; i__p = SCR_FSES | SCR_FDEF;
+scr_PartAdd('clr', "Clear", "Diffusion", SCR_FSES | SCR_FPRO);
+scr_PartAdd('spk', "Speakers", "Diffusion", i__a);
+scr_PartAdd('src', "Sources", "Diffusion", i__a);
+scr_PartAdd('cnf', "Configurations", "Diffusion", i__a);
+scr_PartAdd('prp', "Presets", "Diffusion", i__a);
+scr_PartAdd('edt', "Edit", "Shapes", i__p);
+scr_PartAdd('trj', "Trajectories", "Shapes", i__p);
+scr_PartAdd('crv', "Curves", "Shapes", i__p);
+scr_PartAdd('msf', "MetaSurfaces", "Meta", i__p);
+scr_PartAdd('sbr', "Sound Brushes", "Meta", i__p);
+scr_PartAdd('mta', "Metas", "Meta", i__p);
+scr_PartAdd('rvb', "Reverbs", "Effects", i__p);
+scr_PartAdd('lsn', "Listeners", "Effects", i__p);
+scr_PartAdd('bgc', "Background", "Interface", i__a);
 
 // Default configuration : the first tab with 2 empty panes (no module shown by default : 2026-11-10), the second one
 // with the live display
@@ -4994,6 +5137,26 @@ sp_Block();
 fm_Block();
 // the reverbs : their settings and work areas prepared by @gfx, the gains of the projectors (2026-12-03, see Espaces-Reverb)
 rvb_Block();
+// the listening points : the speakers and the settings staged by @gfx, the targets, the ramps (2026-12-05, see Espaces-Listener)
+lsn_Block();
+// (2026-12-05) the taps of the levels asked by the views Space A ... D (see lvt_smp in @init) ; a tap turned on starts
+// from silence
+b__i = 0; b__t = time_precise();
+loop(LVT_N,
+    b__o = ((b__t - lvt_req[b__i]) < 0.5);
+    (b__o && !lvt_on[b__i]) ? ( memset(lvt_smp + b__i * 128, 0, 128); memset(lvt_pow + b__i * 128, 0, 128); );
+    lvt_on[b__i] = b__o;
+    b__i += 1;
+);
+memset(lvt_pm, 0, LVT_PMX);
+b__i = 0;
+loop(4,
+    lvt_tv[b__i] = 2 + b__i; b__p = lvt_vp[b__i];
+    (lvt_on[2 + b__i] && (b__p >= 1) && (b__p <= LVT_PMX)) ? (
+        lvt_pm[b__p - 1] ? (lvt_tv[b__i] = lvt_pm[b__p - 1] - 1) : (lvt_pm[b__p - 1] = 3 + b__i);
+    );
+    b__i += 1;
+);
 
 slsignal ? sliderevent(0);
 
@@ -5535,6 +5698,15 @@ b__wxy = timey - timez;
         HP_Samples[b__i] = 0;
         b__i += 1;
     );
+    // (2026-12-05) the taps of the views Space A ... D (lvt_smp)
+    b__i = 0;
+    loop(LVT_N,
+        lvt_on[b__i] ? (
+            b__q = lvt_smp + b__i * 128; b__r = lvt_pow + b__i * 128;
+            b__j = 0; loop(actchout, b__r[b__j] = max(-10, log(b__q[b__j])) + 10; b__q[b__j] = 0; b__j += 1;);
+        );
+        b__i += 1;
+    );
     spcnt = 0;
 
     /*
@@ -5626,6 +5798,8 @@ while ((ppro = dlist[0]) > 0) (
     ((s__pst = ppro[prx_activity]) & prx__activ) ? (
         // (2026-12-03) a projector whose dry is not 0 dB, or that sends to a reverb, plays into rvb_tmp (the global
         // "outputs" set to it for its time ; see Espaces-Reverb, rvb_Mix)
+        // (2026-12-05) the projector shown alone by a view Space A ... D (lvt_pm : its tap + 1) : the outputs before it
+        (s__lvt = lvt_pm[min(LVT_PMX - 1, ppro[prx_fident] - 1)]) ? memcpy(lvt_snap, outputs, actchout);
         (s__rvp = rvb_has[ppro[prx_fident] - 1]) ? ( s__rvo = outputs; outputs = rvb_tmp; memset(rvb_tmp, 0, actchout); );
         // Update the actual out values
         (ppro[prx_flupdat] && interpallowed) ? ( // Evolution of the output matrix
@@ -5704,6 +5878,11 @@ while ((ppro = dlist[0]) > 0) (
         );
         // (2026-12-03) the dry to the outputs, the sends to the buses of the reverbs
         s__rvp ? ( outputs = s__rvo; rvb_Mix(ppro[prx_fident] - 1); );
+        // (its own share : the outputs after it minus before it)
+        s__lvt ? (
+            s__lvb = lvt_smp + (s__lvt - 1) * 128;
+            s__lk = 0; loop(actchout, s__lvb[s__lk] = max(s__lvb[s__lk], abs(outputs[s__lk] - lvt_snap[s__lk])); s__lk += 1;);
+        );
         ppro[prx_date] = timec;
     );
 );
@@ -5711,12 +5890,18 @@ while ((ppro = dlist[0]) > 0) (
 
 s__t2 = time_precise(); cpu_acc[1] += s__t2 - s__t1; // (2026-12-03) the cost of the projectors
 
+// (2026-12-05) the level of all the projectors (their dry), for the views Space A ... D (lvt_smp, tap 0)
+lvt_on[0] ? ( s__lk = 0; loop(actchout, lvt_smp[s__lk] = max(lvt_smp[s__lk], abs(outputs[s__lk])); s__lk += 1;); );
 // (2026-12-03) the reverbs : each one on its bus, its wet signal to the outputs (see Espaces-Reverb)
 rvb_Sample();
 s__t3 = time_precise(); cpu_acc[2] += s__t3 - s__t2; // the cost of the reverbs
 
 // the modules "Limiter", "VU meter" on the outputs (see GM-Meters-Modules)
 fm_act ? fm_Sample(1, outputs, actchout);
+// (2026-12-05) the level heard by the listeners (after the reverbs and the limiters), for the views Space A ... D (tap 1)
+lvt_on[1] ? ( s__lvb = lvt_smp + 128; s__lk = 0; loop(actchout, s__lvb[s__lk] = max(s__lvb[s__lk], abs(outputs[s__lk])); s__lk += 1;); );
+// (2026-12-05) the listening points : the outputs into their lines, the channels of the listeners (see Espaces-Listener)
+lsn_Sample();
 
 // Output the values - compute the power
 ouch = s__mch = 0;
@@ -5730,6 +5915,7 @@ loop(actchout,
     (s__mch >= 1) ? (u__zx0 = -1) ;
          ouch+=1;
 );
+lsn_Beyond(); // (2026-12-05 : the channels of the listeners beyond the outputs of Espaces, in the track)
 
 
 
@@ -5778,6 +5964,8 @@ s__wxy = timesy - timesz;
 
 
 @serialize
+// (2026-12-05) a state with data loaded : not a blank instance (its profile is not run, see mSL_Settings)
+scr_SerStart();
 // The tabs names and the tabs and panes configuration (see pns_Serialize, mSL_Panes.jsfx-inc)
 pns_Serialize();
 // the volumes of the projectors (serialBlock, read by pns_Serialize) : 0 dB at most since 2026-11-12 (older projects : up
@@ -5830,6 +6018,11 @@ ma_Serialize();
 // the reverbs, the dry and the sends of the projectors (2026-12-03, see Espaces-Reverb ; the last record : older projects end
 // before it)
 rvb_Serialize();
+// the listening points (2026-12-05, see Espaces-Listener ; older projects end before it)
+lsn_Serialize();
+// the module "Settings" : the Profile, the name of the exports, the parts checked (2026-12-05, see mSL_Settings ; the last
+// record : older projects end before it)
+scr_Serialize();
 
 
 @gfx
@@ -6102,7 +6295,9 @@ mSL_loc_cnt0 += 1;
     (gc_run_phaz != 0) ? (
         (gc_run_phaz === 1) ? (
             gc_count += 1;
-            sprintf(#dbg_trace10, "Starting GC %d [free:%d  used:%d] ", gc_count, mm_show_ttf, mm_show_ttu);
+            // (2026-12-07, the user) the lines of the GC written in the log at its end (mSL_log : this is @gfx too), no
+            // longer through #dbg_trace10 ... 12, copied once a second only : two GCs in a second lost the lines of the first
+            sprintf(#gc_trS, "Starting GC %d [free:%d  used:%d] ", gc_count, mm_show_ttf, mm_show_ttu);
             (mSL_Dyn_Tr & 4) ? (
                 sprintf(#gfxu, "Starting a GC [free:%d  used:%d] ", mm_show_ttf, mm_show_ttu);
                 mSL_log(SysLogBox, #gfxu);
@@ -6124,17 +6319,15 @@ mSL_loc_cnt0 += 1;
             gc_run_phaz = 3; // This is over
             mSL_gc_end = time_precise() + timeD;
             mSL_errX = max(mSL_errX, max(mSL_errC, mSL_errM));
+            mSL_log(SysLogBox, #gc_trS);
+            // (2026-12-07 : one line for an error, its format fixed : the number of the GC, the error, the duration)
             (mSL_errX) ? (
-                sprintf(#dbg_trace11, "GC %d Err: %d - Dur %.2f ms", mSL_errX,
-                        1000 * (mSL_gc_end - mSL_gc_start));
-            );
-            ((FlagsTbVals[Flgs_GC] & 1) && mSL_errX) ? (
-                sprintf(#gfxu, "GC Err: %d - Dur %.2f ms", gc_count, mSL_errX,
-                        1000 * (mSL_gc_end - mSL_gc_start));
+                sprintf(#gfxu, "GC %d Err: %04d - Dur %.2f ms", gc_count, mSL_errX, 1000 * (mSL_gc_end - mSL_gc_start));
                 mSL_log(SysLogBox, #gfxu);
             );
             mSL_gc_MaxDur = max(mSL_gc_end - mSL_gc_start, mSL_gc_MaxDur);
-            sprintf(#dbg_trace12, "Ending GC %d [free:%d  used:%d] ", gc_count, mm_show_ttf, mm_show_ttu);
+            sprintf(#gc_trS, "Ending GC %d [free:%d  used:%d] ", gc_count, mm_show_ttf, mm_show_ttu);
+            mSL_log(SysLogBox, #gc_trS);
         );
     ) :
 
@@ -6413,9 +6606,11 @@ local (uix_jneed, uix_jmini, k, w, siz, u_ch, ent, nbcol)
    Display a log/trace
 */
 function show_SysLog(blnb, box)
-local (h1, h3, disps, mini, avail, uix_jneed, uix_jmini, ptr, nc, as, fl, flg, zzmi, xx, ii, u_ch, siz, dep, had, thgh)
+local (h1, h3, disps, mini, avail, uix_jneed, uix_jmini, ptr, nc, as, fl, flg, zzmi, xx, ii, u_ch, siz, dep, had, thgh, lst, kk, nw)
 (
     sysout_Poll(); // (the confirmation of the keys p, P : see mSL_show_Utilities)
+    mcon_PastePoll(); // (2026-12-07) the answer of a copy into the clipboard (lsel_CopySel, see mSL_Console)
+    lst = lsel_For(box); // (2026-12-07) the selection of lines of this log (lsel_* in mSL_Console)
     disps = box[4]; mini = 2;
     h1 = uix_jBoxHeight(mini);
     h3 = uix_jBoxHeight(disps);
@@ -6481,7 +6676,9 @@ local (h1, h3, disps, mini, avail, uix_jneed, uix_jmini, ptr, nc, as, fl, flg, z
                     ii = 0; loop(as,
                         strcpy(fl + ii, ""); ii += 1;
                     );
-                );
+                ) :
+                (xx === 13) ? lsel_CopySel(lst) :  // (2026-12-07) the lines selected, the lines shown : into the clipboard
+                (xx === 14) ? lsel_CopyShown(lst);
             );
 
             (zzmi) ? (
@@ -6516,6 +6713,7 @@ local (h1, h3, disps, mini, avail, uix_jneed, uix_jmini, ptr, nc, as, fl, flg, z
                     (u_ch === '6') ? (box[5] = 6;) :
                     (u_ch === '7') ? (box[5] = 7;) :
                     (u_ch === '8') ? (box[5] = 8;) :
+                    (u_ch === 3) ? lsel_CopySel(lst) : // (2026-12-07) Cmd+C : the lines selected, into the clipboard
                     (u_ch === 'p') ? (sysout(box);) : // log in a text file (see mSL_show_Utilities)
                     (u_ch === 'P') ? (sysout(box, 31);) : // the log in the console of CMGS-auxiliary.eel, to copy it
                     (u_ch = 0); // not a key of the log
@@ -6526,6 +6724,17 @@ local (h1, h3, disps, mini, avail, uix_jneed, uix_jmini, ptr, nc, as, fl, flg, z
             nc = max(1, min(nc, floor(gfx_w/ui_jscale()/gfx_colL_width))); // narrow window: fewer columns
 
             ui_jshow_color = ui_jcolor_text;
+            // (2026-12-07) the selection of lines : a clic on a line, Shift + clic, a drag (lsel_Begin) ; kk : the age of a
+            // line (0 : the newest one)
+            // (2026-12-07) the scrollbar on the right (lsel_Scroll : its thumb dragged, a clic in the strip : a page ; the
+            // newest line at the top) ; nw : the lines written
+            nw = box[8] ? box[2] - 1 : box[3];
+            // (2026-12-07, the user) never beyond the oldest line : after it, the ring holds the end mark "_____" and the
+            // lines never written, then the newest lines again (shown in the middle of the text)
+            box[7] = min(box[7], max(0, nw - 1));
+            box[7] = lsel_Scroll(lst, box[7], nw, 1);
+            lsel_Begin(lst, box, 2 * box[2]);
+            kk = box[7];
             siz = box[2];
             dep = siz - 1; had = box[6];
             ptr = (box[3] + dep + 16*siz - box[7]) % siz; // last inserted line
@@ -6557,13 +6766,13 @@ local (h1, h3, disps, mini, avail, uix_jneed, uix_jmini, ptr, nc, as, fl, flg, z
                     #txt = fl + ptr; // line to print
                     (strlen(#txt) === 0) ? #txt = " ";
                     thgh = ui_wraptext_height(#txt) + had;
-                    (ui_height() >= thgh) ? (
+                    ((ui_height() >= thgh) && (kk < nw)) ? ( // (2026-12-07 : the lines written only, see above)
                         // put the string
                         ui_split_top(thgh);
-                            // ui_pcolor(ui_jshow_color);
+                            lsel_Line(lst, kk) ? ui_pcolor(ui_jshow_color); // (2026-12-07 : its background when selected)
                             ui_wraptext(#txt);
                         ui_pop();
-                        ptr = (ptr + dep) % siz;
+                        ptr = (ptr + dep) % siz; kk += 1;
                     ) : (
                         flg = 0;
                     );
@@ -6808,6 +7017,10 @@ while (g__efi) (
             // fname_ld = efs; // the file name
             // doreload = 1;
             freceived = 17213.5
+        ) :
+        // (2026-12-05) dropped on the module Settings : it becomes the Profile, not compiled (see mSL_Settings)
+        scr_DropCheck(g__efs) ? (
+            0;
         ) :
         (match ("*mSL", g__efs)) ? (
             //sprintf(#s, "*  Compile: %s  (%d)  *", efs, strlen(#efs)); mSL_log(SysLogBox, #s);
@@ -7645,6 +7858,12 @@ function show_Module(igb)
     ) :
     ((igb >= blockRvb0) && (igb < blockRvb0 + RVB_N)) ? (
         show_Reverb_Pad(igb, igb - blockRvb0); // (the modules "Reverb A" ... "D", 2026-12-03, Espaces-Reverb)
+    ) :
+    ((igb >= blockLsn0) && (igb < blockLsn0 + LSN_N)) ? (
+        show_Listener_Pad(igb, igb - blockLsn0); // (the modules "Listener A" ... "D", 2026-12-05, Espaces-Listener)
+    ) :
+    (igb === blockSettings) ? (
+        scr_Show(blockSettings); // (the module "Settings", 2026-12-05, mSL_Settings)
     );
 );
 
@@ -7679,6 +7898,10 @@ fm_Gfx(actchin, actchout);
 // the reverbs : their settings staged, their work areas (2026-12-03, even when the window is closed : see Espaces-Reverb)
 rvb_Gfx();
 mb_RvbReq(); // (2026-12-03 : the LFO of the preset Spirale, see Espaces-Meta)
+// the listening points : the room, the speakers, their settings staged (2026-12-05, see Espaces-Listener)
+lsn_Gfx();
+// the module "Settings" : a blank instance (its profile), the prompt of the name closed, an export written (2026-12-05)
+scr_Frame();
 // the project marked as changed after the requests of the modules, the generic sliders of an older project set to 0
 // (see Espaces-Projectors)
 gl_Gfx();

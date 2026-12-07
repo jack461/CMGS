@@ -8,6 +8,10 @@
 #       options   --timeout s   the longest run of one script (idle), default 120
 #                 --wait s      the wait after the start of REAPER, before the first script, default 10
 #                 --keep        REAPER stays open at the end (else : the copy of the project saved, REAPER quits)
+#                 --clip        (2026-12-07) CMGS-auxiliary.eel reads the clipboard (its command 32, the Paste of the mSL
+#                               Console), "clip n : text" in REAPER/CMGS-run-result.txt, compared with pbpaste ; then
+#                               writes a text of test into it (its command 33, the Copy), compared after the run ; the
+#                               text of the clipboard of before is put back (only a text : an image would be lost)
 #   cmgs_test.sh --install      installs REAPER/Scripts/__startup.lua (starts CMGS-auxiliary.eel with REAPER)
 #   cmgs_test.sh --restore      after a run that did not end (REAPER left open, then quit by hand) : the last project and
 #                               the recent projects of REAPER put back as before the run, the copy of the project removed
@@ -92,17 +96,18 @@ if [ "${1:-}" = "--install" ]; then
 fi
 
 # ---- options, arguments
-TIMEOUT=120; WAIT=10; KEEP=0
+TIMEOUT=120; WAIT=10; KEEP=0; CLIP=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --timeout) TIMEOUT="$2"; shift 2 ;;
         --wait) WAIT="$2"; shift 2 ;;
         --keep) KEEP=1; shift ;;
+        --clip) CLIP=1; shift ;;
         --*) die "unknown option $1" ;;
         *) break ;;
     esac
 done
-[ $# -ge 3 ] || die "usage : cmgs_test.sh [--timeout s] [--wait s] [--keep] project.RPP App script.mSL ... (or --install)"
+[ $# -ge 3 ] || die "usage : cmgs_test.sh [--timeout s] [--wait s] [--keep] [--clip] project.RPP App script.mSL ... (or --install)"
 PROJ="$1"; APP="$2"; shift 2
 [ -f "$PROJ" ] || die "no project $PROJ"
 case "$APP" in GamePlayer|Interstys|Espaces|ScriptMaster|FilePlayer) ;; *) die "unknown application $APP" ;; esac
@@ -123,6 +128,7 @@ N=0
 {
     echo "# CMGS automatic tests, $(date '+%Y-%m-%d %H:%M:%S') : $APP, $COPY"
     echo "wait $WAIT"
+    [ $CLIP -eq 1 ] && { echo "clip"; echo "clipset"; }
     for S in "$@"; do
         F="$(cd "$(dirname "$S")" && pwd)/$(basename "$S")"
         [ -f "$F" ] || { echo "cmgs_test : no script $S" >&2; continue; }
@@ -139,6 +145,7 @@ rm -f "$RESULT"
 # ---- REAPER (its settings kept : after it quits, its last project and its recent projects are put back, else it would
 # open the copy, removed, at its next start)
 cp "$INI" "$BAK" || die "can not save $INI"
+if [ $CLIP -eq 1 ]; then CLIPSAVE="$(mktemp -t cmgs-clip)"; LANG=en_US.UTF-8 pbpaste > "$CLIPSAVE"; fi
 echo "REAPER : $COPY ($N scripts in $APP)"
 "$REAPER_BIN" -nosplash -ignoreerrors "$COPY" > /dev/null 2>&1 &
 TOTAL=$((WAIT + 30 + N * (TIMEOUT + 25)))
@@ -151,6 +158,14 @@ while [ $T -lt $TOTAL ]; do
         grep -qx "done" "$RESULT" && break
     fi
 done
+if [ $CLIP -eq 1 ]; then
+    if [ "$(LANG=en_US.UTF-8 pbpaste)" = "$(printf 'CMGS clipboard test : copie, été\nline 2')" ]; then
+        echo "  clipset : the clipboard holds the text of test"
+    else
+        echo "  clipset : the clipboard does NOT hold the text of test : $(LANG=en_US.UTF-8 pbpaste | head -c 120 | tr '\n' '|')"
+    fi
+    LANG=en_US.UTF-8 pbcopy < "$CLIPSAVE"; rm -f "$CLIPSAVE"
+fi
 grep -qx "done" "$RESULT" 2>/dev/null || { echo "cmgs_test : no end after $TOTAL s (REAPER left open, its last project : the copy) : quit REAPER, then cmgs_test.sh --restore" >&2; exit 2; }
 if [ $KEEP -eq 0 ]; then
     T=0; while pgrep -x REAPER > /dev/null && [ $T -lt 60 ]; do sleep 1; T=$((T + 1)); done

@@ -15,12 +15,16 @@ CMGS plugins of the test projects once (the mailbox of the requests is new in gm
 
 ## Run
 
-    cmgs_test.sh [--timeout s] [--wait s] [--keep] project.RPP App script.mSL ...
+    cmgs_test.sh [--timeout s] [--wait s] [--keep] [--clip] project.RPP App script.mSL ...
 
 - `App`: GamePlayer, Interstys, Espaces, ScriptMaster or FilePlayer; one instance of it in the project.
 - The scripts: paths (the shell expands `CMGS-scripts/Tests/Ex-0*.mSL`).
 - `--timeout`: the longest run of one script (default 120 s); `--wait`: the wait after the start of REAPER (10 s);
   `--keep`: REAPER stays open at the end.
+  `--clip` (2026-12-07): the auxiliary script reads the clipboard (its command 32, used by the Paste of the mSL
+  Console; `CMGS-auxiliary.eel` 1.8): `clip n : text` in the results, to compare with `pbpaste`;
+  then it writes a text of test into the clipboard (command 33, the Copy of the console), checked after the run;
+  the text of the clipboard of before is put back (an image would be lost).
 - REAPER must not be running. The project is not modified: REAPER opens `<name>-autotest.RPP` (a copy, in the same
   folder), saved before REAPER quits, then removed.
 - REAPER's own settings: after it quits, its last project, its project tabs (reopened at its start) and its list of

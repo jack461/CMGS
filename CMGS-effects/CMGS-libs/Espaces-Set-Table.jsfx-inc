@@ -11,6 +11,7 @@
     (2026-11-24) The blocks "Curve" (the curves of the modules Curves, mSL_Curves : crv_TbCurve) and "MetaSurface" (the
     library of the MetaSurfaces : mst_Meta, below), as the blocks Edit : only if everything is read without error.
     (2026-12-03) The blocks "Reverb" (the reverbs A ... D : rvt_Tb, below), the same way.
+    (2026-12-05) The blocks "Listener" (the listening points A ... D : lst_Tb, below), the same way.
 */
 
 @init
@@ -118,7 +119,8 @@ function d3_IsKeyword(w)
     (w === crv_kCurve) || (w === mst_kMeta) || // (2026-11-24 : the blocks Curve, mSL_Curves, and MetaSurface, below)
     (w === mst_kSB) || // (2026-11-30 : the blocks SoundBrush)
     (w === mta_kMeta) || // (2026-12-01 : the blocks Meta, the meta-algorithms)
-    (w === rvt_kRev); // (2026-12-03 : the blocks Reverb)
+    (w === rvt_kRev) || // (2026-12-03 : the blocks Reverb)
+    (w === lst_kLsn); // (2026-12-05 : the blocks Listener)
 );
 
 // A block Edit (its word read) : read in the work area of its editor (ed_tf2, ed_tpt2, ed_tnm2 ; the blocks of the same
@@ -1000,6 +1002,120 @@ function rvt_Stage(ok) local(i)
 );
 
 /*
+    (2026-12-05) The blocks "Listener" of the settings : the listening points A ... D (Espaces-Listener), as written by the
+    export of a module "Listener" :
+
+        Listener A  output Stereo  channel Auto  mode Replace  level 0  mute Off
+            at 4.45 6.25 1.2  yaw 0  pitch 0  roll 0
+            pair ORTF  spacing 0.17  angle 55  directivity 0.5  width 1
+            delays Real  gain Distance  mindist 0.5
+        End
+
+    Listener X (A ... D, or 1 ... 4), then keys in any order, up to the first word that is not one of them (End : the end
+    of the block) : output Off|Stereo ; channel Auto|1 ... 128 (the first one) ; mode Replace|Add ; level dB (-60 ... 24) ;
+    mute On|Off ; at x y z (metres, kept in its limits) ; yaw, pitch, roll (degrees) ; pair AB|XY|ORTF|NOS|Blumlein|MS|Mono
+    (applied first : its spacing, angle, directivity ; those given override them) ; spacing (m), angle (+- degrees),
+    directivity (1 omni ... 0 figure 8), width (the stereo image : 0 mono, 1 as taken, 2 wider ; MS : its side) ; delays Real|Aligned ; gain Distance|None (1 / d, or none) ; mindist
+    (m) ; outside 0|1|2|4 (Off, On : 0, 1 ; 2026-12-07 : the limits of its position, the room or 1, 2, 4 rooms beyond
+    each wall ; at : kept in them) ; room X Y Z (metres : the size of the room, hppos size, for all the listeners). Read in a work area (lst_w : pairs
+    value, given), merged without error into the area staged (lst_s, lst_rdy), applied by lsn_SetApply (@gfx,
+    Espaces-Listener). Errors 2520 ... 2522. Only globals here : the sizes are literals (LST_RS items per listener : its
+    LSN_S = 40 words, the pair + 1 ; then the room, 3 items).
+*/
+LST_RS = 41; LST_R0 = 4 * LST_RS; LST_N = LST_R0 + 3;
+lst_w = make_array(2 * LST_N); lst_s = make_array(2 * LST_N); lst_rdy = 0; lst_use = 0;
+lst_kLsn = mSL_symbol("Listener");
+lst_kOut = mSL_symbol("output"); lst_kCh = mSL_symbol("channel"); lst_kMode = mSL_symbol("mode"); lst_kLvl = mSL_symbol("level");
+lst_kMute = mSL_symbol("mute"); lst_kAt = mSL_symbol("at"); lst_kYaw = mSL_symbol("yaw"); lst_kPit = mSL_symbol("pitch");
+lst_kRol = mSL_symbol("roll"); lst_kPair = mSL_symbol("pair"); lst_kSp = mSL_symbol("spacing"); lst_kAng = mSL_symbol("angle");
+lst_kDir = mSL_symbol("directivity"); lst_kWd = mSL_symbol("width"); lst_kDel = mSL_symbol("delays"); lst_kGain = mSL_symbol("gain");
+lst_kMin = mSL_symbol("mindist"); lst_kRoom = mSL_symbol("room"); lst_kAuto = mSL_symbol("Auto");
+lst_kExt = mSL_symbol("outside"); // (2026-12-07)
+// an item given in the work area
+function lst_Put(n, x) ( lst_w[2 * n] = x; lst_w[2 * n + 1] = 1; );
+// a word of the list (n texts separated by |) : its rank ; -1 and an error otherwise
+function lst_Enum(key, list, n) local(w, i, k)
+(
+    w = ed_Tb_Next(); k = -1; i = 0;
+    while ((k < 0) && (i < n)) ( rvt_Nth(list, i, #rvt_t); (mSL_symbol(#rvt_t) === w) ? (k = i); i += 1; );
+    (k < 0) ? (
+        sprintf(#ed_tbw, "Listener : %s : %s is not one of %s", key, (w === ed_tbEnd) ? "(the end)" : mSL_edit_value(#ed_tbv, w), list);
+        ed_Tb_Err(2522, #ed_tbw);
+    );
+    k;
+);
+// a number of the key (its item n of the listener k)
+function lst_Num(k, n, key, lo, hi) ( lst_Put(k * LST_RS + n, ed_Tb_NumC(key, lo, hi, 2521)); );
+// A block Listener (its word read) : read in the work area ; returns the listener, or -1
+function lst_Tb() local(w, k, x, go)
+(
+    !rvt_ok ? rvt_Init();
+    !lst_use ? ( memset(lst_w, 0, 2 * LST_N); lst_use = 1; );
+    w = ed_Tb_Next();
+    k = (w === ed_tkA) ? 0 : (w === ed_tkB) ? 1 : (w === ed_tkC) ? 2 : (w === ed_tkD) ? 3 :
+        ((abs(w) < mSL_CharConst) && !mSL_isString(w) && (w === floor(w)) && (w >= 1) && (w <= 4)) ? w - 1 : -1;
+    (k < 0) ? (
+        sprintf(#ed_tbw, "Listener %s : a listener A, B, C, D (or 1 ... 4) is expected", (w === ed_tbEnd) ? "(the end)" : mSL_edit_value(#ed_tbv, w));
+        ed_Tb_Err(2520, #ed_tbw);
+    );
+    go = (k >= 0);
+    while (go && (ed_tberr === 0)) (
+        w = ed_Tb_Peek();
+        (w === lst_kOut) ? ( ed_Tb_Next(); ((x = lst_Enum("output", "Off|Stereo", 2)) >= 0) ? lst_Put(k * LST_RS + 0, x); ) :
+        (w === lst_kCh) ? (
+            ed_Tb_Next();
+            (ed_Tb_Peek() === lst_kAuto) ? ( ed_Tb_Next(); lst_Put(k * LST_RS + 1, 0); ) :
+                lst_Put(k * LST_RS + 1, floor(ed_Tb_NumC("channel", 1, 128, 2521)));
+        ) :
+        (w === lst_kMode) ? ( ed_Tb_Next(); ((x = lst_Enum("mode", "Replace|Add", 2)) >= 0) ? lst_Put(k * LST_RS + 2, x); ) :
+        (w === lst_kLvl) ? ( ed_Tb_Next(); lst_Num(k, 3, "level", -60, 24); ) :
+        (w === lst_kMute) ? ( ed_Tb_Next(); ((x = lst_Enum("mute", "Off|On", 2)) >= 0) ? lst_Put(k * LST_RS + 4, x); ) :
+        (w === lst_kAt) ? ( ed_Tb_Next(); lst_Num(k, 5, "at x", -1000, 1000); lst_Num(k, 6, "at y", -1000, 1000); lst_Num(k, 7, "at z", -1000, 1000);
+            lst_Put(k * LST_RS + 19, 1); ) :
+        (w === lst_kYaw) ? ( ed_Tb_Next(); lst_Num(k, 8, "yaw", -180, 180); ) :
+        (w === lst_kPit) ? ( ed_Tb_Next(); lst_Num(k, 9, "pitch", -90, 90); ) :
+        (w === lst_kRol) ? ( ed_Tb_Next(); lst_Num(k, 10, "roll", -180, 180); ) :
+        (w === lst_kPair) ? ( ed_Tb_Next(); ((x = lst_Enum("pair", "AB|XY|ORTF|NOS|Blumlein|MS|Mono", 7)) >= 0) ? lst_Put(k * LST_RS + 40, x + 1); ) :
+        (w === lst_kSp) ? ( ed_Tb_Next(); lst_Num(k, 12, "spacing", 0, 2); ) :
+        (w === lst_kAng) ? ( ed_Tb_Next(); lst_Num(k, 13, "angle", 0, 90); ) :
+        (w === lst_kDir) ? ( ed_Tb_Next(); lst_Num(k, 14, "directivity", 0, 1); ) :
+        (w === lst_kWd) ? ( ed_Tb_Next(); lst_Num(k, 15, "width", 0, 2); ) :
+        (w === lst_kDel) ? ( ed_Tb_Next(); ((x = lst_Enum("delays", "Real|Aligned", 2)) >= 0) ? lst_Put(k * LST_RS + 16, x); ) :
+        (w === lst_kGain) ? ( ed_Tb_Next(); ((x = lst_Enum("gain", "Distance|None", 2)) >= 0) ? lst_Put(k * LST_RS + 17, x); ) :
+        (w === lst_kMin) ? ( ed_Tb_Next(); lst_Num(k, 18, "mindist", 0.1, 5); ) :
+        (w === lst_kExt) ? (
+            // (2026-12-07) the rooms beyond the walls : 0, 1, 2, 4 (Off, On : 0, 1)
+            ed_Tb_Next(); x = ed_Tb_Peek();
+            ((abs(x) < mSL_CharConst) && !mSL_isString(x)) ? (
+                x = ed_Tb_NumC("outside", 0, 4, 2521);
+                (ed_tberr === 0) ? (
+                    ((x === 0) || (x === 1) || (x === 2) || (x === 4)) ? lst_Put(k * LST_RS + 20, (x === 4) ? 3 : x) : (
+                        sprintf(#ed_tbw, "Listener : outside %g : 0, 1, 2 or 4 (the rooms beyond the walls) is expected", x);
+                        ed_Tb_Err(2521, #ed_tbw);
+                    );
+                );
+            ) : ( ((x = lst_Enum("outside", "Off|On", 2)) >= 0) ? lst_Put(k * LST_RS + 20, x); );
+        ) :
+        (w === lst_kRoom) ? (
+            ed_Tb_Next();
+            lst_Put(LST_R0, ed_Tb_NumC("room x", 0.5, 1000, 2521)); lst_Put(LST_R0 + 1, ed_Tb_NumC("room y", 0.5, 1000, 2521));
+            lst_Put(LST_R0 + 2, ed_Tb_NumC("room z", 0.5, 1000, 2521));
+        ) :
+        ((w === kxw_end) || (w === mta_kEnd)) ? ( ed_Tb_Next(); go = 0; ) : (go = 0);
+    );
+    (ed_tberr === 0) ? k : -1;
+);
+// After the analysis : the work area merged into the area staged (lst_rdy : lsn_SetApply), without error ; else forgotten
+function lst_Stage(ok) local(i)
+(
+    (lst_use && ok) ? (
+        i = 0; loop(LST_N, lst_w[2 * i + 1] ? ( lst_s[2 * i] = lst_w[2 * i]; lst_s[2 * i + 1] = 1; ); i += 1;);
+        lst_rdy = 1;
+    );
+    lst_use = 0;
+);
+
+/*
     hppos (2026-11-18) : the positions of the speakers, written in the frame the most convenient for the person who
     describes the installation, its real dimensions, the activation of each speaker :
 
@@ -1442,6 +1558,15 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
                         // levels of the projectors toward it ; staged, applied by rvb_SetApply, see Espaces-Reverb)
                         ed_tbtbl = tbl; ed_tbn = itc; ed_tbptr = ptr;
                         rvt_Tb();
+                        ptr = ed_tbptr;
+                        xErr = ed_tberr;
+                        un = 0;
+                    ) :
+                    (curcod === lst_kLsn) ? (
+                        // (2026-12-05) a block "Listener A ..." (lst_Tb : the settings of a listening point ; staged,
+                        // applied by lsn_SetApply, see Espaces-Listener)
+                        ed_tbtbl = tbl; ed_tbn = itc; ed_tbptr = ptr;
+                        lst_Tb();
                         ptr = ed_tbptr;
                         xErr = ed_tberr;
                         un = 0;
@@ -3174,10 +3299,12 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
         mst_Stage();
         mta_Stage(1); // (2026-12-01 : the metas, see Espaces-Algo)
         rvt_Stage(1); // (2026-12-03 : the reverbs, see Espaces-Reverb)
+        lst_Stage(1); // (2026-12-05 : the listeners, see Espaces-Listener)
     ) : (
         crv_TbReset();
         mta_Stage(0);
         rvt_Stage(0);
+        lst_Stage(0);
     );
     xErr; // 0, or the first error (an error of a block Edit too)
 );
@@ -3190,6 +3317,8 @@ function Set_Table(tbl)
     // (2026-11-21) a block GUI of its own : the rubric GUI (mSL_GUI) ; otherwise the settings of Espaces, where a part
     // GUI may be in any place (d3_Settings, state 1)
     // (2026-11-22 : GUI first and a word that is not a block of Espaces after its keys : a key misspelled, error 1640)
+    // (2026-12-05) a block Layout (or Settings log ...) : the rubric Layout (mSL_Layout)
+    lay_IsLayout(tbl) ? lay_Settings(tbl) :
     jg_Own(tbl, jg_Only(tbl) || !d3_IsKeyword(jg_stopw)) ? jg_Settings(tbl) : d3_Settings(tbl, tbl[-1]);
 );
 

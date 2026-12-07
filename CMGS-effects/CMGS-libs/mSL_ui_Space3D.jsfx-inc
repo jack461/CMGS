@@ -33,7 +33,9 @@
                     controls for the play (horizontal drag) : Cmd + Alt = s3d_speed (turns per minute, -240 ... 240),
                     Cmd + Shift = s3d_mix (0 ... 1, see s3d_mkmorph) ; the value is shown during the drag
                     s3d_mtarget = 1 : Shift, Cmd and Alt drags act on the group of sources instead of the trajectory :
-                    Shift = size (s3d_gsc), Cmd = yaw (horizontal) and pitch (vertical), Alt = roll (horizontal)
+                    Shift = size (s3d_gsc), Cmd = yaw (horizontal) and pitch (vertical), Cmd + Alt = roll (horizontal ;
+                    2026-12-07, until then Alt) ; s3d_mtarget = 2 (the host, with s3d_plmode) a placement ; s3d_mtarget
+                    = 3 (2026-12-07) the balls of the host (see below) ; s3d_nospeed = 1 (the host) : no Cmd + Alt speed
                     s3d_plmode = 1 (2026-11-19, set by the host : the placement of one trajectory, Espaces) : the
                     host puts the placement into s3d_tsc, s3d_trx, s3d_try, s3d_trz, s3d_ttx ... before s3d_mouse and
                     takes it back after, with the transform of the whole path (its parent : s3d_pgs, s3d_pgrx,
@@ -61,6 +63,17 @@
                     export : <Trajectory name="" closed="true" order=""> <P x="" y="" z="" end=""/> ...)
                 dynamics : s3d_ease(curve, mode, t)
                 s3d_changed != 0 when the camera or the options were changed by the user (to save them)
+                (2026-12-05) the objects of the host (Espaces : the listening points) : s3d_xnb balls (s3d_hob, S3D_HBW
+                    words each : x y z, the radius in units of the room, r g b, a letter (0 : none), the id of the host
+                    (-1 : not draggable), 2026-12-07 : the limit of its coordinates when dragged, |x| |y| |z| <= it (0 : 1,
+                    the room)) and s3d_xnl segments (s3d_hol, S3D_HLW words each : x1 y1 z1 x2 y2 z2 r g b, its width 1 or 2 pixels), drawn
+                    over the speakers ; (2026-12-07, the mouse Head : s3d_mtarget 3 only) a clic on a ball with an id
+                    chooses it (s3d_xsel, also set by the host ; s3d_xpick for the host, which clears it ; a golden
+                    ring), the drags move the ball chosen (s3d_xmove : Alt in the plane of the screen, Shift + Alt in
+                    depth ; Cmd turned, s3d_xmvYaw radians toward the left, s3d_xmvPit up ; Cmd + Alt s3d_xmvRol) :
+                    s3d_xmv 1, s3d_xmvId, s3d_xmvX, s3d_xmvY, s3d_xmvZ (its center), read and cleared by the host ;
+                    s3d_xflat 1 (2026-12-07, set by the host) : Alt keeps the ball in its horizontal plane (z
+                    unchanged), Shift + Alt moves that plane (up = higher)
 
     Except s3d_init and s3d_load_lay (which may be called in @init), everything runs in @gfx :
     the s3d_* work globals are never touched by @block. @block may write the gains and levels.
@@ -100,6 +113,12 @@ s3d_Az3D = 0.45;            // the "3D view" camera
 s3d_El3D = 0.30;
 s3d_Dist3D = 4.2;
 s3d_style = 0;              // 0 : gains and levels as balls ; 1 : gains as crosses, levels as halos
+// (2026-12-05) items of the host at the end of the menu of the view (s3d_menu) : #s3d_hmenu (beginning with "|"), their
+// count s3d_hmn (0 : none) ; the item chosen : s3d_hres (1 ... s3d_hmn ; 0 : none, or an item of the view)
+s3d_hmn = 0; s3d_hres = 0; strcpy(#s3d_hmenu, "");
+s3d_xflat = 0;              // (2026-12-07) 1 : the balls of the host dragged in their horizontal plane (see s3d_xmove)
+s3d_panx = s3d_pany = 0;    // (2026-12-07) the room moved in the view (pixels, see s3d_camera)
+s3d_hshift = 0;
 s3d_haloA = 0.9;            // opacity of the center of the halos (< 1 : the cross remains visible)
 s3d_gdark = 0;              // the grid is darker than the background (with hysteresis, see s3d_colors)
 
@@ -111,9 +130,13 @@ s3d_tSrc = 2;
 S3D_VAIDS = 32;
 S3D_VASZ = 32;
 
+// (2026-12-05) the objects of the host : balls, segments (see the header)
+S3D_HBMAX = 32; S3D_HBW = 10; S3D_HLMAX = 384; S3D_HLW = 10; // (2026-12-07 : 32 -> 384, the polar patterns ; 10 words)
+
 function s3d_memsize(maxspk, maxsrc, maxtrj)
 (
-    maxspk * s3d_st + maxsrc * s3d_st + 4 * maxtrj * 3 + s3d_StarsNb * 4 + 2 * (maxspk + maxsrc + 1) + 24 + S3D_VAIDS * S3D_VASZ;
+    maxspk * s3d_st + maxsrc * s3d_st + 4 * maxtrj * 3 + s3d_StarsNb * 4 + 2 * (maxspk + maxsrc + 1) + 24 + S3D_VAIDS * S3D_VASZ +
+    S3D_HBMAX * S3D_HBW + S3D_HLMAX * S3D_HLW;
 );
 
 function s3d_init(base, maxspk, maxsrc, maxtrj, img)
@@ -132,9 +155,15 @@ local(k, a, b)
     s3d_oid = base;                         base += maxspk + maxsrc + 1;
     s3d_poly = base;                        base += 24;   // a polygon of 12 points (s3d_disc)
     s3d_va = base;                          base += S3D_VAIDS * S3D_VASZ; // the animated changes of view (s3d_ViewGo)
+    s3d_hob = base;                          base += S3D_HBMAX * S3D_HBW;     // (2026-12-05) the objects of the host
+    s3d_hol = base;                          base += S3D_HLMAX * S3D_HLW;
     memset(s3d_spk, 0, base - s3d_spk);
     s3d_nspk = s3d_nsrc = s3d_ntrj = 0;
     s3d_plmode = 0; s3d_try = 0; strcpy(#s3d_plLbl, ""); // (a placement, see s3d_mouse : 2026-11-19)
+    strcpy(#s3d_xLbl, "");
+    s3d_xnb = s3d_xnl = 0; s3d_xdrag = -1; s3d_xmv = 0; s3d_xmvId = -1; s3d_xmvX = s3d_xmvY = s3d_xmvZ = s3d_xmvYaw = 0;
+    s3d_xmvPit = s3d_xmvRol = 0; s3d_xsel = -1; s3d_xpick = -1; // (2026-12-07 : the mouse Head, s3d_mtarget 3)
+    s3d_nospeed = 0; // (2026-12-07) 1 (set by the host) : no speed by Cmd + Alt + drag (Espaces : the cell Anim)
     s3d_trjclosed = 1;
     s3d_nftrj = 0; s3d_ftclosed = 1;
     s3d_gon = 0; s3d_gx = s3d_gy = s3d_gz = 0;
@@ -156,6 +185,7 @@ local(k, a, b)
     // controls for the play
     s3d_speed = 3; s3d_mix = 0;
     s3d_dmode = 0; // current drag : 1 orbit, 2 translation, 3 rotation, 4 size, 5 speed, 6 mix, 7 sources, 8 a placement
+                   // (2026-12-05 : 10 a ball of the host, its line #s3d_xLbl written by the host)
                    // turned in the plane of the screen, 9 translation in depth
     // the group of sources : size, rotations (radians), frame (0 room, 1 trajectory), target of the drags
     s3d_gsc = 1; s3d_gyaw = s3d_gpitch = s3d_groll = 0; s3d_grel = 0; s3d_mtarget = 0;
@@ -205,7 +235,9 @@ function s3d_camera(w, h)
 (
     s3d_basis();
     s3d_foc = 0.5 * min(w, h) / tan(0.5 * s3d_fov);
-    s3d_ox = 0.5 * w; s3d_oy = 0.5 * h;
+    // (2026-12-07, the user) the room moved in the view : s3d_panx, s3d_pany (pixels ; the view's own, see Espaces sv_Swap),
+    // s3d_hshift (set by the host around its view : the room moved aside of its help)
+    s3d_ox = 0.5 * w + s3d_panx + s3d_hshift; s3d_oy = 0.5 * h + s3d_pany;
     // depths of the room, for the fade out
     s3d_zmin = s3d_dist - 1.75; s3d_zmax = s3d_dist + 1.75;
 );
@@ -1145,6 +1177,43 @@ local(k, e, ax, s, p, q, r, od, bx, by, bz)
     );
     r ? s3d_ball(p, q, 0.012 * s3d_foc / s * s3d_kSrc, 0.1, 0.75, 1, s3d_fade(s));
 
+    // (2026-12-05) the objects of the host : the segments, then the balls and their letters
+    k = 0;
+    loop(s3d_xnl,
+        e = s3d_hol + S3D_HLW * k;
+        gfx_set(e[6], e[7], e[8], 0.95);
+        // (2026-12-07, the user) 2 pixels wide (e[9] : 1, a thin one)
+        s3d_proj(e[0], e[1], e[2]) ? (
+            p = s3d_px; q = s3d_py;
+            s3d_proj(e[3], e[4], e[5]) ? (
+                gfx_line(p, q, s3d_px, s3d_py, 1);
+                (e[9] !== 1) ? (
+                    gfx_line(p + 1, q, s3d_px + 1, s3d_py, 1);
+                    gfx_line(p, q + 1, s3d_px, s3d_py + 1, 1); gfx_line(p + 1, q + 1, s3d_px + 1, s3d_py + 1, 1);
+                );
+            );
+        );
+        k += 1;
+    );
+    k = 0;
+    loop(s3d_xnb,
+        e = s3d_hob + S3D_HBW * k;
+        s3d_proj(e[0], e[1], e[2]) ? (
+            r = max(2, e[3] * s3d_foc / s3d_pz);
+            s3d_ball(s3d_px, s3d_py, r, e[4], e[5], e[6], 1);
+            // (2026-12-07) the mouse Head : the ball chosen, a golden ring
+            ((s3d_mtarget === 3) && (e[8] >= 0) && (e[8] === s3d_xsel)) ? (
+                gfx_set(1, 0.8, 0.2, 1); gfx_circle(s3d_px, s3d_py, r + 3, 0, 1); gfx_circle(s3d_px, s3d_py, r + 4, 0, 1);
+            );
+            (e[7] > 0) ? (
+                gfx_set(s3d_txr, s3d_txg, s3d_txb, 1);
+                gfx_x = s3d_px + r + 2; gfx_y = s3d_py - r - gfx_texth;
+                gfx_drawchar(e[7]);
+            );
+        );
+        k += 1;
+    );
+
     s3d_selection();
 
     // (2026-11-21) a placement : its pivot (the barycentre of the trajectory placed, given by the host), a red cross
@@ -1161,6 +1230,11 @@ local(k, e, ax, s, p, q, r, od, bx, by, bz)
         gfx_set(1, 0.85, 0.4, 1);
         gfx_x = 10; gfx_y = 8;
         gfx_drawstr(#s3d_plLbl);
+    ) :
+    (s3d_dmode === 10) ? (
+        gfx_set(1, 0.85, 0.4, 1);
+        gfx_x = 10; gfx_y = 8;
+        gfx_drawstr(#s3d_xLbl);
     ) :
     (s3d_dmode >= 4) ? (
         (s3d_dmode === 9) ? sprintf(#s3d_lbl, "Position x %.2f  y %.2f  z %.2f", s3d_ttx, s3d_tty, s3d_ttz) :
@@ -1274,8 +1348,10 @@ local(c, b, k, v, g)
     s3d_kmenu("Size of the crosses (gains)", s3d_kX);
     strcat(#s3d_mnu, "|");
     s3d_VaMenu(#s3d_mnu);
+    (s3d_hmn > 0) ? strcat(#s3d_mnu, #s3d_hmenu); // (2026-12-05 : the items of the host)
     gfx_x = mouse_x; gfx_y = mouse_y;
     c = gfx_showmenu(#s3d_mnu); s3d_mres = c; // (the result, for the host : e.g. uix_menu_end of ui-lib)
+    s3d_hres = ((s3d_hmn > 0) && (c >= 22 + 3 * s3d_kN + s3d_VaN)) ? c - (21 + 3 * s3d_kN + s3d_VaN) : 0;
     (((c >= 1) && (c <= 5)) || ((c >= 12) && (c <= 16))) ? (
         b = (c === 1) ? s3d_oGains : (c === 2) ? s3d_oHideSrc : (c <= 5) ? 2 ^ (c - 2) : 2 ^ (c - 7);
         s3d_opt = (s3d_opt & b) ? s3d_opt - b : s3d_opt + b;
@@ -1356,6 +1432,69 @@ local(cx, sx, cy, sy, cz, sz, r0, r1, r3, r4, r6, r7, r2, r5, r8, c, s, u, a, b,
 // buttons of ui-lib : uix_mouse_cap) ; s3d_menued : the menu was shown in this call (the host may end it : e.g.
 // uix_menu_end(s3d_mres > 0)). The levelling of the camera s3d_camId goes on here (s3d_LevelStep), and its change of
 // view (2026-12-03, s3d_ViewStep : stopped by an orbit or the wheel)
+// (2026-12-05) The ball of the host with an id under the mouse (mx, my : in the view), the nearest : its index, or -1
+function s3d_xhit(mx, my)
+local(k, e, d, bd, r, i)
+(
+    i = -1; bd = 10^10;
+    k = 0;
+    loop(s3d_xnb,
+        e = s3d_hob + S3D_HBW * k;
+        ((e[8] >= 0) && s3d_proj(e[0], e[1], e[2])) ? (
+            r = max(2, e[3] * s3d_foc / s3d_pz) + 5;
+            d = sqr(s3d_px - mx) + sqr(s3d_py - my);
+            ((d < r * r) && (d < bd)) ? ( bd = d; i = k; );
+        );
+        k += 1;
+    );
+    i;
+);
+// (2026-12-05) The ball k of the host dragged (dx, dy pixels) : moved (kept in its limits) or turned, s3d_xmv ... for the
+// host ; (2026-12-07, the mouse Head : the gestures of the other modes) md, the modifiers (mouse_cap & 28) : Alt moved in
+// the plane of the screen, Shift + Alt in depth (up = farther) ; s3d_xflat : Alt in the horizontal plane (the right of the
+// screen and its "away", laid flat), Shift + Alt that plane higher, lower ; Cmd turned (horizontal : the yaw, toward the
+// left ; vertical : the pitch, up = higher), Cmd + Alt the roll (horizontal)
+function s3d_xmove(k, dx, dy, md)
+local(e, f, qx, qy, qz, rx, ry, ax, ay, n)
+(
+    e = s3d_hob + S3D_HBW * k;
+    (md === 4) ? (
+        s3d_xmvYaw -= dx * 0.01; s3d_xmvPit -= dy * 0.01;
+    ) : (md === 20) ? (
+        s3d_xmvRol += dx * 0.01;
+    ) : ((md === 16) || (md === 24)) ? (
+        (s3d_xflat && (md === 24)) ? (
+            qx = qy = 0; qz = - dy * 0.005;
+        ) : s3d_xflat ? (
+            f = s3d_proj(e[0], e[1], e[2]) ? s3d_pz / s3d_foc : s3d_dist / s3d_foc;
+            rx = s3d_rgx; ry = s3d_rgy; n = sqrt(rx * rx + ry * ry);
+            (n > 0.000001) ? ( rx /= n; ry /= n; ) : ( rx = 1; ry = 0; );
+            ax = s3d_upx + s3d_fwx; ay = s3d_upy + s3d_fwy; n = sqrt(ax * ax + ay * ay);
+            (n > 0.000001) ? ( ax /= n; ay /= n; ) : ( ax = - ry; ay = rx; );
+            qx = f * (dx * rx - dy * ax); qy = f * (dx * ry - dy * ay); qz = 0;
+        ) : (md === 24) ? (
+            f = - dy * 0.005;
+            qx = f * s3d_fwx; qy = f * s3d_fwy; qz = f * s3d_fwz;
+        ) : (
+            f = s3d_proj(e[0], e[1], e[2]) ? s3d_pz / s3d_foc : s3d_dist / s3d_foc;
+            qx = f * (dx * s3d_rgx - dy * s3d_upx);
+            qy = f * (dx * s3d_rgy - dy * s3d_upy);
+            qz = f * (dx * s3d_rgz - dy * s3d_upz);
+        );
+        f = (e[9] > 0) ? e[9] : 1; // (2026-12-07 : its limit)
+        e[0] = max(-f, min(f, e[0] + qx)); e[1] = max(-f, min(f, e[1] + qy)); e[2] = max(-f, min(f, e[2] + qz));
+    );
+    s3d_xmv = 1; s3d_xmvId = e[8]; s3d_xmvX = e[0]; s3d_xmvY = e[1]; s3d_xmvZ = e[2];
+);
+// (2026-12-07) The ball of the host whose id is id (-1 : none)
+function s3d_xfind(id)
+local(k, i)
+(
+    i = -1; k = 0;
+    (id >= 0) ? while ((k < s3d_xnb) && (i < 0)) ( (s3d_hob[S3D_HBW * k + 8] === id) ? (i = k); k += 1; );
+    i;
+);
+
 function s3d_mouse(x, y, w, h, wheel)
 local(mx, my, inside, used, dx, dy, f, v, b, sg)
 (
@@ -1370,6 +1509,13 @@ local(mx, my, inside, used, dx, dy, f, v, b, sg)
             inside ? (
                 s3d_mdown = 1; s3d_moved = 0;
                 s3d_mx0 = s3d_lmx = mouse_x; s3d_my0 = s3d_lmy = mouse_y;
+                // (2026-12-07, the user : the mouse Head only, s3d_mtarget 3) a ball of the host under the mouse (with an
+                // id) : chosen (s3d_xsel, s3d_xpick for the host) ; the drags (Shift, Cmd, Alt) move the ball chosen
+                s3d_xdrag = -1;
+                (s3d_mtarget === 3) ? (
+                    ((s3d_xdrag = s3d_xhit(mx, my)) >= 0) ? ( s3d_xsel = s3d_xpick = s3d_hob[S3D_HBW * s3d_xdrag + 8]; );
+                    s3d_xdrag = s3d_xfind(s3d_xsel);
+                );
             ) : (
                 s3d_mdown = -1; // pressed outside of the view
             );
@@ -1378,34 +1524,51 @@ local(mx, my, inside, used, dx, dy, f, v, b, sg)
             s3d_moved ? (
                 dx = mouse_x - s3d_lmx; dy = mouse_y - s3d_lmy;
                 s3d_basis(); // (the camera : the drags follow the screen)
+                ((mouse_cap & 28) === 12) ? (
+                    // Cmd + Shift : mix of the trajectories A and B (all the modes)
+                    s3d_mix = max(0, min(1, s3d_mix + dx * 0.003));
+                    s3d_dmode = 6;
+                ) :
+                (s3d_mtarget === 3) ? (
+                    // (2026-12-07) the mouse Head : the ball chosen moved, turned (s3d_xmove) ; Shift alone : nothing
+                    ((s3d_xdrag >= 0) && (mouse_cap & 20)) ? (
+                        s3d_dmode = 10;
+                        s3d_xmove(s3d_xdrag, dx, dy, mouse_cap & 28);
+                    ) : !(mouse_cap & 28) ? (
+                        s3d_dmode = 1;
+                        s3d_ViewStop(s3d_camId);
+                        s3d_orbit(dx, dy);
+                    );
+                ) :
                 (((mouse_cap & 20) === 20) && s3d_plmode) ? (
                     // a placement (s3d_plmode, set by the host) : Cmd + Alt = turned in the plane of the screen
                     // (horizontal : clockwise to the right)
                     s3d_dmode = 8;
                     s3d_plrot(s3d_fwx, s3d_fwy, s3d_fwz, dx * 0.01);
                     s3d_tchanged = 1;
-                ) : ((mouse_cap & 20) === 20) ? (
-                    // Cmd + Alt : speed ; quadratic scale, fine near 0
+                ) : (((mouse_cap & 20) === 20) && (s3d_mtarget === 0) && !s3d_nospeed) ? (
+                    // Cmd + Alt : speed ; quadratic scale, fine near 0 (2026-12-07 : not in Espaces, s3d_nospeed)
                     v = sign(s3d_speed) * sqrt(abs(s3d_speed) / 240);
                     v = max(-1, min(1, v + dx * 0.002));
                     s3d_speed = 240 * sign(v) * v * v;
                     s3d_dmode = 5;
-                ) : ((mouse_cap & 12) === 12) ? (
-                    // Cmd + Shift : mix of the trajectories A and B
-                    s3d_mix = max(0, min(1, s3d_mix + dx * 0.003));
-                    s3d_dmode = 6;
-                ) : (s3d_mtarget && !s3d_plmode && (mouse_cap & 28)) ? (
-                    // the group of sources
-                    s3d_dmode = 7;
+                ) : ((s3d_mtarget === 1) && !s3d_plmode && (mouse_cap & 28)) ? (
+                    // the group of sources (2026-12-07, the user : Shift size, Cmd yaw / pitch, Cmd + Alt roll, as the
+                    // other modes ; Alt alone : nothing)
                     (mouse_cap & 8) ? (
+                        s3d_dmode = 7;
                         s3d_gsc = max(0.05, min(10, s3d_gsc * exp(- dy * 0.01)));
+                    ) : ((mouse_cap & 20) === 20) ? (
+                        s3d_dmode = 7;
+                        s3d_groll = max(-$pi, min($pi, s3d_groll + dx * 0.01));
                     ) : (mouse_cap & 4) ? (
+                        s3d_dmode = 7;
                         s3d_gyaw -= dx * 0.01;
                         s3d_gpitch = max(-$pi, min($pi, s3d_gpitch + dy * 0.01));
-                    ) : (
-                        s3d_groll = max(-$pi, min($pi, s3d_groll + dx * 0.01));
                     );
                     s3d_gyaw -= 2 * $pi * floor((s3d_gyaw + $pi) / (2 * $pi));
+                ) : ((mouse_cap & 20) === 20) ? (
+                    0; // (Cmd + Alt without speed : nothing)
                 ) : (mouse_cap & 16) ? (
                     // Alt : translate the trajectory, in the plane of the screen ; Shift + Alt (2026-11-21) : in depth,
                     // along the line of sight (vertical : up = farther) ; a placement : in its frame (s3d_plvec : it
@@ -1458,6 +1621,7 @@ local(mx, my, inside, used, dx, dy, f, v, b, sg)
         );
     ) : (
         ((s3d_mdown === 1) && (s3d_moved === 0)) ? s3d_pick(mx, my);
+        (s3d_mdown === 1) ? (s3d_xdrag = -1);
         s3d_mdown = 0;
         s3d_dmode = 0;
     );
