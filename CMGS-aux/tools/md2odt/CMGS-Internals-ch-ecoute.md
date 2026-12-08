@@ -239,8 +239,17 @@ Les mêmes gestes partout : Alt déplace dans le plan de l'écran, Shift + Alt e
 tourne, Cmd + Alt tourne dans le plan de l'écran ; le glissé seul reste l'orbite de la caméra, Cmd + Shift le mix. La
 vitesse ne se règle plus à la souris (la cellule Anim). Une tête se choisit d'un clic (un anneau doré) ou par le menu de
 Mouse. La tête reste dans le repère de la salle : elle est commune à tous les projecteurs. Le mode de chaque vue est
-sauvé avec le projet. Étape suivante : un sous-menu Show (le chemin, la trajectoire courante ou interpolée, les sources,
-les têtes), la cible en or, les autres estompés.
+sauvé avec le projet.
+
+**Ce que montre la vue** (étape 2, 7 décembre 2026). Ce que la souris déplace est dessiné en or : le chemin en mode Path,
+la trajectoire placée en mode Traj., les sources et leur centre en mode Sources ; en mode Head, la tête choisie garde son
+anneau doré. Le reste est estompé (les haut-parleurs jamais). Le sous-menu Show du menu de la vue (clic droit) choisit,
+pour chaque vue : le chemin (`x`), les trajectoires A … D de la chaîne, chacune placée, dessinées en trait fin orange
+(Shift + `x` ; pendant un placement : les autres trajectoires, et le chemin en rouge fin si `x`), les sources, les têtes
+des auditeurs (cachées, elles ne se prennent plus à la souris), et l'estompage. Ces choix sont sauvés avec le projet
+(l'enregistrement `s3dm`, qui suit `s3dl` : les options de chaque vue). Dans le code : `s3d_tgtHL` (mis par Espaces
+autour du dessin de la vue), `s3d_dim`, les bits `s3d_oTrjAll`, `s3d_oHideHd`, `s3d_oNoDim` (mSL_ui_Space3D) ; les
+trajectoires fines `s3d_gtA` / `s3d_gtNb`, calculées par `sx_Ghost` dans `sx_Show`.
 
 **L'anneau des positions d'écoute**, pour comparer vite plusieurs écoutes : 16 positions au plus, partagées par les
 points d'écoute, sauvées avec le projet. Une position garde la place, l'orientation, les microphones (couple,

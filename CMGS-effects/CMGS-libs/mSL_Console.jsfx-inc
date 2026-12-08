@@ -23,6 +23,9 @@
         Cmd+V       (2026-12-07 ; also over the module, and the first item of the menu) the text of the clipboard of the
                     system, inserted at the cursor as one line (mcon_PasteText : the lines joined, the comments removed) ;
                     read by CMGS-auxiliary.eel (1.8 : its command 32, aux_Clip ; a JSFX can not read the clipboard)
+        Cmd+E       (2026-12-08, the user ; also over the module, and the second item of the menu) the text of the clipboard
+                    RUN at once, as a line typed (the same text as Cmd+V : one line, without the comments ; in the current
+                    mode, or that of its first character > . < ? ; kept in the history) ; the line being typed is kept
         Cmd+C       (2026-12-07) the lines selected in the output (a clic on a line selects it, Shift + clic or a drag
                     extends the selection, a clic beside the lines clears it) into the clipboard, without their prefix
                     ("> ", "= ", "< ", "? "), one per line (CMGS-auxiliary.eel 1.8 : its command 33, aux_SetClip) ; also
@@ -111,6 +114,7 @@ mcon_prot = -1;             // (the host) the 2 entries of mm_usr_prot that keep
 mcon_view = 0;              // the lines shown : 0 the own lines of the console (mcon_box), 1 the whole System Log
 mcon_pq = 0;                // (2026-12-07) the date of the request of the clipboard to CMGS-auxiliary.eel (0 : none)
 mcon_pkd = 0;               // its command : 32 read it (Paste), 33 write it (Copy)
+mcon_prun = 0;              // (2026-12-08) 1 : the text read is run at once (Cmd+E), not pasted into the line
 mcon_cpN = 0;               // (Copy) the lines sent
 mcon_lsel = 0;              // (2026-12-07) the selection of lines in the output (lsel_New, below the functions lsel_*)
 mcon_lang = 0;              // (2026-11-29, the user) the explanations of the errors : 0 French (CMGS-Erreurs.tsv), 1 English
@@ -349,6 +353,7 @@ local(n, i, k, d, c)
         mcon_Log("?   Un fichier .mSL déposé ici s'exécute et devient le contexte : les lignes tapées partagent ses variables");
         mcon_Log("?   Haut, Bas : les dernières lignes ; Échap, ou un clic ailleurs : les touches reviennent au plug-in");
         mcon_Log("?   Cmd+V (ou le menu) : colle le texte du presse-papiers dans la ligne, en une seule ligne, sans les commentaires");
+        mcon_Log("?   Cmd+E (ou le menu) : exécute directement le texte du presse-papiers (comme collé puis Entrée ; la ligne en cours est gardée)");
         mcon_Log("?   Clic sur une ligne de la sortie : la sélectionne ; Shift + clic, ou glisser : étend ; Cmd+C (ou le menu) : copie, sans les préfixes");
         mcon_Log("?   Clic droit : le menu (les modes, Immediate / Incremental, le contexte, les colonnes)");
         mcon_Log("?   Immediate : chaque ligne oublie ses variables ; Incremental : les variables (var, loc, ext) restent, jusqu'à Clear the context");
@@ -364,6 +369,7 @@ local(n, i, k, d, c)
         mcon_Log("?   A .mSL file dropped here runs, and becomes the context : the lines typed share its variables");
         mcon_Log("?   Up, Down : the last lines ; Esc, or a clic elsewhere : the keys go back to the plugin");
         mcon_Log("?   Cmd+V (or the menu) : pastes the text of the clipboard into the line, as one line, without the comments");
+        mcon_Log("?   Cmd+E (or the menu) : runs the text of the clipboard at once (as pasted then Enter ; the line being typed is kept)");
         mcon_Log("?   Clic on a line of the output : selects it ; Shift + clic, or a drag : extends ; Cmd+C (or the menu) : copies, without the prefixes");
         mcon_Log("?   Right clic : the menu (the modes, Immediate / Incremental, the context, the columns)");
         mcon_Log("?   Immediate : each line forgets its variables ; Incremental : the variables (var, loc, ext) stay, until Clear the context");
@@ -444,6 +450,33 @@ function mcon_ThrText(str, e)
     (SchedThrName[e] === 'Thrd') ? sprintf(str, "%d", SchedPid[e]) :
         sprintf(str, "%d %s", SchedPid[e], mSL_edit_value(#mcon_tn, SchedThrName[e]));
     str;
+);
+// (2026-12-07, the user) The state of the mSL threads of the application, for the icon of the tabs bar (ui_jmsl_st,
+// ui_jmsl_nr, ui_jmsl_nw : see ui-lib-JJ-GUI, uix_jmsl_draw) : each 0.2 s, at every run of @gfx (also with the window
+// closed, before must_do_gfx) ; a change redraws the window. Running : ready to run (SchedActivPts) ; waiting : a delay,
+// an event, pending, paused (mSL Console : Lock the scripts), locked by the system
+mcon_msT = 0;
+function mcon_MslFrame() local(e, l, nr, nw, st, t)
+(
+    t = time_precise();
+    (t >= mcon_msT) ? (
+        mcon_msT = t + 0.2;
+        nr = nw = 0;
+        (SchedFirstEnt > 0) ? (
+            e = SchedFirstEnt;
+            while (e <= SchedLastEnt) (
+                mcon_IsThr(e) ? (
+                    l = e[SchedThList];
+                    (mcon_Paused(e) || (l === SchedDlydPts) || (l === SchedEvntPts) || (l === SchedSuspPts) ||
+                        (l === SchedLockdPts)) ? (nw += 1) : (nr += 1);
+                );
+                e += SchedEntSiz;
+            );
+        );
+        st = (nr > 0) ? 2 : (nw > 0) ? 1 : 0;
+        ((st !== ui_jmsl_st) || (nr !== ui_jmsl_nr) || (nw !== ui_jmsl_nw)) ? ui_GFXdoNow |= 1;
+        ui_jmsl_st = st; ui_jmsl_nr = nr; ui_jmsl_nw = nw;
+    );
 );
 // the thread connected is still there (its entry, its process number)
 function mcon_ConnAlive() ( (mcon_cE > 0) && mcon_IsThr(mcon_cE) && (SchedPid[mcon_cE] === mcon_cP); );
@@ -800,9 +833,20 @@ function mcon_AuxSend(kd, par1)
 
 function mcon_PasteAsk()
 (
+    mcon_prun = 0;
     mcon_AuxOk("Paste") ? (
         gmem[infoBStarts] = 0;
         mcon_AuxSend(32, infoBSize);
+    );
+);
+// (2026-12-08, the user) Cmd+E : the clipboard read, then run at once (see mcon_PastePoll)
+function mcon_ExecAsk()
+(
+    mcon_prun = 0;
+    mcon_AuxOk("Run the clipboard") ? (
+        gmem[infoBStarts] = 0;
+        mcon_AuxSend(32, infoBSize);
+        mcon_prun = 1;
     );
 );
 
@@ -1074,12 +1118,13 @@ local(n, i, c, c1, q, sp, nl, j, k)
 // Each frame : the answer of CMGS-auxiliary.eel (its dates, as xpt_Poll in mSL_Export) ; gmem[rtrnVal1] : the length of
 // the text, -1 : the clipboard not read
 function mcon_PastePoll()
-local(n)
+local(n, i)
 (
     (mcon_pq > 0) ? (
         (gmem[dateDone] > mcon_pq) ? (
             mcon_pq = 0;
             n = gmem[rtrnVal1];
+            (mcon_pkd !== 32) ? mcon_prun = 0;
             (mcon_pkd === 33) ? (
                 // (the user : the count of the lines in the System Log only)
                 (n > 0) ? (sprintf(#mcon_t, "Copy : %d line%s in the clipboard", mcon_cpN, (mcon_cpN > 1) ? "s" : ""); mcon_LogQuiet(#mcon_t);) :
@@ -1090,6 +1135,13 @@ local(n)
                 mSL_g6unpackArray(#mcon_clip, infoBStarts, 0);
                 (strlen(#mcon_clip) < n) ? (
                     sprintf(#mcon_t, "? Paste : too long (%d characters in the clipboard)", n); mcon_Log(#mcon_t);
+                ) : mcon_prun ? (
+                    // (2026-12-08) Cmd+E : the text alone in the line, run, then the line being typed back
+                    strcpy(#mcon_psv, #mcon_line); i = mcon_cur;
+                    strcpy(#mcon_line, ""); mcon_cur = 0;
+                    mcon_PasteText(#mcon_clip);
+                    (strlen(#mcon_line) > 0) ? mcon_Run();
+                    strcpy(#mcon_line, #mcon_psv); mcon_cur = min(i, strlen(#mcon_line));
                 ) : mcon_PasteText(#mcon_clip);
             );
             ui_GFXdoNow |= 4;
@@ -1150,6 +1202,7 @@ local(n)
     ) :
     (c === 13) ? mcon_Run() :
     (c === 22) ? mcon_PasteAsk() : // (2026-12-07) Cmd+V (Ctrl+V)
+    (c === 5) ? mcon_ExecAsk() :   // (2026-12-08) Cmd+E (Ctrl+E) : the clipboard run at once
     (c === 3) ? lsel_CopySel(mcon_lsel) :   // (2026-12-07) Cmd+C : the lines selected in the output
     (c === 27) ? (mcon_foc = 0; GM_ktext = 0;);
 );
@@ -1342,8 +1395,9 @@ function mcon_Menu()
 local(m, n, nl, np, al, nt, e, i, k)
 (
     n = mcon_CtxCount();
-    // (2026-12-07) 1 : Paste, 2 : Copy the lines selected, 3 : Copy the lines shown ; then the others, numbered from 1 (m - 3)
-    strcpy(#mcon_mnu, "Paste the clipboard into the line  (Cmd+V)|");
+    // (2026-12-07) 1 : Paste, 2 : Run the clipboard (2026-12-08), 3 : Copy the lines selected, 4 : Copy the lines shown ;
+    // then the others, numbered from 1 (m - 4)
+    strcpy(#mcon_mnu, "Paste the clipboard into the line  (Cmd+V)|Run the clipboard  (Cmd+E)|");
     e = mcon_lsel; // (the selection : lsel_*)
     al = (e > 0) && (e[1] >= 0);
     strcat(#mcon_mnu, al ? "" : "#");
@@ -1362,7 +1416,7 @@ local(m, n, nl, np, al, nt, e, i, k)
     strcat(#mcon_mnu, (mcon_cols === 3) ? "!3|" : "3|");
     strcat(#mcon_mnu, (mcon_cols === 4) ? "<!4||" : "<4||");
     strcat(#mcon_mnu, mcon_view ? "!" : ""); strcat(#mcon_mnu, "Show the whole System Log (else : the console only)||");
-    // (2026-11-25) the threads (numbers without Paste and Copy : m - 3) : 12 Lock, 13 Resume all, the sub-menu of the threads to connect (14 ... 14 + max(1, nt) - 1),
+    // (2026-11-25) the threads (numbers without Paste, Run and Copy : m - 4) : 12 Lock, 13 Resume all, the sub-menu of the threads to connect (14 ... 14 + max(1, nt) - 1),
     // then k Disconnect, k + 1 Resume the connected thread, k + 2 Pause it ; k + 3 Help
     nl = mcon_LockableN(); np = mcon_PausedN(); al = mcon_ConnAlive();
     strcat(#mcon_mnu, (nl > 0) ? "" : "#");
@@ -1393,9 +1447,10 @@ local(m, n, nl, np, al, nt, e, i, k)
     m = gfx_showmenu(#mcon_mnu);
     uix_menu_end(m > 0); // (see ui-lib : the clic that closed the menu is not seen by the controls)
     (m === 1) ? (mcon_foc = 1; mcon_PasteAsk();) :
-    (m === 2) ? lsel_CopySel(mcon_lsel) :
-    (m === 3) ? lsel_CopyShown(mcon_lsel);
-    m -= 3;
+    (m === 2) ? mcon_ExecAsk() :
+    (m === 3) ? lsel_CopySel(mcon_lsel) :
+    (m === 4) ? lsel_CopyShown(mcon_lsel);
+    m -= 4;
     ((m >= 1) && (m <= 3)) ? (mcon_mode = m - 1;) :
     (m === 4) ? (mcon_inc = 0;) :
     (m === 5) ? (mcon_inc = 1;) :
@@ -1433,6 +1488,7 @@ local(hneed, hmin, zzmi, hi, n)
                 (GM_key_take('+') || GM_key_take('=')) ? (ui_jheight_set(blockId, min(1200, max(hmin, hneed) + 40)); ui_GFXdoNow |= 4;) :
                 GM_key_take('-') ? (ui_jheight_set(blockId, max(hmin, hneed - 40)); ui_GFXdoNow |= 4;) :
                 GM_key_take(22) ? (mcon_foc = 1; mcon_PasteAsk();) : // (2026-12-07) Cmd+V : Paste
+                GM_key_take(5) ? mcon_ExecAsk() : // (2026-12-08) Cmd+E : the clipboard run at once
                 GM_key_take(3) ? lsel_CopySel(mcon_lsel); // (2026-12-07) Cmd+C : Copy the lines selected
             );
             mcon_PastePoll();

@@ -15,6 +15,61 @@
 rmt_Last = gmem[rmtSeq]; // (a request made before the start of the plugin : ignored)
 #rmt_N = "";
 
+/*
+    (2026-12-08, the user) The folder of REAPER (its resources : Effects, Data, reaper.ini ; GetResourcePath of the scripts) :
+    the file reaper.ini dropped on an application (anywhere in its window) situates it. Shared by the applications : published
+    in gmem (rmtResSeq, rmtResDir : mSL_gmem_map), the others take it at their next frame (rmt_Poll) ; CMGS-auxiliary.eel
+    publishes it too at its start. Saved with the project (the record 'prj1', version 2 : rmt_PrjSave ; the Game Master : its
+    preset, Pr7_ReaperDir) ; a folder saved is adopted at the load only if none is known yet, and published if none is.
+        rmt_ResDrop(pth)    1 if "pth" is a reaper.ini (in any case) : its folder adopted, published, logged
+        rmt_ResAdopt(d, st) the folder d (without its final separator) : #rmt_ResDir, #rmt_ResSep ("/" or "\\"), rmt_ResSt
+                            (0 unknown, 1 saved with the project, 2 dropped or published)
+        rmt_ResFile(dst, rel)  dst = the folder + the separator + rel ("Data/CMGS-data/themes" : its "/" turned into "\\"
+                            on Windows) ; 0 when the folder is unknown
+    Used by GM_file_open (mSL_Utilities2) : a file not found elsewhere is looked for in REAPER/Data, then REAPER/Data/CMGS-data.
+*/
+rmt_ResSt = 0; rmt_ResSeen = 0; rmt_ResLog = 0; #rmt_ResDir = ""; #rmt_ResSep = "/"; #rmt_ResSv = "";
+function rmt_ResAdopt(d, st)
+(
+    strcpy(#rmt_ResDir, d);
+    strcpy(#rmt_ResSep, (str_getchar(#rmt_ResDir, 1, 'cu') === ':') ? "\\" : "/");
+    rmt_ResSt = st;
+);
+function rmt_ResPublish()
+(
+    mSL_g6packStr(rmtResDir, #rmt_ResDir, 0, 29, 0);
+    rmt_ResSeen = gmem[rmtResSeq] + 1;
+    gmem[rmtResSeq] = rmt_ResSeen; // (last)
+);
+function rmt_ResDrop(pth) local(l, i, c, s)
+(
+    s = -1;
+    matchi("*reaper.ini", pth) ? (
+        l = strlen(pth);
+        i = 0; loop(l, c = str_getchar(pth, i, 'cu'); ((c === '/') || (c === '\\')) ? (s = i); i += 1;);
+        // (the name itself : reaper.ini, not "xreaper.ini")
+        ((s > 0) && (l - s - 1 !== 10)) ? (s = -1);
+    );
+    (s > 0) ? (
+        strncpy(#rmt_ResSv, pth, s);
+        rmt_ResAdopt(#rmt_ResSv, 2);
+        rmt_ResPublish();
+        sprintf(#rmt_M, "REAPER folder : %s (shared with the other applications, saved with the project)", #rmt_ResDir);
+        mSL_log(SysLogBox, #rmt_M);
+        1;
+    ) : 0;
+);
+function rmt_ResFile(dst, rel) local(i, c)
+(
+    (rmt_ResSt > 0) ? (
+        sprintf(dst, "%s%s%s", #rmt_ResDir, #rmt_ResSep, rel);
+        (strcmp(#rmt_ResSep, "/") !== 0) ? (
+            i = strlen(#rmt_ResDir); loop(strlen(dst) - i, c = str_getchar(dst, i, 'cu'); (c === '/') ? str_setchar(dst, i, '\\', 'cu'); i += 1;);
+        );
+        1;
+    ) : 0;
+);
+
 // idle : no mSL thread active, waiting or locked (counted each second by @block), no file waiting to be compiled
 function rmt_Idle() ( (mSL_act + mSL_wait + mSL_plck === 0) && (uuuMslFn === 0); );
 
@@ -22,10 +77,28 @@ function rmt_Idle() ( (mSL_act + mSL_wait + mSL_plck === 0) && (uuuMslFn === 0);
 // (dest, the value expected, the new value) returns the old value : 0, the request was free and is now ours)
 function rmt_Poll() local(s, c, r, f)
 (
+    mSL_VerbSync(); // (2026-12-08) the level of the messages and the variable "ext verbose" of the scripts (mSL_Comp_lib)
     // (2026-11-30) the folder of the project, read by @serialize (rmt_PrjLoad)
     rmt_PrjLog ? (
         rmt_PrjLog = 0;
         sprintf(#rmt_M, "Project folder (saved with the project) : %s", #rmt_PrjDir); mSL_log(SysLogBox, #rmt_M);
+    );
+    // (2026-12-08) the folder of REAPER : published by another application (or CMGS-auxiliary.eel) : taken ; saved with the
+    // project and none published yet : published
+    ((s = gmem[rmtResSeq]) !== rmt_ResSeen) ? (
+        rmt_ResSeen = s;
+        (s > 0) ? (
+            mSL_g6unpackArray(#rmt_ResSv, rmtResDir, 0);
+            ((strlen(#rmt_ResSv) > 0) && (strcmp(#rmt_ResSv, #rmt_ResDir) !== 0)) ? (
+                rmt_ResAdopt(#rmt_ResSv, 2);
+                sprintf(#rmt_M, "REAPER folder : %s", #rmt_ResDir); mSL_log(SysLogBox, #rmt_M);
+            ) : (rmt_ResSt = max(rmt_ResSt, 2));
+        );
+    ) :
+    ((s === 0) && (rmt_ResSt === 1)) ? rmt_ResPublish();
+    rmt_ResLog ? (
+        rmt_ResLog = 0;
+        sprintf(#rmt_M, "REAPER folder (saved with the project) : %s", #rmt_ResDir); mSL_log(SysLogBox, #rmt_M);
     );
     ((s = gmem[rmtSeq]) !== rmt_Last) ? (
         rmt_Last = s;
@@ -36,7 +109,7 @@ function rmt_Poll() local(s, c, r, f)
                 f = mSL_Str_Tmp(0); // (as a file dropped)
                 mSL_g6unpackArray(f, rmtStr, 0);
                 (strlen(f) > 0) ? (
-                    sprintf(#rmt_M, "Remote (CMGS-auxiliary.eel) : compile %s", f); mSL_log(SysLogBox, #rmt_M);
+                    (mSL_verb >= 2) ? (sprintf(#rmt_M, "Remote (CMGS-auxiliary.eel) : compile %s", f); mSL_log(SysLogBox, #rmt_M););
                     doMslCompile(f); r = 1;
                 );
             ) :
@@ -89,7 +162,7 @@ function rmt_PrjDrop(pth, full) local(l, i, c, s)
         rmt_PrjLoad()       reads the folder (the header already read) ; 1 if it is adopted
         rmt_PrjSerialize()  the whole record, load or save (Espaces, ScriptMaster, FilePlayer : older projects end before it)
 */
-rmt_PrjLog = 0; #rmt_PrjSv = "";
+rmt_PrjLog = 0; #rmt_PrjSv = ""; rmt_PrjVer = 1; // (the version of the record read : rmt_PrjLoad)
 /*
     (2026-12-01, the user) The tab shown, saved with the project and shown again when it is opened : rmt_TabCur, the tab shown
     (0 ...), kept at each frame by rmt_TabFrame (in @gfx, after update_theme : ui_start done) ; saved in the record 'prj1'
@@ -121,14 +194,23 @@ function rmt_TabSlot(said, v)
 );
 function rmt_PrjSave(dir)
 (
-    ser_hdr[0] = 'prj1'; ser_hdr[1] = 1; ser_hdr[2] = rmt_TabCur + 1; ser_hdr[3] = 0; // (2026-12-01 : the tab shown + 1)
+    ser_hdr[0] = 'prj1'; ser_hdr[1] = 2; ser_hdr[2] = rmt_TabCur + 1; ser_hdr[3] = 0; // (2026-12-01 : the tab shown + 1)
     save_mem(0, ser_hdr, 4);
     file_string(0, dir);
+    // (2026-12-08, version 2) the folder of REAPER (empty : unknown ; always a string of the plugin, never a literal one)
+    strcpy(#rmt_ResSv, (rmt_ResSt > 0) ? #rmt_ResDir : "");
+    file_string(0, #rmt_ResSv);
 );
 function rmt_PrjLoad()
 (
     strcpy(#rmt_PrjSv, "");
     file_string(0, #rmt_PrjSv);
+    // (2026-12-08) version 2 : the folder of REAPER (the header : ser_hdr ; Interstys : savtmp)
+    (rmt_PrjVer >= 2) ? (
+        strcpy(#rmt_ResSv, "");
+        file_string(0, #rmt_ResSv);
+        ((rmt_ResSt === 0) && (strlen(#rmt_ResSv) > 0)) ? (rmt_ResAdopt(#rmt_ResSv, 1); rmt_ResLog = 1;);
+    );
     ((rmt_PrjSt === 0) && (strlen(#rmt_PrjSv) > 0)) ? (
         strcpy(#rmt_PrjDir, #rmt_PrjSv); rmt_PrjSt = 1;
         strcpy(#D_GM_Project_Path, #rmt_PrjDir);
@@ -144,7 +226,7 @@ function rmt_PrjSerialize()
         (file_avail(0) > 0) ? (
             memset(ser_hdr, 0, 4);
             load_mem(0, ser_hdr, 4);
-            (ser_hdr[0] === 'prj1') ? (rmt_TabSet(ser_hdr[2]); rmt_PrjLoad();); // (2026-12-01 : the tab shown)
+            (ser_hdr[0] === 'prj1') ? (rmt_TabSet(ser_hdr[2]); rmt_PrjVer = ser_hdr[1]; rmt_PrjLoad();); // (2026-12-01 : the tab shown)
         );
     ) : (
         // ===SAVE=== (2026-11-30 : always, an empty folder when none is known ; the records are read one after the other : a

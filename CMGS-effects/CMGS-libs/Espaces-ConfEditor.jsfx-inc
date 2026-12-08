@@ -47,7 +47,8 @@
         10 w : the weight of the current cell (potentiometer 0 ... 32 ; Shift + left : 0 ; right : menu)
         11 its gain (dB ; information)
         12 dB : the volume of the configuration (potentiometer -40 ... 20 ; Shift + left : 0 ; right : menu)
-        13 the size of the cells : Fit (the whole matrix), or a size (left : Fit / the last size ; right : menu)
+        13 the size of the cells : Fit (the whole matrix), or a size (left : Fit / the last size ; right : menu ; its last
+           item : the matrix tilted, as the key t)
         14 Clear (both clics : menu : the cell, the row, the column, all)
         15 3D view : shown or hidden (left ; key v over the module) ; right : the menu of the view
     line 3 (step 4, cell 5) : Simplify (ce_SimCompute : its rules)
@@ -65,7 +66,9 @@
         23 Close : the line 3 hidden
     The settings, the line 3 and the preview are saved with the project.
     The matrix : the inputs at the left, the outputs at the top (grey : an output without speaker, hppos ; red : an
-    inactive speaker) ; a cell : its weight (when it fits), its color : its gain ; the current input : its row lit ; the
+    inactive speaker) ; tilted (2026-12-08, key t ; saved with the project, ce_opt) : the inputs at the top, the outputs
+    at the right (the arrow keys and the wheel follow : left and right the inputs, up and down the outputs) ; the headers
+    tinted (the inputs green, the outputs blue), their captions "In" and "Out" ; a cell : its weight (when it fits), its color : its gain ; the current input : its row lit ; the
     current cell : a white frame.
     The 3D view (step 3, at the right of the matrix or below it ; its own camera) : the speakers of Diffusion (hppos, in
     the cube [-1, 1] : hp_Cube) and, for the current input only, a halo on each output that it feeds : its radius grows
@@ -90,8 +93,9 @@
                  fine, 1/10, up = more) ; clic : the current cell ; Shift + clic : 0
         right clic on a cell : its menu (values, the row, the column)
     Keys over the module : < or a : the other mode ; z Undo (then Redo) ; arrows (no modifier) : the current cell ; +
-        (or =) and - : + 1, - 1 on the current cell ; e (empty), Backspace, Delete : the current cell cleared ; v : the
-        3D view shown or hidden.
+        (or =) and - : + 1, - 1 on the current cell ; e (empty), Delete : the current cell cleared ; Backspace
+        (2026-12-08) : the configuration removed from the ring (as the menu of the cell 13) ; v : the 3D view shown or
+        hidden ; t : the matrix tilted or not.
     Alt held, the mouse over the module : around the speaker of the current output, a blue halo : the power that it
         receives from all the inputs (the sum of the squares of its gains, the volume apart ; relative : to the output
         that receives the most), its value (dB, the volume included) in the view and in the info line of the matrix.
@@ -126,8 +130,11 @@ ce_dirty = 0;                       // changed since it was loaded or saved
 // the strongest one (else the gains), no numbers, no weights, no grid (until 2026-11-21 : now ce_pres, read from it in the
 // older projects)
 ce_oNo3D = 1; ce_oBelow = 2; ce_oRel = 4; ce_oNoNum = 8; ce_oNoW = 16; ce_oNoGrid = 32;
+ce_oTilt = 64; // (2026-12-08) the matrix tilted : the inputs at the top, the outputs at the right (key t)
+ce_tilt = 0; ce_gx = ce_gy = ce_sx = 0; ce_nx = ce_ny = 1; ce_bx = ce_by = ce_bw = ce_bh = 0;
 ce_opt = 0;
 ce_LoadReq = 0;                    // a configuration to load (the module "Configurations" : ce_Frame)
+ce_NewReq = 0;                      // (2026-12-08) a new empty one, from this number (Shift + clic on an empty cell : ce_OpenNew)
 ce_pend = 0;                        // the prompt : 1 Rename, 2 Save as (ce_Parse : ce_pD, ce_pN, ce_pHas, #ce_pnm)
 strcpy(#ce_prm, ""); strcpy(#ce_ptl, ""); strcpy(#ce_pnm, ""); strcpy(#ce_anm, "");
 ce_pD = ce_pN = ce_pHas = 0;
@@ -624,6 +631,21 @@ local(n)
             ce_Get(n);
             sprintf(#ce_e, "Conf Editor : the new configuration %d (empty)", n);
         );
+        mSL_log(SysLogBox, #ce_e);
+    );
+);
+
+// (2026-12-08) A new empty configuration (Shift + clic on an empty cell of the module "Configurations"), numbered n or the
+// first number free from n (ce_Free), after the current one in the ring (saved before) ; stored under its number by Save, or
+// when another one is edited after a change (ce_Commit)
+function ce_OpenNew(n)
+(
+    ((n = ce_Free(n)) <= 0) ? ce_Err(2506, "no configuration number left for a new one") :
+    (ce_rn >= CE_RMAX) ? ce_Err(2505, "the ring is full (64 configurations) : remove one first") :
+    ce_Commit() ? (
+        ce_RInsert(n);
+        ce_Get(n);
+        sprintf(#ce_e, "Conf Editor : the new configuration %d (empty ; stored under this number when saved)", n);
         mSL_log(SysLogBox, #ce_e);
     );
 );
@@ -1326,6 +1348,11 @@ function ce_Frame()
         ce_LoadReq = 0;
         ui_GFXdoNow |= 4;
     );
+    (ce_NewReq > 0) ? (
+        ce_OpenNew(ce_NewReq);
+        ce_NewReq = 0;
+        ui_GFXdoNow |= 4;
+    );
     cf_RetireGfx();
     ((mouse_cap & 16) !== ce_altPrev) ? (ce_altPrev = mouse_cap & 16; ui_GFXdoNow |= 4;);
 );
@@ -1524,21 +1551,51 @@ local(i, k, f, nf, rn)
 //====== The matrix : geometry, mouse, drawing
 
 // The geometry for an image of w x h pixels : the headers (the numbers of the outputs at the top, of the inputs at the
-// left), the info line at the bottom, the size of the cells (Fit : the whole matrix, 3 ... 40 units), the rows and the
-// columns shown (the first ones kept in range)
+// left ; tilted, 2026-12-08 : the inputs at the top, the outputs at the right), the captions "In" and "Out" (the first
+// line of the header at the top, and its corner), the info line at the bottom, the size of the cells (Fit : the whole
+// matrix, 3 ... 40 units), the rows and the columns shown (the first ones kept in range). ce_vr : the inputs shown, ce_vc :
+// the outputs shown (tilted or not) ; on the screen : ce_nx cells across, ce_ny down, from (ce_gx, ce_gy) ; the side header
+// (the inputs, or tilted the outputs) at ce_sx, ce_hw wide
 function ce_Geo(w, h)
-local(sc, aw, ah, cs)
+local(sc, aw, ah, cs, tl, nh, nv)
 (
     sc = ui_jscale();
+    tl = ce_tilt = !!(ce_opt & ce_oTilt);
     gfx_measurestr("128", ce_tw, ce_tth);
-    ce_hw = ce_tw + 10; ce_th = ce_tth + 6; ce_ih = ce_tth + 8;
-    aw = max(8, w - ce_hw - 2); ah = max(8, h - ce_th - ce_ih);
-    cs = (ce_cs > 0) ? ce_cs * sc : min(40 * sc, floor(min(aw / ce_P, ah / ce_N)));
+    gfx_measurestr("Out", aw, ah);
+    ce_hw = max(ce_tw, aw) + 10; ce_th = 2 * ce_tth + 8; ce_ih = ce_tth + 8;
+    aw = max(8, w - ce_hw - 4); ah = max(8, h - ce_th - ce_ih);
+    nh = tl ? ce_N : ce_P; nv = tl ? ce_P : ce_N; // (the cells across, down)
+    cs = (ce_cs > 0) ? ce_cs * sc : min(40 * sc, floor(min(aw / nh, ah / nv)));
     ce_csz = max(3, floor(cs));
-    ce_vc = max(1, min(ce_P, floor(aw / ce_csz)));
-    ce_vr = max(1, min(ce_N, floor(ah / ce_csz)));
+    nh = max(1, min(nh, floor(aw / ce_csz)));
+    nv = max(1, min(nv, floor(ah / ce_csz)));
+    ce_nx = nh; ce_ny = nv;
+    tl ? (ce_vr = nh; ce_vc = nv;) : (ce_vr = nv; ce_vc = nh;);
     ce_c0 = max(0, min(ce_P - ce_vc, ce_c0));
     ce_r0 = max(0, min(ce_N - ce_vr, ce_r0));
+    ce_gx = tl ? 2 : ce_hw; ce_gy = ce_th;
+    ce_sx = tl ? ce_gx + ce_nx * ce_csz : 0;
+);
+
+// The place of the cell (i, j) in the image (it must be shown) : its x, its y
+function ce_XOf(i, j) ( ce_gx + (ce_tilt ? i - ce_r0 : j - ce_c0) * ce_csz; );
+function ce_YOf(i, j) ( ce_gy + (ce_tilt ? j - ce_c0 : i - ce_r0) * ce_csz; );
+function ce_RVis(i) ( (i >= ce_r0) && (i < ce_r0 + ce_vr); );
+function ce_CVis(j) ( (j >= ce_c0) && (j < ce_c0 + ce_vc); );
+
+// The band of the input i (its number and its cells ; it must be shown) : ce_bx, ce_by, ce_bw, ce_bh
+function ce_BandI(i)
+(
+    ce_tilt ? (ce_bx = ce_XOf(i, 0); ce_by = 0; ce_bw = ce_csz; ce_bh = ce_gy + ce_ny * ce_csz;) :
+        (ce_bx = 0; ce_by = ce_YOf(i, 0); ce_bw = ce_gx + ce_nx * ce_csz; ce_bh = ce_csz;);
+);
+
+// The band of the output j (its number and its cells ; it must be shown)
+function ce_BandO(j)
+(
+    ce_tilt ? (ce_bx = ce_gx; ce_by = ce_YOf(0, j); ce_bw = ce_nx * ce_csz + ce_hw; ce_bh = ce_csz;) :
+        (ce_bx = ce_XOf(0, j); ce_by = 0; ce_bw = ce_csz; ce_bh = ce_gy + ce_ny * ce_csz;);
 );
 
 // The current cell shown (the first row, column moved)
@@ -1551,13 +1608,14 @@ function ce_Show()
 // The place (mx, my : in the image) : 1 a cell (ce_qr, ce_qc), 2 the number of an output (ce_qc), 3 that of an input
 // (ce_qr), 0 nothing
 function ce_At(mx, my)
-local(c, r)
+local(a, b, inx, iny)
 (
-    c = floor((mx - ce_hw) / ce_csz); r = floor((my - ce_th) / ce_csz);
-    ce_qc = ce_c0 + c; ce_qr = ce_r0 + r;
-    ((mx >= ce_hw) && (c < ce_vc) && (my >= ce_th) && (r < ce_vr)) ? 1 :
-    ((mx >= ce_hw) && (c < ce_vc) && (my >= 0) && (my < ce_th)) ? 2 :
-    ((mx >= 0) && (mx < ce_hw) && (my >= ce_th) && (r < ce_vr)) ? 3 : 0;
+    a = floor((mx - ce_gx) / ce_csz); b = floor((my - ce_gy) / ce_csz);
+    inx = (mx >= ce_gx) && (a < ce_nx); iny = (my >= ce_gy) && (b < ce_ny);
+    ce_tilt ? (ce_qr = ce_r0 + a; ce_qc = ce_c0 + b;) : (ce_qr = ce_r0 + b; ce_qc = ce_c0 + a;);
+    (inx && iny) ? 1 :
+    (inx && (my >= 0) && (my < ce_th)) ? (ce_tilt ? 3 : 2) :
+    (iny && (mx >= ce_sx) && (mx < ce_sx + ce_hw)) ? (ce_tilt ? 2 : 3) : 0;
 );
 
 // Sow : + 1 (or - 1 : ce_dsg) on the cell (i, j), once per drag (ce_vis)
@@ -1600,7 +1658,7 @@ local(m, v)
 
 // The mouse in the matrix (x, y, w, h : screen pixels) ; returns 1 when the wheel was used
 function ce_Mouse(x, y, w, h, wheel)
-local(mx, my, inside, used, at, dx, dy, n, k, px, py, st, sc)
+local(mx, my, inside, used, at, dx, dy, n, k, px, py, st, sc, vt)
 (
     used = 0;
     mx = mouse_x - x; my = mouse_y - y;
@@ -1639,9 +1697,11 @@ local(mx, my, inside, used, at, dx, dy, n, k, px, py, st, sc)
             ce_md = -1;
         );
     ) : ((uix_mcap & 1) && (ce_md === 1)) ? (
-        // (Sow : a brush, - 1 an eraser ; a row moved : up and down, a column : left and right ; copied : a hand +)
+        // (Sow : a brush, - 1 an eraser ; a row moved : up and down, a column : left and right ; copied : a hand + ;
+        // tilted : an input moves left and right, an output up and down)
+        vt = ce_tilt ? (ce_dk === 4) : (ce_dk === 3);
         ui_cursor_drag((ce_dk === 1) ? ((ce_dsg < 0) ? 4 : 3) : (ce_dk === 2) ? 5 :
-            (ce_dk === 3) ? (ce_hcp ? 10 : 9) : (ce_dk === 4) ? (ce_hcp ? 10 : 5) : 0);
+            (ce_dk >= 3) ? (ce_hcp ? 10 : vt ? 9 : 5) : 0);
         dx = mouse_x - ce_lmx; dy = mouse_y - ce_lmy;
         (!ce_dmoved && (abs(mouse_x - ce_mx0) + abs(mouse_y - ce_my0) > 3)) ? (
             ce_dmoved = 1;
@@ -1672,11 +1732,10 @@ local(mx, my, inside, used, at, dx, dy, n, k, px, py, st, sc)
             ce_htgt = ((ce_dk === 3) && (at === 3)) ? ce_qr : ((ce_dk === 4) && (at === 2)) ? ce_qc : -1;
             (ce_dmoved && (time_precise() > ce_hT + 0.07)) ? (
                 ce_hT = time_precise();
-                (ce_dk === 3) ? (
-                    (my < ce_th) ? (ce_r0 = max(0, ce_r0 - 1)) : (my >= ce_th + ce_vr * ce_csz) ? (ce_r0 += 1);
-                ) : (
-                    (mx < ce_hw) ? (ce_c0 = max(0, ce_c0 - 1)) : (mx >= ce_hw + ce_vc * ce_csz) ? (ce_c0 += 1);
-                );
+                // (along the axis of the inputs, or of the outputs : vertical, or horizontal)
+                px = vt ? my : mx; py = vt ? ce_gy : ce_gx; n = vt ? ce_ny : ce_nx;
+                k = (px < py) ? -1 : (px >= py + n * ce_csz) ? 1 : 0;
+                (ce_dk === 3) ? (ce_r0 = max(0, ce_r0 + k)) : (ce_c0 = max(0, ce_c0 + k));
             );
             ui_GFXdoNow |= 4;
         );
@@ -1707,16 +1766,17 @@ local(mx, my, inside, used, at, dx, dy, n, k, px, py, st, sc)
         );
         ui_GFXdoNow |= 4;
     );
-    // the wheel : the rows (Shift : the columns ; Cmd : the size of the cells)
+    // the wheel : the rows (Shift : the columns ; Cmd : the size of the cells) ; tilted, the rows are the outputs
     (inside && (wheel != 0)) ? (
+        k = (wheel > 0) ? -2 : 2;
         (mouse_cap & 4) ? (
             st = (ce_cs > 0) ? ce_cs : max(3, floor(ce_csz / ui_jscale()));
             ce_cs = max(4, min(64, st + ((wheel > 0) ? 2 : -2)));
             ce_csL = max(8, ce_cs);
-        ) : (mouse_cap & 8) ? (
-            ce_c0 = max(0, ce_c0 + ((wheel > 0) ? -2 : 2));
+        ) : ((!!(mouse_cap & 8)) ~ ce_tilt) ? (
+            ce_c0 = max(0, ce_c0 + k);
         ) : (
-            ce_r0 = max(0, ce_r0 + ((wheel > 0) ? -2 : 2));
+            ce_r0 = max(0, ce_r0 + k);
         );
         used = 1;
     );
@@ -1737,14 +1797,23 @@ local(od, i, j, r, c, cx, cy, cs, v, g, s, k, a, step, tw, th, ih, sg, q)
     ce_SpkScan();
     ce_Geo(w, h);
     cs = ce_csz;
-    // the current row lit
-    ((ce_row >= ce_r0) && (ce_row < ce_r0 + ce_vr)) ? (
+    // (2026-12-08) the headers tinted : the inputs green, the outputs blue (tilted : the inputs at the top, the outputs at
+    // the right) ; the captions "In" and "Out" : the first line of the header at the top, and the corner above the side
+    // header
+    gfx_set(0.4, 1, 0.45, 0.06);
+    ce_tilt ? gfx_rect(ce_gx, 0, ce_nx * cs, ce_th) : gfx_rect(0, ce_gy, ce_hw, ce_ny * cs);
+    gfx_set(0.45, 0.65, 1, 0.08);
+    ce_tilt ? gfx_rect(ce_sx, ce_gy, ce_hw, ce_ny * cs) : gfx_rect(ce_gx, 0, ce_nx * cs, ce_th);
+    // the current row lit (the current input ; tilted : a column)
+    ce_RVis(ce_row) ? (
+        ce_BandI(ce_row);
         gfx_set(0.25, 0.4, 0.7, 0.28);
-        gfx_rect(0, ce_th + (ce_row - ce_r0) * cs, ce_hw + ce_vc * cs, cs);
+        gfx_rect(ce_bx, ce_by, ce_bw, ce_bh);
     );
-    ((ce_col >= ce_c0) && (ce_col < ce_c0 + ce_vc)) ? (
+    ce_CVis(ce_col) ? (
+        ce_BandO(ce_col);
         gfx_set(0.25, 0.4, 0.7, 0.14);
-        gfx_rect(ce_hw + (ce_col - ce_c0) * cs, 0, cs, ce_th + ce_vr * cs);
+        gfx_rect(ce_bx, ce_by, ce_bw, ce_bh);
     );
     // the cells : their color (the gain : orange), their weight (when it fits)
     r = 0;
@@ -1757,7 +1826,7 @@ local(od, i, j, r, c, cx, cy, cs, v, g, s, k, a, step, tw, th, ih, sg, q)
             v = ce_w[i * CE_MAX + j];
             (v > 0) ? (
                 g = sqrt(v / max(1, s)); // (the volume apart)
-                cx = ce_hw + c * cs; cy = ce_th + r * cs;
+                cx = ce_XOf(i, j); cy = ce_YOf(i, j);
                 gfx_set(1, 0.55, 0.15, 0.25 + 0.75 * g);
                 gfx_rect(cx + 1, cy + 1, max(1, cs - 1), max(1, cs - 1));
                 (cs >= ce_tth + 2) ? (
@@ -1786,28 +1855,29 @@ local(od, i, j, r, c, cx, cy, cs, v, g, s, k, a, step, tw, th, ih, sg, q)
         );
         r += 1;
     );
-    // the grid (a stronger line every 8)
+    // the grid (a stronger line every 8 ; across : the first index of the cells down, else across)
     (cs >= 5) ? (
-        r = 0;
-        loop(ce_vr + 1,
-            a = (((ce_r0 + r) % 8) === 0) ? 0.45 : 0.18;
+        k = 0;
+        loop(ce_ny + 1,
+            a = ((((ce_tilt ? ce_c0 : ce_r0) + k) % 8) === 0) ? 0.45 : 0.18;
             gfx_set(0.6, 0.65, 0.75, a);
-            gfx_line(ce_hw, ce_th + r * cs, ce_hw + ce_vc * cs, ce_th + r * cs);
-            r += 1;
+            gfx_line(ce_gx, ce_gy + k * cs, ce_gx + ce_nx * cs, ce_gy + k * cs);
+            k += 1;
         );
-        c = 0;
-        loop(ce_vc + 1,
-            a = (((ce_c0 + c) % 8) === 0) ? 0.45 : 0.18;
+        k = 0;
+        loop(ce_nx + 1,
+            a = ((((ce_tilt ? ce_r0 : ce_c0) + k) % 8) === 0) ? 0.45 : 0.18;
             gfx_set(0.6, 0.65, 0.75, a);
-            gfx_line(ce_hw + c * cs, ce_th, ce_hw + c * cs, ce_th + ce_vr * cs);
-            c += 1;
+            gfx_line(ce_gx + k * cs, ce_gy, ce_gx + k * cs, ce_gy + ce_ny * cs);
+            k += 1;
         );
     ) : (
         gfx_set(0.6, 0.65, 0.75, 0.3);
-        gfx_rect(ce_hw, ce_th, ce_vc * cs, ce_vr * cs, 0);
+        gfx_rect(ce_gx, ce_gy, ce_nx * cs, ce_ny * cs, 0);
     );
-    // the numbers : one every step (they must not overlap)
-    step = 1; while (step * cs < ce_tw + 4) (step *= 2;);
+    // the numbers : one every step (they must not overlap : across, their width ; down, their height) ; at the top in the
+    // second line of the header, at the side centered on their row
+    step = 1; while (step * cs < (ce_tilt ? ce_tth : ce_tw + 4)) (step *= 2;);
     c = 0;
     loop(ce_vc,
         j = ce_c0 + c;
@@ -1817,12 +1887,13 @@ local(od, i, j, r, c, cx, cy, cs, v, g, s, k, a, step, tw, th, ih, sg, q)
                 (sg === 2) ? gfx_set(1, 0.4, 0.4, 1) : gfx_set(0.5, 0.5, 0.55, 1);
             sprintf(#ce_cl, "%d", j + 1);
             gfx_measurestr(#ce_cl, tw, th);
-            gfx_x = ce_hw + c * cs + floor((cs - tw) / 2); gfx_y = 3;
+            ce_tilt ? (gfx_x = ce_sx + 5; gfx_y = ce_YOf(0, j) + floor((cs - th) / 2);) :
+                (gfx_x = ce_XOf(0, j) + floor((cs - tw) / 2); gfx_y = ce_th - ce_tth - 3;);
             gfx_drawstr(#ce_cl);
         );
         c += 1;
     );
-    step = 1; while (step * cs < ce_tth) (step *= 2;);
+    step = 1; while (step * cs < (ce_tilt ? ce_tw + 4 : ce_tth)) (step *= 2;);
     r = 0;
     loop(ce_vr,
         i = ce_r0 + r;
@@ -1831,57 +1902,57 @@ local(od, i, j, r, c, cx, cy, cs, v, g, s, k, a, step, tw, th, ih, sg, q)
             (i === ce_row) ? gfx_set(1, 0.85, 0.3, 1) : (ce_ro > 0) ? gfx_set(0.6, 1, 0.6, 1) : gfx_set(0.75, 0.78, 0.85, 1);
             sprintf(#ce_cl, "%d", i + 1);
             gfx_measurestr(#ce_cl, tw, th);
-            gfx_x = ce_hw - tw - 5; gfx_y = ce_th + r * cs + floor((cs - th) / 2);
+            ce_tilt ? (gfx_x = ce_XOf(i, 0) + floor((cs - tw) / 2); gfx_y = ce_th - ce_tth - 3;) :
+                (gfx_x = ce_hw - tw - 5; gfx_y = ce_YOf(i, 0) + floor((cs - th) / 2););
             gfx_drawstr(#ce_cl);
         );
         r += 1;
     );
+    // the captions : the inputs green, the outputs blue ; across, an arrow : the order of the numbers ; the parts not
+    // shown : "<" and ">" after the caption across, "^" and "v" in the side header
+    gfx_measurestr(ce_tilt ? "In  >" : "Out  >", tw, th);
+    ce_tilt ? gfx_set(0.55, 1, 0.6, 1) : gfx_set(0.6, 0.8, 1, 1);
+    gfx_x = ce_gx + 3; gfx_y = 3;
+    gfx_drawstr(ce_tilt ? "In  >" : "Out  >");
+    ce_tilt ? gfx_set(0.6, 0.8, 1, 1) : gfx_set(0.55, 1, 0.6, 1);
+    gfx_measurestr(ce_tilt ? "Out" : "In", a, th);
+    gfx_x = ce_tilt ? ce_sx + 5 : ce_hw - a - 5; gfx_y = ce_th - ce_tth - 3;
+    gfx_drawstr(ce_tilt ? "Out" : "In");
+    gfx_set(1, 0.85, 0.3, 0.8);
+    a = ce_tilt ? ce_r0 : ce_c0; k = ce_tilt ? ce_r0 + ce_vr < ce_N : ce_c0 + ce_vc < ce_P;
+    gfx_x = ce_gx + 3 + tw + 8; gfx_y = 3;
+    (a > 0) ? gfx_drawstr("<  ");
+    k ? gfx_drawstr(">");
+    a = ce_tilt ? ce_c0 : ce_r0; k = ce_tilt ? ce_c0 + ce_vc < ce_P : ce_r0 + ce_vr < ce_N;
+    (a > 0) ? (gfx_x = ce_sx + 2; gfx_y = 3; gfx_drawstr("^"););
+    k ? (gfx_x = ce_sx + 2; gfx_y = ce_gy + ce_ny * cs - ce_tth; gfx_drawstr("v"););
     // the cell under the mouse (a thin frame), the current cell (white)
-    ((ce_hr >= ce_r0) && (ce_hr < ce_r0 + ce_vr) && (ce_hc >= ce_c0) && (ce_hc < ce_c0 + ce_vc)) ? (
+    (ce_RVis(ce_hr) && ce_CVis(ce_hc)) ? (
         gfx_set(1, 1, 1, 0.5);
-        gfx_rect(ce_hw + (ce_hc - ce_c0) * cs, ce_th + (ce_hr - ce_r0) * cs, cs + 1, cs + 1, 0);
+        gfx_rect(ce_XOf(ce_hr, ce_hc), ce_YOf(ce_hr, ce_hc), cs + 1, cs + 1, 0);
     );
-    ((ce_row >= ce_r0) && (ce_row < ce_r0 + ce_vr) && (ce_col >= ce_c0) && (ce_col < ce_c0 + ce_vc)) ? (
+    (ce_RVis(ce_row) && ce_CVis(ce_col)) ? (
         gfx_set(1, 1, 1, 1);
-        cx = ce_hw + (ce_col - ce_c0) * cs; cy = ce_th + (ce_row - ce_r0) * cs;
+        cx = ce_XOf(ce_row, ce_col); cy = ce_YOf(ce_row, ce_col);
         gfx_rect(cx, cy, cs + 1, cs + 1, 0);
         (cs >= 6) ? gfx_rect(cx - 1, cy - 1, cs + 3, cs + 3, 0);
     );
     // a row (a column) dragged by its number : the source framed, the destination lit (exchange : blue ; copy : green)
     ((ce_md === 1) && (ce_dk >= 3) && ce_dmoved) ? (
-        (ce_dk === 3) ? (
-            ((ce_hsrc >= ce_r0) && (ce_hsrc < ce_r0 + ce_vr)) ? (
-                gfx_set(1, 1, 1, 0.85);
-                gfx_rect(0, ce_th + (ce_hsrc - ce_r0) * cs, ce_hw + ce_vc * cs + 1, cs + 1, 0);
-            );
-            ((ce_htgt >= 0) && (ce_htgt !== ce_hsrc) && (ce_htgt >= ce_r0) && (ce_htgt < ce_r0 + ce_vr)) ? (
-                cy = ce_th + (ce_htgt - ce_r0) * cs;
-                ce_hcp ? gfx_set(0.3, 1, 0.4, 0.3) : gfx_set(0.35, 0.6, 1, 0.3);
-                gfx_rect(0, cy, ce_hw + ce_vc * cs, cs);
-                ce_hcp ? gfx_set(0.3, 1, 0.4, 1) : gfx_set(0.35, 0.6, 1, 1);
-                gfx_rect(0, cy, ce_hw + ce_vc * cs + 1, cs + 1, 0);
-                gfx_rect(1, cy + 1, ce_hw + ce_vc * cs - 1, cs - 1, 0);
-            );
-        ) : (
-            ((ce_hsrc >= ce_c0) && (ce_hsrc < ce_c0 + ce_vc)) ? (
-                gfx_set(1, 1, 1, 0.85);
-                gfx_rect(ce_hw + (ce_hsrc - ce_c0) * cs, 0, cs + 1, ce_th + ce_vr * cs + 1, 0);
-            );
-            ((ce_htgt >= 0) && (ce_htgt !== ce_hsrc) && (ce_htgt >= ce_c0) && (ce_htgt < ce_c0 + ce_vc)) ? (
-                cx = ce_hw + (ce_htgt - ce_c0) * cs;
-                ce_hcp ? gfx_set(0.3, 1, 0.4, 0.3) : gfx_set(0.35, 0.6, 1, 0.3);
-                gfx_rect(cx, 0, cs, ce_th + ce_vr * cs);
-                ce_hcp ? gfx_set(0.3, 1, 0.4, 1) : gfx_set(0.35, 0.6, 1, 1);
-                gfx_rect(cx, 0, cs + 1, ce_th + ce_vr * cs + 1, 0);
-                gfx_rect(cx + 1, 1, cs - 1, ce_th + ce_vr * cs - 1, 0);
-            );
+        ((ce_dk === 3) ? ce_RVis(ce_hsrc) : ce_CVis(ce_hsrc)) ? (
+            (ce_dk === 3) ? ce_BandI(ce_hsrc) : ce_BandO(ce_hsrc);
+            gfx_set(1, 1, 1, 0.85);
+            gfx_rect(ce_bx, ce_by, ce_bw + 1, ce_bh + 1, 0);
+        );
+        ((ce_htgt >= 0) && (ce_htgt !== ce_hsrc) && ((ce_dk === 3) ? ce_RVis(ce_htgt) : ce_CVis(ce_htgt))) ? (
+            (ce_dk === 3) ? ce_BandI(ce_htgt) : ce_BandO(ce_htgt);
+            ce_hcp ? gfx_set(0.3, 1, 0.4, 0.3) : gfx_set(0.35, 0.6, 1, 0.3);
+            gfx_rect(ce_bx, ce_by, ce_bw, ce_bh);
+            ce_hcp ? gfx_set(0.3, 1, 0.4, 1) : gfx_set(0.35, 0.6, 1, 1);
+            gfx_rect(ce_bx, ce_by, ce_bw + 1, ce_bh + 1, 0);
+            gfx_rect(ce_bx + 1, ce_by + 1, ce_bw - 1, ce_bh - 1, 0);
         );
     );
-    // the scroll : the parts not shown
-    gfx_set(1, 0.85, 0.3, 0.8);
-    (ce_r0 > 0) ? (gfx_x = 2; gfx_y = ce_th - ce_tth - 2; gfx_drawstr("^"););
-    (ce_r0 + ce_vr < ce_N) ? (gfx_x = 2; gfx_y = ce_th + ce_vr * cs - ce_tth; gfx_drawstr("v"););
-    (ce_c0 + ce_vc < ce_P) ? (gfx_x = ce_hw + ce_vc * cs + 3; gfx_y = 3; gfx_drawstr(">"););
     // the info line : the cell under the mouse (or the current one), its input, the configuration
     ((ce_hr >= 0) && (ce_hc >= 0)) ? (i = ce_hr; j = ce_hc;) : (i = ce_row; j = ce_col;);
     s = ce_RowSum(i); k = ce_ro;
@@ -2461,9 +2532,12 @@ local(rc, sh, m, v)
     ) :
     (c === 13) ? (
         rc ? (
-            sprintf(#ce_mnu, "Fit : the whole matrix|%s", ce_SizeList);
-            m = prv_Menu(#ce_mnu, 12, -1);
-            (m === 0) ? (ce_cs = 0) : (m > 0) ? (sx_Nth(ce_SizeList, m - 1, #ce_t1); ce_cs = ce_csL = s3d_atof(#ce_t1, 0, strlen(#ce_t1)););
+            // (2026-12-08) the last item : the matrix tilted (the inputs at the top, the outputs at the right ; key t)
+            sprintf(#ce_mnu, "Fit : the whole matrix|%s|%sTilted : the inputs at the top, the outputs at the right (t)",
+                ce_SizeList, (ce_opt & ce_oTilt) ? "!" : "");
+            m = prv_Menu(#ce_mnu, 13, -1);
+            (m === 0) ? (ce_cs = 0) : (m === 12) ? (ce_opt = ce_opt ~ ce_oTilt) :
+            (m > 0) ? (sx_Nth(ce_SizeList, m - 1, #ce_t1); ce_cs = ce_csL = s3d_atof(#ce_t1, 0, strlen(#ce_t1)););
         ) : (
             ce_cs = (ce_cs > 0) ? 0 : ce_csL;
         );
@@ -2575,7 +2649,9 @@ local(h1, hv, hneed, zzmi, zz, c, dr, x, y, w, h, i, g, s, gp, ov3)
                 ui_pop();
             );
             // the keys over the module : < or a the other mode, z Undo, the arrows (no modifier) : the current cell, +
-            // (=) and - : + 1, - 1 on it ; e (empty), Backspace, Delete : it is cleared ; v : the 3D view shown or hidden ;
+            // (=) and - : + 1, - 1 on it ; e (empty), Delete : it is cleared ; Backspace (2026-12-08) : Remove from the
+            // ring ; v : the 3D view shown or hidden ; t (2026-12-08) : the matrix tilted (the inputs at the top, the
+            // outputs at the right) or not ;
             // over the 3D view (2026-11-21, as all the 3D views) : a the levelling, v the next view, > the presentation of
             // the room (< : the mode, as over the matrix)
             ov3 = (ce_lw3 > 0) && (mouse_x >= ce_lx3) && (mouse_x < ce_lx3 + ce_lw3) && (mouse_y >= ce_ly3) && (mouse_y < ce_ly3 + ce_lh3);
@@ -2586,15 +2662,20 @@ local(h1, hv, hneed, zzmi, zz, c, dr, x, y, w, h, i, g, s, gp, ov3)
                 GM_key_take('>') ? (ce_pres = (ce_pres + 1) % 6; ui_GFXdoNow |= 4;) :
                 (GM_key_take('<') || GM_key_take('a')) ? (ce_mode = !ce_mode; ui_GFXdoNow |= 4;) :
                 GM_key_take('v') ? (ce_opt = ce_opt ~ ce_oNo3D; ui_GFXdoNow |= 4;) :
+                GM_key_take('t') ? (ce_opt = ce_opt ~ ce_oTilt; ui_GFXdoNow |= 4;) : // (2026-12-08 : the matrix tilted)
                 GM_key_take('z') ? (ce_Undo(); ui_GFXdoNow |= 4;) :
                 (GM_key_take('+') || GM_key_take('=')) ? (ce_Keep(); ce_Set(ce_row, ce_col, ce_Wt(ce_row, ce_col) + 1); ui_GFXdoNow |= 4;) :
                 GM_key_take('-') ? ((ce_Wt(ce_row, ce_col) > 0) ? (ce_Keep(); ce_Set(ce_row, ce_col, ce_Wt(ce_row, ce_col) - 1);); ui_GFXdoNow |= 4;) :
-                (GM_key_take('e') || GM_key_take(8) || GM_key_take('del')) ? ((ce_Wt(ce_row, ce_col) > 0) ? (ce_Keep(); ce_Set(ce_row, ce_col, 0);); ui_GFXdoNow |= 4;) :
+                (GM_key_take('e') || GM_key_take('del')) ? ((ce_Wt(ce_row, ce_col) > 0) ? (ce_Keep(); ce_Set(ce_row, ce_col, 0);); ui_GFXdoNow |= 4;) :
+                GM_key_take(8) ? (ce_RRemove(); ui_GFXdoNow |= 4;) : // (2026-12-08 : Backspace, Remove from the ring)
                 (GM_key_mods() === 0) ? (
-                    GM_key_take('left') ? (ce_col = max(0, ce_col - 1); ce_Show(); ui_GFXdoNow |= 4;) :
-                    GM_key_take('rght') ? (ce_col = min(ce_P - 1, ce_col + 1); ce_Show(); ui_GFXdoNow |= 4;) :
-                    GM_key_take('up') ? (ce_row = max(0, ce_row - 1); ce_Show(); ui_GFXdoNow |= 4;) :
-                    GM_key_take('down') ? (ce_row = min(ce_N - 1, ce_row + 1); ce_Show(); ui_GFXdoNow |= 4;);
+                    // (tilted : left and right, the input ; up and down, the output)
+                    i = GM_key_take('left') ? 1 : GM_key_take('rght') ? 2 : GM_key_take('up') ? 3 : GM_key_take('down') ? 4 : 0;
+                    (i > 0) ? (
+                        ((i <= 2) ~ !!(ce_opt & ce_oTilt)) ? (ce_col = max(0, min(ce_P - 1, ce_col + ((i & 1) ? -1 : 1)));) :
+                            (ce_row = max(0, min(ce_N - 1, ce_row + ((i & 1) ? -1 : 1))););
+                        ce_Show(); ui_GFXdoNow |= 4;
+                    );
                 );
             );
             // Alt held over the module : the power received by the outputs ; Simplify : its result (the counts, the
@@ -2708,10 +2789,10 @@ local(h1, hv, hneed, zzmi, zz, c, dr, x, y, w, h, i, g, s, gp, ov3)
             );
             ce_Draw(x, y, ce_lwm, ce_lhm);
             // the cursor over the cells : that of the mode (Sow : a brush ; Adjust : a hand with arrows ; Shift : an eraser)
-            ui_cursor_zone(x + ce_hw, y + ce_th, ce_vc * ce_csz, ce_vr * ce_csz, ce_mode ? 5 : 3, 4);
+            ui_cursor_zone(x + ce_gx, y + ce_gy, ce_nx * ce_csz, ce_ny * ce_csz, ce_mode ? 5 : 3, 4);
             // over the numbers (2026-11-21) : a hand (a drag : an exchange) ; Shift : a hand + (a copy)
-            ui_cursor_zone(x, y + ce_th, ce_hw, ce_vr * ce_csz, 1, 10);
-            ui_cursor_zone(x + ce_hw, y, ce_vc * ce_csz, ce_th, 1, 10);
+            ui_cursor_zone(x + ce_sx, y + ce_gy, ce_hw, ce_ny * ce_csz, 1, 10);
+            ui_cursor_zone(x + ce_gx, y, ce_nx * ce_csz, ce_th, 1, 10);
             (ce_lw3 > 0) ? ce_Draw3(ce_lx3, ce_ly3, ce_lw3, ce_lh3);
             // the separator : a double arrow (over the matrix and the view)
             (ce_lw3 > 0) ? (

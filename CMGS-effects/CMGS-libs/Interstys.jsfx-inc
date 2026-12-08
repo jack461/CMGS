@@ -243,6 +243,10 @@ its_ModDist = 8;
 // aucun slider (ni la profondeur, ni l'atténuverteur : menu de la loi) ; 0x8000 Doppler (le décalage d'un reader en mode
 // delay suit la modulation en continu ; sinon, par fondus enchaînés, comme le slider : voir exec_reader)
 its_ModF_Att = 1; its_ModF_Byp = 2; its_ModF_Uni = 128; its_ModF_NoSl = 0x4000; its_ModF_Dop = 0x8000;
+// (2026-12-08, the user) 0x10000 Per channel (the desync of a reader : its channel s reads with the channel s of the source,
+// a bus fed by a LFO or a Random of several channels : its_Rd_DsCh ; the width of the source in its_Mod_Smooth, see
+// its_Mod_Resolve)
+its_ModF_PerCh = 0x10000;
 its_ModDotR = 3; // the radius of the red dot of a bypassed input in the pads (ui units ; its room on the right of the text : 2 r + 8)
 its_ModF_Law = 0x3FFC; // l'action, la forme, la polarité, la courbe (bits 2 ... 13)
 its_ModA_Add = 1; its_ModA_Scale = 2; its_ModA_Oct = 3; its_ModA_dB = 4; // b + d u, b (1 + d u), b 2^(d u), b 10^(d u / 20)
@@ -1361,6 +1365,9 @@ its_WvD_Head = 1; // the read position (at the release)
 its_WvD_Low = 2; // the low limit of the loop
 its_WvD_High = 3; // the high limit
 its_WvD_Loop = 4; // the loop (Alt), its length kept
+its_WvD_Inter = 5; // (2026-12-08) the interactive loop (its_WaveInter) : horizontal, moved ; vertical, its length
+// (the interactive loop : the sample, the vertical ratio, the limits at the press ; the press, in pixels ; moved since)
+its_WvDS0 = its_WvDY0 = its_WvDL0 = its_WvDH0 = its_WvDPx = its_WvDPy = its_WvDMv = 0;
 its_WvDTol = 5; // a limit of the loop (or its margin) is caught at this distance (pixels)
 // a loop moved by hand (its_Rd_HandMove : the mouse in the waveform, or the sliders of its limits) : its reader block
 // (0 : none) and the time of the last frame of the move ; @block keeps it in its_RdNoCatch while the left button is down
@@ -1667,6 +1674,10 @@ its_WaveZoomK = 12; // (the bits of the choice)
 its_WaveZoomLo = 4;
 its_WaveZoomHi = 8;
 its_WaveZoomHead = 12;
+// (2026-12-08, the user) the interactive loop of a reader (key i over the module, the menu of the segment) : a drag that
+// starts in the loop moves it (horizontal) and changes its length (up : shorter, down : longer ; a height of the waveform :
+// x 8), around its middle ; the loop shown in its own color (its_WaveColInter), even when it covers the whole line
+its_WaveInter = 16;
 its_WaveHMin = 40; // heights (keys '+' and '-')
 its_WaveHMax = 600;
 its_WaveHStep = 20;
@@ -1708,6 +1719,7 @@ its_WaveColRdr = 0xFFE020; // reading head : yellow
 its_WaveColAux = 0xFF8C20; // auxiliary reading head (during a cross fade) : orange
 its_WaveColReg = 0x4080FF; // loop region (shaded)
 its_WaveColRegLim = 0x909090; // limits of the cross fades around the region
+its_WaveColInter = 0x20C890; // (2026-12-08) the loop region in the interactive mode (its_WaveInter) : green blue
 function its_wave_colors()
 (
     uix_theme_thickline() ? (
@@ -2180,6 +2192,9 @@ local (i)
 <? include("CMGS-libs/mSL_Export.jsfx-inc"); ?>
 // The rubric "GUI" (2026-11-21, see mSL_GUI), part 1 : the settings of the look, the record, the pad of the module
 <? jg_part = 1; include("CMGS-libs/mSL_GUI.jsfx-inc"); ?>
+// (2026-12-07, the user : a trial in Interstys) the titles of the modules larger, bold, in the accent of the theme (the
+// defaults of the host : the factory defaults of the module GUI, see jg_Defaults ; the other applications keep 100 %)
+ui_jg_title = ui_jg_titleD = 160; ui_jg_tcol = ui_jg_tcolD = 1; ui_jg_tstyle = ui_jg_tstyleD = 1;
 
 // The rubric "GUI" (2026-11-21, see mSL_GUI), part 2 : the module "GUI" (functions only)
 <? jg_part = 2; include("CMGS-libs/mSL_GUI.jsfx-inc"); ?>
@@ -2546,7 +2561,7 @@ function its_Mod_Init(mp, n)
 // the "n" modulation inputs from "mp" : the cells read (an invalid source : no modulation) ; returns 1 if a source is not valid
 // (called when the module is checked, in @sample)
 function its_Mod_Resolve(mp, n, own)
-local (c, bad)
+local (c, bad, w)
 (
     bad = 0;
     loop(n,
@@ -2555,6 +2570,13 @@ local (c, bad)
         ((c > 0) && (its_PlN > 0) && its_Pl_Cut(its_Pl_Norm(mp[its_Mod_Src]), own, 1)) ? (c = 0);
         mp[its_Mod_Cell] = (c > 0) ? c : ZERO_P;
         mp[its_Mod_Ctl] = (floor(mp[its_Mod_Src] / ITS_KMul) === ITS_KCtl);
+        // (2026-12-08) not a control : its width from its channel (Per channel, its_Rd_DsCh ; its_Mod_Smooth is only used
+        // by the controls)
+        (!mp[its_Mod_Ctl]) ? (
+            w = 1;
+            (c > 0) ? (while ((w < 128) && (its_Src_Cell(mp[its_Mod_Src], mp[its_Mod_Off], w + 1) > 0)) (w += 1););
+            mp[its_Mod_Smooth] = w;
+        );
         (c < 0) ? (bad = 1);
         mp += its_ModDist;
     );
@@ -5137,7 +5159,7 @@ menu_Rdr_LoopF = make_jmenu(
 // Menu of the segment of a reader and of the zoom of its waveform (cell 4 of the pad, right clic in the waveform : see
 // its_Rd_SegMenu) : 1 the part read (gray, its text set by its_Rd_SegMenu), 2 restrict to the loop, 3 the whole line,
 // 4 ... 7 the zoom on the loop, on its start, on its end, on the read head
-menu_Rdr_Seg_N = make_array(8);
+menu_Rdr_Seg_N = make_array(10);
 menu_Rdr_Seg_N[0] = "Whole line";
 menu_Rdr_Seg_N[1] = "Restrict to the loop";
 menu_Rdr_Seg_N[2] = "Back to the whole line";
@@ -5146,9 +5168,11 @@ menu_Rdr_Seg_N[4] = "Zoom on the loop";
 menu_Rdr_Seg_N[5] = "Zoom on the loop start";
 menu_Rdr_Seg_N[6] = "Zoom on the loop end";
 menu_Rdr_Seg_N[7] = "Zoom on the read head";
+menu_Rdr_Seg_N[8] = ""; // (2026-12-08) 10 : the interactive loop (its_WaveInter)
+menu_Rdr_Seg_N[9] = "Interactive loop (i) : a drag in it moves it, up shorter, down longer";
 menu_Rdr_Seg = make_jmenu(
     ui_jmenu_typ_opt | ui_jmenu_opt_rndrect | ui_jmenu_opt_rclick | ui_jmenu_opt_notitle,
-            "reader-segment", 8, menu_Rdr_Seg_N);
+            "reader-segment", 10, menu_Rdr_Seg_N);
 
 // Menu 3 for Writer : the status
 menu_Wrt_Status_N = make_array(5);
@@ -5957,6 +5981,7 @@ its_ModD_Sat = make_array(3); its_ModD_Sat[0] = 12; its_ModD_Sat[1] = 0.5; its_M
 // their laws (see its_Mod_Law) : the default action + 8 x the mask of the actions possible (bit a : the action a)
 function its_ModKind(a, m) ( a + 8 * m; );
 its_ModK_Dop = 256; // (in a law) : the choice Doppler / cross fades (the offset of a reader in delay mode)
+its_ModK_PerCh = 512; // (2026-12-08, in a law) : the choice Per channel (the desync of a reader, its_ModF_PerCh)
 i__a = 1 << its_ModA_Add; i__s = 1 << its_ModA_Scale; i__o = 1 << its_ModA_Oct; i__d = 1 << its_ModA_dB;
 its_ModK_Rdr = make_array(its_Rdr_ModN);
 // the offset (ms) : delay mode, a base (the slider) ; the modes on a line, the displacement alone (Add) ; Doppler : the
@@ -5969,7 +5994,7 @@ its_ModK_Rdr[0] = its_ModK_OffDly; // offset
 its_ModK_Rdr[1] = its_ModKind(its_ModA_Add, i__a | i__s | i__o); // speed
 its_ModK_Rdr[2] = its_ModKind(its_ModA_Scale, i__s | i__d); // volume
 its_ModK_Rdr[3] = its_ModKind(its_ModA_Add, i__a | i__s); // loop speed (s/s)
-its_ModK_Rdr[4] = its_ModKind(its_ModA_Add, i__a | i__s); // desync (s)
+its_ModK_Rdr[4] = its_ModKind(its_ModA_Add, i__a | i__s) + its_ModK_PerCh; // desync (s) ; (2026-12-08) Per channel
 its_ModK_Wrt = make_array(its_Wrt_ModN);
 its_ModK_Wrt[0] = its_ModKind(its_ModA_dB, i__d | i__s); // record gain
 its_ModK_Wrt[1] = its_ModKind(its_ModA_Add, i__a | i__s); // overdub (%)
@@ -6037,9 +6062,9 @@ its_ModFmt = make_array(8); // the labels of the sliders of the depths (one per 
 i__ii = 0; loop(8, its_ModFmt[i__ii] = mSL_Str_Perm(); i__ii += 1;);
 // Menu of the law of a modulation input (Alt + right clic on its cell, see its_Mod_LawMenu) : results 1-4 the actions, 5-7
 // the shapes Lin, Exp, Log, 8-71 the shape Curve with the curve 1-64, 72 unipolar, 73 bypass, 74 Doppler, 75-77 the sliders
-// (none, the depth, the depth and the attenuverter), 78 the default law ; the items (from 0) : 1-4 the actions, 6-8 the
-// shapes, the curves (its_MLw_Crv), 76-78, 80-82
-menu_ModLaw_N = make_array(85);
+// (none, the depth, the depth and the attenuverter), 78 the default law, 79 Per channel (2026-12-08) ; the items (from 0) :
+// 1-4 the actions, 6-8 the shapes, the curves (its_MLw_Crv), 76-78, 80-82, 84, 86
+menu_ModLaw_N = make_array(87);
 menu_ModLaw_N[0] = ">Action"; menu_ModLaw_N[1] = "Add"; menu_ModLaw_N[2] = "Scale"; menu_ModLaw_N[3] = "Octaves";
 menu_ModLaw_N[4] = "<Decibels";
 menu_ModLaw_N[5] = ">Shape"; menu_ModLaw_N[6] = "Linear"; menu_ModLaw_N[7] = "Exp (fine near 0)"; menu_ModLaw_N[8] = "<Log (strong near 0)";
@@ -6047,9 +6072,10 @@ menu_ModLaw_N[5] = ">Shape"; menu_ModLaw_N[6] = "Linear"; menu_ModLaw_N[7] = "Ex
 menu_ModLaw_N[75] = ""; menu_ModLaw_N[76] = "Unipolar"; menu_ModLaw_N[77] = "Bypass"; menu_ModLaw_N[78] = "Doppler (delay offset)";
 menu_ModLaw_N[79] = ""; menu_ModLaw_N[80] = "No slider"; menu_ModLaw_N[81] = "Depth slider"; menu_ModLaw_N[82] = "Depth and attenuverter sliders";
 menu_ModLaw_N[83] = ""; menu_ModLaw_N[84] = "Default law";
+menu_ModLaw_N[85] = ""; menu_ModLaw_N[86] = "Per channel (desync : each channel of the reader, its channel of the source)";
 menu_ModLaw = make_jmenu(
     ui_jmenu_typ_opt | ui_jmenu_opt_rndrect | ui_jmenu_opt_arclick | ui_jmenu_opt_notitle,
-            "modulation-law", 85, menu_ModLaw_N);
+            "modulation-law", 87, menu_ModLaw_N);
 function its_MLw_Crv(i) ( 10 + i + (i >= 32); ); // the item of the curve i
 
 // Menu 5 for Effects : the shapes of the LFO (entry n is the shape n)
@@ -6435,6 +6461,22 @@ local (i, c)
     i = strlen(path) - 1;
     while ((i >= 0) && ((c = str_getchar(path, i, 'cu')) !== '/') && (c !== '\\')) ( i -= 1; );
     strcpy_from(str, path, i + 1);
+);
+
+// (2026-12-07, the user) The title of a module that shows an object (Reader A ..., Writer, Effect, Line) : the name of the
+// module, the number of the object, then the name of the file of its line (without its folder, its extension kept) or the
+// type of the effect : "Reader C : 23 : crac-branche.wav", "Effect A : 7 : Reverb" ; n : the object (0 ...) ; lnb : its
+// line (-1 : none) ; ty : the type of the effect (0 : none) ; into #its_ttl
+function its_Title(blockId, n, lnb, ty)
+(
+    strcpy(#its_ttl, blockDispNames[blockDispInverts[blockId]]);
+    (n >= 0) ? ( sprintf(#its_ttlV, " : %d", n + 1); strcat(#its_ttl, #its_ttlV); );
+    ((lnb >= 0) && (lnb < LN_CNT) && (strlen(its_LnFile[lnb]) > 0)) ? (
+        strcat(#its_ttl, " : "); strcat(#its_ttl, its_Ln_BaseName(#its_ttlV, its_LnFile[lnb]));
+    ) : ((ty >= 2) && (ty < its_Efx_TyCnt) && (menu_Efx_Type_N[ty] != 0)) ? (
+        strcat(#its_ttl, " : "); strcat(#its_ttl, menu_Efx_Type_N[ty]);
+    );
+    #its_ttl;
 );
 
 // Pad for the Lines
@@ -7691,7 +7733,9 @@ local (i, j, g, it, fid, sid, ttl, gl0, gl1, gl2, gl3, gl4, gl5, othFirst, tmp, 
     blockCopyModule = (itdsp += 1);
     blockDispNames[blockCopyModule] = "&/Copy module";
     blockPasteModule = (itdsp += 1);
-    blockDispNames[blockPasteModule] = "&/<Paste module";
+    blockDispNames[blockPasteModule] = "&/Paste module";
+    blockRmUnused = (itdsp += 1); // (2026-12-08, the user : the views without object taken out of all the tabs, its_Mod_RmUnused)
+    blockDispNames[blockRmUnused] = "&/<Remove unused modules (all the tabs)";
     //
     (itdsp += 1); // separator
     blockDispNames[(itdsp += 1)] = ">Panes Arrangement";
@@ -7831,6 +7875,40 @@ mkModuleMenu();
 memoryBox1[19] = blockMemory1; // for keepBlockInfos (a module under the mouse : see genericItemsPos)
 memoryBox2[19] = blockMemory2;
 
+
+
+/*
+    (2026-12-08, the user) The unused modules : the views (Line, Reader, Writer, Effect, Curves A ...) that show no object : the
+    line, the reader, the writer, the effect of the view does not exist (as in its_Mod_ShowIn), the curve is empty (crv_Ex).
+    its_Mod_Unused(m) : 1 if the module m is such a view ; its_Mod_RmUnused() : they are taken out of all the panes of all the
+    tabs (the views themselves stay : the menu "Modules" puts them back) ; the count logged (the menu of the modules :
+    Modules Disposition, Remove unused modules)
+*/
+function its_Mod_Unused(m) local(n)
+(
+    ((m >= blockReaderA) && (m <= blockReaderH)) ? (n = 0|ReadersStructA[(m - blockReaderA) * ReadersBlockSize]; Readers_set[max(0, n)] <= BASE_MEMORY;) :
+    ((m >= blockWriterA) && (m <= blockWriterH)) ? (n = 0|WriterStructA[(m - blockWriterA) * WriterBlockSize]; Writers_set[max(0, n)] <= BASE_MEMORY;) :
+    ((m >= blockLineA) && (m <= blockLineH)) ? (n = 0|LinesStructA[(m - blockLineA) * LinesBlockSize]; Lines_Set[max(0, n)] <= BASE_MEMORY;) :
+    ((m >= blockEffectA) && (m <= blockEffectP)) ? (n = 0|EffectsStructA[(m - blockEffectA) * LinesBlockSize]; Effects_set[max(0, n)] <= BASE_MEMORY;) :
+    ((m >= blockCurvesA) && (m <= blockCurvesH)) ? !crv_Ex(0|its_CrvEd[(m - blockCurvesA) * its_CrvEdSz]) : 0;
+);
+function its_Mod_RmUnused() local(p, d, i, j, n)
+(
+    n = 0;
+    p = 0; loop(dcbMCount,
+        d = dcbBlocksAll + p * dcbWSize;
+        i = j = 0;
+        loop(dcbMax,
+            (d[i] > 0) ? (its_Mod_Unused(d[i]) ? (n += 1) : (d[j] = d[i]; j += 1;););
+            i += 1;
+        );
+        while (j < dcbMax) (d[j] = 0; j += 1;);
+        p += 1;
+    );
+    sprintf(#its_RmuM, "Remove unused modules : %d view%s without object taken out of the tabs", n, (n > 1) ? "s" : "");
+    mSL_log(SysLogBox, #its_RmuM);
+    n;
+);
 
 
 /*
@@ -7987,6 +8065,7 @@ local (p, i, j, u, v, flg, tbN, mblk, a, k)
                     copiedMod = module;
                 );
             ) :
+            (kit === blockRmUnused) ? its_Mod_RmUnused() :
             (kit === blockPasteModule) ? (
                 (copiedMod > 0) ? (
                     // add module "copiedMod" to the current block
@@ -9126,9 +9205,18 @@ local (ph, wk, tA, dA, xA, Lc, Xn, x0, K, cs, m, q, d, nc, cur, rho, hs, nn, i, 
     );
 );
 
+// (2026-12-08, the user) the desync Per channel (its_ModF_PerCh) of the input "p" of a reader : 1 if it is on (a source that is
+// not a control) ; the displacement (samples) of its channel s : the setting Desync "b" x s, with the law of the input
+// applied to the channel s of the source (its last channel beyond its width)
+function its_Rd_PerCh(p) ( (p[its_Mod_Flags] & its_ModF_PerCh) && (p[its_Mod_Src] !== 0) && !p[its_Mod_Ctl] && (p[its_Mod_Cell] !== ZERO_P); );
+function its_Rd_DsCh(p, s, b)
+(
+    its_Mod_Law(p, smpl_tab[p[its_Mod_Cell] + min(s, max(1, p[its_Mod_Smooth]) - 1)], b * s, its_ModA_Add, 1) * srate;
+);
+
 // execute a reader in mode Stretch or Brage (@sample) : the channels "lcn" of the line "lcbl" read, to the cells from "oc"
 function exec_stretch(reader, nbr, lcbl, lcn, vol, oc, playing)
-local (v, j, lin, cur, tail, rho, prho, p, q, wn, wo, s, d, ds, b, val)
+local (v, j, lin, cur, tail, rho, prho, p, q, wn, wo, s, d, ds, b, val, pc, dz, mq)
 (
     // the speed, modulated : the read rate of the blocks (Stretch) or of the segments (Brage)
     v = max(-SPDMAX, min(SPDMAX, its_Mod_Apply(reader + its_Rdr_Mod1 + its_ModDist, reader[its_Rdr_AbsInc], its_ModA_Add, 1)));
@@ -9155,13 +9243,16 @@ local (v, j, lin, cur, tail, rho, prho, p, q, wn, wo, s, d, ds, b, val)
     (playing) ? (
         // the desync (samples, modulated) : the channel s reads at - s * ds
         ds = its_Mod_Apply(reader + its_Rdr_Mod1 + 4 * its_ModDist, reader[its_Rdr_Desync], its_ModA_Add, 1) * srate;
+        // (2026-12-08) Per channel : each channel its displacement (its_Rd_DsCh)
+        mq = reader + its_Rdr_Mod1 + 4 * its_ModDist; pc = its_Rd_PerCh(mq);
         s = 0; d = its_Lin_BF1ST + reader[its_Rdr_Bf1stChan];
         loop(lcn,
             b = lcbl[s + d]; // the buffer to read
             val = 0;
             (b !== 0) ? (
-                (p !== LOW_VALUE) ? (val = wn * its_St_Get(reader, b, p - s * ds));
-                (q !== LOW_VALUE) ? (val += wo * its_St_Get(reader, b, q - s * ds));
+                dz = pc ? its_Rd_DsCh(mq, s, reader[its_Rdr_Desync]) : s * ds;
+                (p !== LOW_VALUE) ? (val = wn * its_St_Get(reader, b, p - dz));
+                (q !== LOW_VALUE) ? (val += wo * its_St_Get(reader, b, q - dz));
             );
             smpl_tab[oc + s] += vol * val;
             s += 1;
@@ -9303,7 +9394,7 @@ local (wk, g, n, j, fi, pl, t, u, x, e, b, d, ow, stop)
 
 function exec_reader(reader, nbr)
 local (lcbl, wcbl, k, act, ty, w, s, d, f, it, lcn, vol, val, val_aux, mdr, loc, loc_aux, SP, A, A_aux, playing, l_valid, lax_valid, wps, oc,
-        mp, c, inc, dm, off, ds, lc, lf, v, x, dd)
+        mp, c, inc, dm, off, ds, lc, lf, v, x, dd, pc, dz, mq)
 (
     its_RdrErrXe = (reader[its_Rdr_Check] !== BLOCK_CHECK);
     (its_RdrErrXe) ? (
@@ -9433,6 +9524,8 @@ local (lcbl, wcbl, k, act, ty, w, s, d, f, it, lcn, vol, val, val_aux, mdr, loc,
             inc = max(-256, min(256, inc)); // the reads stay in the guard samples (B_FADESIZ + BF_LIM)
             // the desync (samples, modulated) : the channel s reads at loc - s * ds, in the line (see its_Rd_Wrap)
             ds = its_Mod_Apply(reader + its_Rdr_Mod1 + 4 * its_ModDist, reader[its_Rdr_Desync], its_ModA_Add, 1) * srate;
+            // (2026-12-08) Per channel : each channel its displacement (its_Rd_DsCh)
+            mq = reader + its_Rdr_Mod1 + 4 * its_ModDist; pc = its_Rd_PerCh(mq);
             ty = reader[its_Rdr_LoopType];
             // the loop follows a writer (its_Rdr_LoopFollow) : the positions are in the frame of the writer, read in the line
             lf = reader[its_Rdr_LfSt] & its_RdrLf_Frame;
@@ -9486,10 +9579,11 @@ local (lcbl, wcbl, k, act, ty, w, s, d, f, it, lcn, vol, val, val_aux, mdr, loc,
                         (bfr === 0) ? (
                             val = val_aux = 0;
                         ) : (
-                            (ds !== 0) ? (
+                            ((ds !== 0) || pc) ? (
                                 // desync : each channel at its own position
-                                l_valid ? (lc = its_Rd_Wrap(reader, loc - s * ds); val = (lc === floor(lc)) ? bfr[lc] : inter_cube(bfr, lc));
-                                lax_valid ? (lc = its_Rd_Wrap(reader, loc_aux - s * ds); val_aux = (lc === floor(lc)) ? bfr[lc] : inter_cube(bfr, lc));
+                                dz = pc ? its_Rd_DsCh(mq, s, reader[its_Rdr_Desync]) : s * ds;
+                                l_valid ? (lc = its_Rd_Wrap(reader, loc - dz); val = (lc === floor(lc)) ? bfr[lc] : inter_cube(bfr, lc));
+                                lax_valid ? (lc = its_Rd_Wrap(reader, loc_aux - dz); val_aux = (lc === floor(lc)) ? bfr[lc] : inter_cube(bfr, lc));
                             ) :
                             (it) ? (
                                 // Read as integers
@@ -9533,9 +9627,9 @@ local (lcbl, wcbl, k, act, ty, w, s, d, f, it, lcn, vol, val, val_aux, mdr, loc,
                         ((bfr === 0) || (l_valid === 0)) ? (
                             val = 0;
                         ) : (
-                            (ds !== 0) ? (
+                            ((ds !== 0) || pc) ? (
                                 // desync : each channel at its own position
-                                lc = its_Rd_Wrap(reader, loc - s * ds);
+                                lc = its_Rd_Wrap(reader, loc - (pc ? its_Rd_DsCh(mq, s, reader[its_Rdr_Desync]) : s * ds));
                                 val = (lc === floor(lc)) ? bfr[lc] : inter_cube(bfr, lc);
                             ) :
                             (it) ? (
@@ -11917,7 +12011,7 @@ local(res, kw, npar, pp, r, sr, n, cnt, i, j, v, chk, idt,
                    Stretch, Brage : block ms  overlap %  search ms  transp st ; Stretch : stretch x (the tempo)
                    Grains : size ms  sizernd r  plateau %  platrnd r  fadein %  fadernd r  curve id|none  gvol dB
                             volrnd r  speedrnd r  direction d  density /s  onsetrnd u (r : a random factor in [1, 5])
-                   mod Offset|Speed|Volume|LoopSpd|Desync S [options] (Offset : doppler Off|On, modes Delay and Read)
+                   mod Offset|Speed|Volume|LoopSpd|Desync S [options] (Offset : doppler Off|On, modes Delay and Read ; Desync : perchannel Off|On, each channel its channel of S)
                    from s  to s (the limits of the loop, modes on a line ; Dump : when it is not the whole line)
                    looplen s (the length of a loop that follows a writer)  xfade ms (Dump : when it is not 10)
                    mute On|Off  solo On|Off (Dump : when they are On)
@@ -12055,6 +12149,7 @@ its_TK_shape = its_TK("shape");
 its_TK_polarity = its_TK("polarity");
 its_TK_bypass = its_TK("bypass");
 its_TK_doppler = its_TK("doppler"); // (the offset of a reader in mode Delay or Read : its_ModF_Dop)
+its_TK_perchannel = its_TK("perchannel"); // (2026-12-08 : the desync of a reader, each channel its own : its_ModF_PerCh)
 its_TK_file = its_TK("file");
 its_TK_Algorithm = its_TK("Algorithm");
 its_TK_Instance = its_TK("Instance");
@@ -13923,6 +14018,18 @@ function its_Tb_ModOpts(kd, nm) local(w, r, k)
                 its_Tb_v6 |= its_ModF_Dop;
             );
         ) :
+        (w === its_TK_perchannel) ? (
+            // (2026-12-08) Per channel : the desync of a reader (its_ModF_PerCh)
+            its_Tb_Next();
+            ((k = its_Tb_Enum("perchannel", its_TbFSt, 2)) >= 0) ? (
+                ((kd & its_ModK_PerCh) === 0) ? (
+                    sprintf(#its_TbW, "mod %s : perchannel is only for the desync of a reader", nm);
+                    its_Tb_Err(2744, #its_TbW);
+                );
+                its_Tb_v5 = its_Tb_v5 - (its_Tb_v5 & its_ModF_PerCh) + k * its_ModF_PerCh;
+                its_Tb_v6 |= its_ModF_PerCh;
+            );
+        ) :
         (r = 0);
     );
 );
@@ -13945,6 +14052,7 @@ local (a, c)
         (v5 & its_ModF_Uni) ? strcat(str, " polarity Uni");
         (v5 & its_ModF_Byp) ? strcat(str, " bypass On");
         (v5 & its_ModF_Dop) ? strcat(str, " doppler On");
+        (v5 & its_ModF_PerCh) ? strcat(str, " perchannel On");
     );
     str;
 );
@@ -13954,7 +14062,7 @@ local (a, c)
 function its_Tb_ModGet(p)
 (
     its_Tb_g2 = p[its_Mod_Off]; its_Tb_g3 = p[its_Mod_Depth]; its_Tb_g4 = p[its_Mod_Att];
-    its_Tb_g5 = p[its_Mod_Flags] & (its_ModF_Law | its_ModF_Byp | its_ModF_Dop);
+    its_Tb_g5 = p[its_Mod_Flags] & (its_ModF_Law | its_ModF_Byp | its_ModF_Dop | its_ModF_PerCh);
     its_Tb_g1 = p[its_Mod_Src];
 );
 
@@ -18764,6 +18872,7 @@ loadMode ? (
     lditmc = 0; ldstud = 0; ldtnam = -1; // count of tabs names read (-1 : none in this preset)
     jg_Defaults(); // (2026-11-21 : the rubric GUI, record 'gui1' ; an older project has none)
     jg_DefReset(); // (2026-11-22 : the default of the user, record 'gui3')
+    jg_FlFactory(); // (2026-12-08 : the list of the fonts, record 'gui7')
     memset(uix_jmhH, 0, UIX_JMHN); // (2026-11-24 : the heights of the modules chosen by the user, block 'mhg1' ; none : automatic)
     memset(uix_jdlM, 0, UIX_JMHN); // (2026-12-02 : the modules shown with dials, block 'mhg1' too ; none : sliders)
     uix_jco_clear(); memset(uix_jfdH, 0, UIX_JFD); uix_jfd_seq += 1; // (2026-12-02 : the controls of the modules, the defaults)
@@ -19053,6 +19162,16 @@ loadMode ? (
                 z__sl += 1;
             );
         ) :
+        (savtmp[0] === 'gui7') ? (
+            // (2026-12-08) the list of the fonts of the titles (see jg_FlArg in mSL_GUI) : savtmp[1] names (length, characters)
+            z__sp = max(0, min(JG_NFL, savtmp[1])); z__si = 0;
+            loop(z__sp,
+                ldtotal += load_mem(0, savtmp, 1); z__sh = max(0, min(63, savtmp[0])); strcpy(jg_fn[z__si], "");
+                loop(z__sh, ldtotal += load_mem(0, savtmp, 1); str_setchar(jg_fn[z__si], strlen(jg_fn[z__si]), savtmp[0]););
+                z__si += 1;
+            );
+            (z__sp > 0) ? jg_fnN = z__sp;
+        ) :
         (savtmp[0] === 'gui6') ? (
             // (2026-11-28, step 2b) the rules of the cells (see ui_jtr_set in mSL_ui_Pads) : savtmp[1] current ones, then
             // savtmp[2] of the default ; each : its label (length, characters), the cell, its text (length, characters), the code
@@ -19071,6 +19190,7 @@ loadMode ? (
         (savtmp[0] === 'prj1') ? (
             // (2026-11-30) the folder of the project saved with it (see rmt_PrjLoad in mSL_Remote) : used until
             // CMGS-auxiliary.eel answers (its_PrjDir_Poll), if no folder is known yet
+            rmt_PrjVer = savtmp[1]; // (2026-12-08 : version 2, the folder of REAPER too)
             (rmt_PrjLoad() && (its_PrjSt !== 2)) ? (strcpy(#its_PrjDir, #rmt_PrjDir); its_PrjSv = 1;);
         ) :
         (savtmp[0] === 'mhg1') ? (
@@ -19289,6 +19409,18 @@ loadMode ? (
             z__sl += 1;
         );
     );
+    // (2026-12-08) the list of the fonts of the titles (see jg_FlArg in mSL_GUI), when it is not that of the factory
+    !jg_FlIsFactory() ? (
+        savtmp[0] = 'gui7'; savtmp[1] = jg_fnN; savtmp[2] = savtmp[3] = 0;
+        svtotal += save_mem(0, savtmp, TMPSIZ);
+        z__si = 0;
+        loop(jg_fnN,
+            z__sh = jg_fn[z__si];
+            savtmp[0] = strlen(z__sh); svtotal += save_mem(0, savtmp, 1);
+            z__sn = 0; loop(strlen(z__sh), savtmp[0] = str_getchar(z__sh, z__sn, 'cu'); svtotal += save_mem(0, savtmp, 1); z__sn += 1;);
+            z__si += 1;
+        );
+    );
     // (2026-11-28, step 2b) the rules of the cells, current ones and those of the default (see ui_jtr_set in mSL_ui_Pads), if any
     ((ui_jtr_n + ui_jtr_nd) > 0) ? (
         savtmp[0] = 'gui6'; savtmp[1] = ui_jtr_n; savtmp[2] = ui_jtr_nd; savtmp[3] = 0;
@@ -19312,8 +19444,11 @@ loadMode ? (
     );
     // (2026-11-24) the heights of the modules chosen by the user (see ui_jheight in ui-lib-JJ-GUI, ui_jmh_save in mSL_Serialize)
     svtotal += 4 + 2 * ui_jmh_save();
-    // (2026-11-30) the folder of the project, if it is known (see rmt_PrjSave in mSL_Remote)
-    ((rmt_PrjSt > 0) && (strlen(#rmt_PrjDir) > 0)) ? (rmt_PrjSave(#rmt_PrjDir); svtotal += 4;);
+    // (2026-11-30) the folder of the project, if it is known (see rmt_PrjSave in mSL_Remote) ; (2026-12-08) or that of REAPER
+    (((rmt_PrjSt > 0) && (strlen(#rmt_PrjDir) > 0)) || (rmt_ResSt > 0)) ? (
+        strcpy(#rmt_PrjSv, (rmt_PrjSt > 0) ? #rmt_PrjDir : "");
+        rmt_PrjSave(#rmt_PrjSv); svtotal += 4;
+    );
 
     // siz4 = 0;
     // Save all objects, except lines set pointers and contents
@@ -19622,6 +19757,10 @@ while (g__efi) (
     strcpy(g__efs, #s);
 
     // (2026-11-30) the .RPP of the session : its folder (relative files of the tables, the exports ; see rmt_PrjDrop)
+    // (2026-12-08) reaper.ini : the folder of REAPER (see rmt_ResDrop)
+    rmt_ResDrop(g__efs) ? (
+        0;
+    ) :
     rmt_PrjDrop(g__efs, 1) ? (
         strcpy(#its_PrjDir, #rmt_PrjDir); its_PrjSt = 2; its_PrjSv = 0;
     ) :
@@ -20410,6 +20549,8 @@ function its_Rd_Near(x, ref, cs)
       paused, the position is moved at once) ;
     - a left drag from a limit of the loop (its margin included, at its_WvDTol pixels) moves this limit (past the other
       limit, they are exchanged, as with the sliders ; the loop keeps at least two cross fades) ;
+    - (2026-12-08) the interactive loop (it : its_WaveInter, key i) : a left drag that starts in the loop (not on a limit)
+      moves it (horizontal) and changes its length around its middle (up : shorter, down : longer) ; not moved : a clic ;
     - Alt + a left drag in the loop moves the loop, its length kept ; Shift + left clic : the loop on the whole line (on
       the whole segment of the reader, see its_Rd_SegCheck : the line is then the segment, here and below) ;
     - the limits do not move when the loop follows a writer (its_Rdr_LoopFollow), a clic moves the read position ;
@@ -20419,8 +20560,8 @@ function its_Rd_Near(x, ref, cs)
       up to the ends of the line, or modulo its size when the loop crosses the end of the line ;
     "dr" : a drag runs (the range shown is the one of the press, see its_wave_reader)
 */
-function its_wave_mouse(r, dr)
-local (za, zb, s, t, st, cs, mn, lo, ln, px, d1, d2, md, cx, n, tf, sf, tu, lmax)
+function its_wave_mouse(r, dr, it)
+local (za, zb, s, t, st, cs, mn, lo, ln, px, d1, d2, md, cx, n, tf, sf, tu, lmax, f)
 (
     za = 0|ui_aud_za; zb = max(za + 1, 0|ui_aud_zb); // (as ui_audio_wave)
     // the sample under the mouse (a drag : also beyond the waveform, at the scale of the range shown)
@@ -20470,6 +20611,16 @@ local (za, zb, s, t, st, cs, mn, lo, ln, px, d1, d2, md, cx, n, tf, sf, tu, lmax
             r[its_Rdr_LowPosSec] = lo = cx ? its_Rd_Near(tu - its_WvDOff, r[its_Rdr_LowPosSec], cs) :
                 max(0, min(cs - ln, t - its_WvDOff));
             r[its_Rdr_HighPosSec] = lo + ln;
+        ) :
+        (its_WvDK === its_WvD_Inter) ? (
+            // (2026-12-08) the interactive loop : moved by the horizontal move since the press (the scale of the range
+            // shown), its length x 2 ^ (3 x the vertical move / the height of the waveform) (up : shorter), around its middle
+            (abs(mouse_x - its_WvDPx) + abs(mouse_y - its_WvDPy) > 3) ? (its_WvDMv = 1);
+            f = 2 ^ (3 * (ui_mouse_yratio() - its_WvDY0));
+            ln = max(mn, min(lmax, (its_WvDH0 - its_WvDL0) * f));
+            lo = (its_WvDL0 + its_WvDH0) / 2 + (s - its_WvDS0) / srate - ln / 2;
+            lo = cx ? its_Rd_Near(lo, r[its_Rdr_LowPosSec], cs) : max(0, min(cs - ln, lo));
+            r[its_Rdr_LowPosSec] = lo; r[its_Rdr_HighPosSec] = lo + ln;
         );
         (its_WvDK > its_WvD_Head) ? (
             r[its_Rdr_StFlgs] |= its_RdrFlg_Mod; // (Rd_Update : the limits of the loop)
@@ -20501,13 +20652,21 @@ local (za, zb, s, t, st, cs, mn, lo, ln, px, d1, d2, md, cx, n, tf, sf, tu, lmax
                 (min(d1, d2) <= its_WvDTol) ? (
                     its_WvDK = (d1 < d2) ? its_WvD_Low : (d2 < d1) ? its_WvD_High :
                         (tf < (r[its_Rdr_LowPosSec] + r[its_Rdr_HighPosSec]) / 2) ? its_WvD_Low : its_WvD_High;
+                ) :
+                // (2026-12-08) the interactive loop : a press in it (not on a limit) : a drag moves it, resizes it
+                (it && (sf >= r[its_Rdr_RegSOut]) && (sf < r[its_Rdr_RegEOut])) ? (
+                    its_WvDK = its_WvD_Inter; its_WvDMv = 0;
+                    its_WvDS0 = s; its_WvDY0 = ui_mouse_yratio(); its_WvDPx = mouse_x; its_WvDPy = mouse_y;
+                    its_WvDL0 = r[its_Rdr_LowPosSec]; its_WvDH0 = r[its_Rdr_HighPosSec];
                 );
             );
         );
     ) :
     ((its_WvDR === r) && !(mouse_cap & 1) && uix_clickwasinside(1)) ? (
         // the release : a clic (no limit, no loop caught) moves the read position there
-        ((its_WvDK === its_WvD_Head) && uix_unclick(1) && ui_hover() && its_Rd_Lined(md) && !its_Rd_Rand(md)) ? (
+        // (the interactive loop pressed, not moved : a clic too)
+        (((its_WvDK === its_WvD_Head) || ((its_WvDK === its_WvD_Inter) && !its_WvDMv)) && uix_unclick(1) && ui_hover()
+            && its_Rd_Lined(md) && !its_Rd_Rand(md)) ? (
             r[its_Rdr_NxtPosSec] = t;
             (r[its_Rdr_Status] === its_RdrStat_Paused) ? (r[its_Rdr_Abspos] = its_Rd_LfIn(r, st + floor(t * srate)));
         );
@@ -20524,9 +20683,12 @@ local (za, zb, s, t, st, cs, mn, lo, ln, px, d1, d2, md, cx, n, tf, sf, tu, lmax
 // the zoom on the loop) (its_WaveZoomK : the menu of the segment, its_Rd_SegMenu) ; the mouse moves the limits of the
 // loop and the read position (its_wave_mouse)
 function its_wave_reader(lcbl, rcbl, rdr, vp)
-local (fa, fb, ra, rb, nch, ch0, a, b, n, dr, zk, c, X, p)
+local (fa, fb, ra, rb, nch, ch0, a, b, n, dr, zk, c, X, p, it, cr)
 (
     its_wave_colors();
+    // (2026-12-08) the interactive loop : its color, the loop shown even when it covers the whole part
+    it = (vp[10] & its_WaveInter) && !(rcbl[its_Rdr_LfSt] & its_RdrLf_On);
+    cr = it ? its_WaveColInter : its_WaveColReg;
     fa = rcbl[its_Rdr_Start]; fb = rcbl[its_Rdr_Last]; // (the part read)
     ra = rcbl[its_Rdr_RegSOut]; rb = rcbl[its_Rdr_RegEOut];
     (rcbl[its_Rdr_LfSt] & (its_RdrLf_On | its_RdrLf_Cross)) ? (
@@ -20535,17 +20697,17 @@ local (fa, fb, ra, rb, nch, ch0, a, b, n, dr, zk, c, X, p)
         n = fb - fa; a = rcbl[its_Rdr_RegSIn]; b = rcbl[its_Rdr_RegEIn];
         (b < fa) ? ( a += n; b += n; );
         (a < fa) ? (
-            ui_audio_band(a + n, fb, its_WaveColReg, 0.25);
-            ui_audio_band(fa, b, its_WaveColReg, 0.25);
+            ui_audio_band(a + n, fb, cr, 0.25);
+            ui_audio_band(fa, b, cr, 0.25);
         ) : (
-            ui_audio_band(a, b, its_WaveColReg, 0.25);
+            ui_audio_band(a, b, cr, 0.25);
         );
         ui_audio_mark((ra < fa) ? ra + n : ra, its_WaveColRegLim);
         ui_audio_mark((rb < fa) ? rb + n : rb, its_WaveColRegLim);
     ) :
     // only when the region is smaller than the line (for the whole line, RegSOut = Start and RegEOut = Last)
-    ((ra > fa + 1) || (rb < fb - 1)) ? (
-        ui_audio_band(rcbl[its_Rdr_RegSIn], rcbl[its_Rdr_RegEIn], its_WaveColReg, 0.25);
+    (it || (ra > fa + 1) || (rb < fb - 1)) ? (
+        ui_audio_band(rcbl[its_Rdr_RegSIn], rcbl[its_Rdr_RegEIn], cr, it ? 0.32 : 0.25);
         ui_audio_mark(ra, its_WaveColRegLim);
         ui_audio_mark(rb, its_WaveColRegLim);
     );
@@ -20574,7 +20736,7 @@ local (fa, fb, ra, rb, nch, ch0, a, b, n, dr, zk, c, X, p)
     dr ? ( ui_aud_za = its_WvDZa; ui_aud_zb = its_WvDZb; );
     // the mouse, before the waveform : the current rectangle is still the one of the waveform (ui_audio_wave gives back
     // the rest of the rectangle, empty here)
-    its_wave_mouse(rcbl, dr);
+    its_wave_mouse(rcbl, dr, it);
     its_wave_marks(lcbl, rdr);
     ch0 = max(0, min(lcbl[its_Lin_ChCnt] - 1, rcbl[its_Rdr_Bf1stChan]));
     nch = max(0, min(rcbl[its_Rdr_BfChanUsed], lcbl[its_Lin_ChCnt] - ch0)); // only the channels read
@@ -20785,6 +20947,7 @@ function its_Mod_LawTxt(str, f) local(a, s)
     ((s = (f >> 5) & 3) > 0) ? strcat(str, its_ModS_Tag[s]);
     (f & its_ModF_Uni) ? strcat(str, " uni");
     (f & its_ModF_Dop) ? strcat(str, " doppler");
+    (f & its_ModF_PerCh) ? strcat(str, " each"); // (2026-12-08 : Per channel)
     str;
 );
 
@@ -20911,7 +21074,7 @@ local (j, p, f)
             sprintf(labs[c0 + j], "%s: %s", names[j], #modsrc);
         );
         (p[its_Mod_Src] !== 0) ? (
-            (f & (its_ModF_Law | its_ModF_Dop)) ? strcat(labs[c0 + j], its_Mod_LawTxt(#its_ModLT, f));
+            (f & (its_ModF_Law | its_ModF_Dop | its_ModF_PerCh)) ? strcat(labs[c0 + j], its_Mod_LawTxt(#its_ModLT, f));
             (f & its_ModF_Byp) ? strcat(labs[c0 + j], " (off)");
         );
         colrs[c0 + j] = ((okm & (1 << j)) === 0) ? Col_Inactive : (p[its_Mod_Src] === 0) ? Col_P1 :
@@ -20950,6 +21113,7 @@ local (m, f, da, a, s, c, i, xx)
     // the sliders : none, the depth, the depth and the attenuverter
     i = (f & its_ModF_NoSl) ? 0 : (f & its_ModF_Att) ? 2 : 1;
     its_Menu_Item(m, 80, i === 0, 0, 0); its_Menu_Item(m, 81, i === 1, 0, 0); its_Menu_Item(m, 82, i === 2, 0, 0);
+    its_Menu_Item(m, 86, f & its_ModF_PerCh, !(kd & its_ModK_PerCh), 0); // (gray : not the desync of a reader)
     xx = control_jmenu(m);
     ((xx >= 1) && (xx <= 4)) ? (
         (xx !== a) ? ( p[its_Mod_Depth] = (xx === da) ? d0 : its_ModA_Dep[xx]; );
@@ -20961,7 +21125,8 @@ local (m, f, da, a, s, c, i, xx)
     (xx === 73) ? ( f += (f & its_ModF_Byp) ? -its_ModF_Byp : its_ModF_Byp; ) :
     ((xx === 74) && (kd & its_ModK_Dop)) ? ( f += (f & its_ModF_Dop) ? -its_ModF_Dop : its_ModF_Dop; ) :
     ((xx >= 75) && (xx <= 77)) ? ( f = f - (f & (its_ModF_NoSl | its_ModF_Att)) + ((xx === 75) ? its_ModF_NoSl : (xx === 77) ? its_ModF_Att : 0); ) :
-    (xx === 78) ? ( f -= f & (its_ModF_Law | its_ModF_Dop); p[its_Mod_Depth] = d0; );
+    (xx === 78) ? ( f -= f & (its_ModF_Law | its_ModF_Dop | its_ModF_PerCh); p[its_Mod_Depth] = d0; ) :
+    ((xx === 79) && (kd & its_ModK_PerCh)) ? ( f += (f & its_ModF_PerCh) ? -its_ModF_PerCh : its_ModF_PerCh; );
     p[its_Mod_Flags] = f;
 );
 
@@ -21145,6 +21310,7 @@ local (m, lcbl, n, a, sz, A1, B1, ok, zk, xx)
         its_Menu_Item(m, 5, zk === its_WaveZoomLo, 0, 0);
         its_Menu_Item(m, 6, zk === its_WaveZoomHi, 0, 0);
         its_Menu_Item(m, 7, zk === its_WaveZoomHead, r[its_Rdr_Mode] === its_RdrMode_Grains, 0);
+        its_Menu_Item(m, 9, !!(vp[10] & its_WaveInter), (r[its_Rdr_LfSt] & its_RdrLf_On) !== 0, 0); // (gray : it follows a writer)
         xx = (ev !== 0) ? its_Menu_Clic(m, ev) : control_jmenu_clicks(m, ui_jmenu_opt_rclick);
         ((xx === 2) && (ok === 0)) ? (
             its_Rd_SegSet(r, a + A1, a + B1);
@@ -21155,7 +21321,8 @@ local (m, lcbl, n, a, sz, A1, B1, ok, zk, xx)
         ((xx >= 4) && (xx <= 7)) ? (
             vp[10] = vp[10] - zk + ((xx === 5) ? its_WaveZoomLo : (xx === 6) ? its_WaveZoomHi :
                 (xx === 7) ? its_WaveZoomHead : 0);
-        );
+        ) :
+        (xx === 10) ? (vp[10] = vp[10] ~ its_WaveInter);
         (xx !== 0) ? ( ui_GFXdoNow |= 4; ui_GFXReason = 34; );
     );
 );
@@ -21474,7 +21641,7 @@ local (x, h1, h2, h3, h4, h5, uix_jneed, uix_jmini, rdr, rcbl, rok, lnb, lcbl, d
                     );
                 );
             );
-            control_group(blockDispNames[blockDispInverts[blockId]]);
+            control_group(its_Title(blockId, rdr, rok ? rcbl[its_Rdr_LineNb] : -1, 0)); // (2026-12-07 : the reader shown, its file)
             ui_pad(0,ui_cg_pad_top,0,ui_cg_pad_bottom);
 
             ui_split_top(h1);
@@ -22103,6 +22270,9 @@ local (x, h1, h2, h3, h4, h5, uix_jneed, uix_jmini, rdr, rcbl, rok, lnb, lcbl, d
                         GM_key_take('j') ? ( // 'j' (joue) : toggle run/pause state
                             Rd_Set_Status(rdr, -1);
                         ) :
+                        GM_key_take('i') ? ( // (2026-12-08) 'i' : the interactive loop (its_WaveInter, its_wave_mouse)
+                            RDBL[10] = RDBL[10] ~ its_WaveInter;
+                        ) :
                         GM_key_take('e') ? ( // 'e' (extent, étendue) : the length shown of the region, Full / 10 s / 1 s
                             RDBL[6] = (RDBL[6] + 1) % 3;
                         ); // (the other keys are left to the next levels)
@@ -22489,7 +22659,7 @@ local (h1, h2, h3, h4, uix_jneed, uix_jmini, i, r, x, xx, zz, zzmi, jmc, lnr, lc
                     ui_border(); // draws in purple
                 ui_pop();
             );
-            control_group(blockDispNames[blockDispInverts[blockId]]);
+            control_group(its_Title(blockId, lnr, ((lcbl > BASE_MEMORY) && (lcbl[-2] === KW_lcbl)) ? lnr : -1, 0)); // (2026-12-07)
             ui_pad(0,ui_cg_pad_top,0,ui_cg_pad_bottom);
 
             ui_split_top(h1);
@@ -24499,7 +24669,7 @@ local (h1, h2, h3, h3d, uix_jneed, zzmi, jmc, fxn, fx, fok, dfCol, CL1, i, k, r,
                     g__dpa = 0;
                 );
             );
-            control_group(blockDispNames[blockDispInverts[blockId]]);
+            control_group(its_Title(blockId, fxn, -1, fok ? fx[its_Efx_Type] : 0)); // (2026-12-07 : the effect shown, its type)
             ui_pad(0,ui_cg_pad_top,0,ui_cg_pad_bottom);
 
             ui_split_top(h1);
@@ -24839,7 +25009,7 @@ local (h1, h2, h3, h4, h5, uix_jneed, uix_jmini, zzmi, jmc, wrt, wcbl, wok, lcbl
                     ui_border(); // draws in purple
                 ui_pop();
             );
-            control_group(blockDispNames[blockDispInverts[blockId]]);
+            control_group(its_Title(blockId, wrt, wok ? wcbl[its_Wrt_LineNb] : -1, 0)); // (2026-12-07 : the writer shown, its file)
             ui_pad(0,ui_cg_pad_top,0,ui_cg_pad_bottom);
 
             ui_split_top(h1);
@@ -29301,6 +29471,7 @@ local (p, ww, t, BankLink)
 
 //====== GRAPHIC EXECUTION START ======
 
+mcon_MslFrame(); // (2026-12-07 : the state of the mSL processes, the icon of the tabs bar ; see mSL_Console)
 (gui_show_UI) ? (
     must_do_gfx() ? (
 
