@@ -221,7 +221,16 @@ local (i, j, g, it, othFirst, tmp, itdsp, blockStrSpace, blockThemeBlack, blockT
     blockCopyModule = (itdsp += 1);
     blockDispNames[blockCopyModule] = "&/Copy module";
     blockPasteModule = (itdsp += 1);
-    blockDispNames[blockPasteModule] = "&/<Paste module";
+    // (2026-12-08, the user) a host with views of objects (pns_RmU = 1 before part 1) : the item "Remove unused modules", a
+    // request (pns_RmUReq) that the host takes (its views without object taken out of all the tabs)
+    pns_RmU ? (
+        blockDispNames[blockPasteModule] = "&/Paste module";
+        blockRmUnused = (itdsp += 1);
+        blockDispNames[blockRmUnused] = "&/<Remove unused modules (all the tabs)";
+    ) : (
+        blockDispNames[blockPasteModule] = "&/<Paste module";
+        blockRmUnused = -1000;
+    );
     //
     (itdsp += 1); // separator
     blockDispNames[(itdsp += 1)] = ">Panes Arrangement";
@@ -491,6 +500,7 @@ local (i, j, u, v, flg, tbN, pnN, mblk, a, k, p)
                     mblk[i] = copiedMod;
                 );
             ) :
+            (kit === blockRmUnused) ? (pns_RmUReq = 1) : // (2026-12-08 : taken by the host)
             (kit === blockPaneClear) ? (
                 memset(mblk, 0, dcbWSize);
             ) :
@@ -876,11 +886,20 @@ local(xx, igb, u, v, i, j, k, p, s, wst, kit, x, d, e, pn_in)
         // the pane (not drawn) keeps none, it would be taken for the module under the mouse (the Studio menu)
         i = 0; loop(dcbMSize - 1, blockDesc[i + dcbMSize] = 0; i += 1;);
         // Hors interaction : mise en place des blocs
+        ui_stk_begin();
         Bigx = 0; loop(dcbMSize, igb = blockDesc[Bigx];  // = DISPLAY BLOCKS =
+            (igb > 0) ? ui_stk_next(igb);
             (igb > 0) ? (
                 show_Module(igb); // provided by the host
             );
             Bigx += 1;
+        );
+        ui_stk_next(0); // (2026-12-08 : the stack of the rects checked after each module, see ui-lib-JJ-GUI)
+        uix_stk_rq ? (
+            uix_stk_rq = 0;
+            sprintf(#pns_tmp, "Module %s : %+d ui_push / ui_pop (a bug : the modules after it were drawn in a wrong place ; repaired)",
+                blockDispNames[blockDispInverts[uix_stk_bad]], uix_stk_n);
+            mSL_log(SysLogBox, #pns_tmp);
         );
         ui_jmh_lines(blockDesc, dcbMSize, bNumb, 1); // (the cursor zones of these lines, over those of the modules)
 
@@ -957,28 +976,47 @@ local(xx, igb, u, v, i, j, k, p, s, wst, kit, x, d, e, pn_in)
 );
 
 
-// Studio menu while a tab uses the "live" display (shift right click anywhere in the tab)
-function genericLiveMenu(bNumb)
-local (p, i, xx, kit)
+// (2026-12-08, the user) The Studio menu of the tab, without a module under the mouse : bar 0, a "live" tab (Shift + right
+// clic anywhere in it) ; bar 1, a right clic on the tabs bar (uix_jbar_rq, ui-lib-JJ-GUI ; the menu opened at once) : the
+// modules then go to the first pane of the tab (bNumb ; checked : those of that pane), or "Live display" switches the tab
+function genericTabMenu(bNumb, bar)
+local (p, i, j, k, xx, kit, live, s)
 (
     PanIdt = bNumb;
+    live = serialBlock[Pr7_StudLive + TabIdt];
     blockDesc = dcbBlocksAll + bNumb * dcbWSize;
     p = menu_Stud_Mod + ui_jmenu_items;
     i = 0; while (i < blockMenuITC) ( str_setchar(p[i], 1, ui_jmenu_chSP); i += 1; );
+    !live ? (
+        // the modules of the pane : checked
+        i = 0; loop(dcbMSize,
+            k = blockDesc[i];
+            ((k > 0) && (k < blockDispITC)) ? (s = p[blockDispInverts[k]]; str_setchar(s, 1, '!'););
+            i += 1;
+        );
+    );
+    bar ? (
+        // no module under the mouse : "Current -"
+        strncpy(#pns_tmp, p[0], 6); strcat(#pns_tmp, "-"); strcpy(p[0], #pns_tmp);
+    );
     str_setchar(p[block1Pane -1 + studDispPrf], 1, '!');
-    str_setchar(p[blockTabLive], 1, '!');
+    live ? str_setchar(p[blockTabLive], 1, '!');
     tbs_MenuRefresh(p, TabIdt); // (2026-11-23) the count of the tabs, the tabs to exchange with
     str_setchar(p[blockStyle0 + (ui_jstyle != 0)], 1, '!'); // the current style, the current variation :
     str_setchar(p[blockVar0 + ((ui_jvariant >= 0) ? min(3, ui_jvariant) : (ui_jstyle != 0))], 1, '!');
     str_setchar(p[blockThemeDefault + uix_jtheme], 1, '!'); // current theme
     ui_jzoom_menu_tick(p); // current display size
+    ui_jmenu_force = bar; // (the clic was on the bar)
     xx = control_jmenu(menu_Stud_Mod);
+    ui_jmenu_force = 0;
     xx ? (
         ui_GFXdoNow |= 1;
         kit = jmenu_res2item(menu_Stud_Mod, xx);
+        (kit === 0) ? (
+            0; // (the current module : none)
+        ) :
         (kit === blockTabLive) ? (
-            // back to the panes display
-            serialBlock[Pr7_StudLive + TabIdt] = 0;
+            serialBlock[Pr7_StudLive + TabIdt] = !live; // the panes display, or the "live" display
         ) :
         (kit === blockTabRename) ? (
             sprintf(#pns_tmp, "New name for tabulation %d...", TabIdt + 1);
@@ -1005,7 +1043,21 @@ local (p, i, xx, kit)
             uix_jtheme = kit - blockThemeDefault;
         ) :
         ((kit >= blockFirst) && (kit < blockDispITC)) ? (
-            0; // modules are not shown in the "live" display
+            // a module : in the first pane (bar ; not in the "live" display), added (checked now) or removed
+            !live ? (
+                k = blockDispIdts[kit];
+                (str_getchar(p[kit], 1, 'cu') === '!') ? (
+                    i = 0; while ((i < dcbMax) && (blockDesc[i] != 0)) ( i += 1; );
+                    (i < dcbMax) ? (blockDesc[i] = k);
+                ) : (
+                    i = j = 0;
+                    while (j < dcbMax) (
+                        (k === blockDesc[j]) ? (j += 1;);
+                        blockDesc[i] = blockDesc[j];
+                        i += 1; j += 1;
+                    );
+                );
+            );
         ) :
         (kit > 0) ? (
             mSL_GUI_Generic(3, bNumb, 0, kit); // panes, tabs...
@@ -1013,6 +1065,8 @@ local (p, i, xx, kit)
     );
     blockDesc = 0;
 );
+// Studio menu while a tab uses the "live" display (Shift + right clic anywhere in the tab)
+function genericLiveMenu(bNumb) ( genericTabMenu(bNumb, 0); );
 
 // "Live" display of a tab (pns_LiveDisplay is provided by the host)
 function genericLiveTab()
@@ -1030,6 +1084,7 @@ local (ww, p)
     TabIdt = max(0, min(dcbTabsCount - 1, 0|tbNum)); // set before do_GenericTabStart (the host may use it)
     do_GenericTabStart();
     studDispPrf = studDispPCnt = max(1, min(4, 0|(serialBlock[Pr7_StudConf+TabIdt])));
+    uix_jbar_rq ? (uix_jbar_rq = 0; genericTabMenu(TabIdt * dcbPannelsMax, 1);); // (2026-12-08 : a right clic on the tabs bar)
 
     (serialBlock[Pr7_StudLive + TabIdt]) ? (
         genericLiveTab();

@@ -97,9 +97,13 @@ mm_usr_prot_siz = 64;
 
 wArea = 0x100; // an array to keep infos.
 
-versionGMS=0x000109; // 1.6 : command 30 : a name with a folder ("Data/Toto.mSL"), a long text ; 1.7 (2026-11-25) : the automatic tests (REAPER/CMGS-run.txt) ;
+versionGMS=0x00010B; // 1.6 : command 30 : a name with a folder ("Data/Toto.mSL"), a long text ; 1.7 (2026-11-25) : the automatic tests (REAPER/CMGS-run.txt) ;
                      // 1.8 (2026-12-07) : commands 32 and 33, the clipboard read and written (the mSL Console : Paste, Copy)
                      // 1.9 (2026-12-08) : the folder of REAPER published at the start (rmtResDir, see rmt_ResDrop in mSL_Remote)
+                     // 1.10 (2026-12-08) : command 30 : a name "<CMGS>/..." goes to REAPER/Data/CMGS ; Par1 & 1 : an existing
+                     // file is not replaced (rtrnVal3 -2 : the module Settings asks the user)
+                     // 1.11 (2026-12-08) : command 21 : Par1 > 0, the address of the answer (else the exploded string of gmem,
+                     // where the Game Master keeps the format of the names of its clips for the File Players)
 
 
 // ---------- begin of mSL_gmem_map.jsfx-inc (copied from CMGS-libs) ----------
@@ -1547,7 +1551,8 @@ function doWork()
         ):(
             //===21===//  // Get project path (folder of the .RPP file)
             projectDir();
-            setexpldstr(#buf, 0, 0);
+            // (2026-12-08, 1.11) Par1 > 0 : written at that address (512 words : xplStr1), the exploded string untouched
+            (Par1 > 0) ? setexpldstr(#buf, Par1, 512) : setexpldstr(#buf, 0, 0);
             //===21===//
         );):((Cmd<23)?(
             //===22===//
@@ -1589,22 +1594,37 @@ function doWork()
 
             //sprintf(#st, "File name %s\n", #fn);
             //ShowConsoleMsg(#st);
-            // folder of the active project (the project may have changed since the start of the script)
-            projectDir();
-            strcpy(#ppath, #buf);
-            strcpy(#ffn, #ppath);
-            strcat(#ffn, "/");
-            strcat(#ffn, #fn);
+            // folder of the active project (the project may have changed since the start of the script) ; (2026-12-08, 1.10)
+            // a name "<CMGS>/x" : REAPER/Data/CMGS/x (the profiles of the applications, the module Settings)
+            match("<CMGS>/*", #fn) ? (
+                GetResourcePath(#ppath);
+                strcpy(#ffn, #ppath);
+                strcat(#ffn, "/Data/CMGS/");
+                strcpy_from(#fnr, #fn, 7);
+                strcat(#ffn, #fnr);
+            ) : (
+                projectDir();
+                strcpy(#ppath, #buf);
+                strcpy(#ffn, #ppath);
+                strcat(#ffn, "/");
+                strcat(#ffn, #fn);
+            );
             //sprintf(#st, "Full file name %s\n", #ffn);
             // ShowConsoleMsg(#st);
-            makeFileDir(#ffn, strlen(#ppath)); // ("Data/Toto.mSL")
+            makeFileDir(#ffn, strlen(#ppath)); // ("Data/Toto.mSL", "Data/CMGS/Espaces-profile.mSL")
             rpt = 1; ptin = 0; add = gmem[scptPar3];
             // mSL_g6unpackArray(#fc, add, ptin);
 
             // sprintf(#st, "Text size [add:%d] %d\n", add, strlen(#fc));
             // ShowConsoleMsg(#st);
+            // (2026-12-08, 1.10) Par1 & 1 : an existing file is not replaced (rtrnVal3 -2 : the application asks the user)
+            fp = 0;
+            (Par1 & 1) ? (
+                fp = fopen(#ffn, "r");
+                (fp > 0) ? (fclose(fp); fp = -2;) : (fp = 0);
+            );
             // Open the file
-            gmem[rtrnVal3] = fp = fopen(#ffn, "w");
+            gmem[rtrnVal3] = fp = (fp === -2) ? -2 : fopen(#ffn, "w");
             (gmem[scptTrcs] & 2) ? (sprintf(#st, "Open cr %d\n", fp); ShowConsoleMsg(#st);); // trace
             (fp > 0) ? (
                 // write a string
@@ -1622,6 +1642,9 @@ function doWork()
                 sprintf(#st, "File written: %s\n", #ffn);
                 ShowConsoleMsg(#st);
                 strcpy(#drv_LastF, #ffn); drv_LastT = time_precise(); // (2026-11-25 : the tests, "log App" : drv_Step)
+            ) : (fp === -2) ? (
+                sprintf(#st, "File not replaced (it exists): %s\n", #ffn);
+                ShowConsoleMsg(#st);
             ) : (
                 sprintf(#st, "ERROR: cannot write the file %s\n", #ffn);
                 ShowConsoleMsg(#st);

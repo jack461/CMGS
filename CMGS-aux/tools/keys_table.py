@@ -53,6 +53,7 @@ SHARED = {
     'ui-lib-JJ-GUI.jsfx-inc': PLUGINS,                    # GM_Tab_Keys (Tab, Shift + Tab), GM_Size_Keys (Cmd + - + 0)
     'mSL_Console.jsfx-inc': PLUGINS,                      # the module mSL Console (2026-11-19)
     'mSL_Curves.jsfx-inc': ['Espaces', 'Interstys'],  # the modules Curves (2026-11-24 ; Interstys : the same day)
+    'mSL_show_Utilities.jsfx-inc': PLUGINS,               # the Processes Manager : the flags (2026-12-08)
     'mSL_GUI.jsfx-inc': PLUGINS,                          # the module GUI (2026-11-28 : key v, the preview of the palette)
 }
 
@@ -104,7 +105,8 @@ HANDLERS = {
     ('GamePlayer.jsfx-inc', 'show_Clips_Selection'): ('module', 'Clips selection'),
     ('GamePlayer.jsfx-inc', 'show_Units'): ('module', 'Units'),
     ('GamePlayer.jsfx-inc', 'doBanksInteract'): ('module', 'Banks'),
-    ('GamePlayer.jsfx-inc', 'show_Scripts'): ('module', 'Scripts / Settings'),
+    ('GamePlayer.jsfx-inc', 'shw_ProcHostKey'): ('module', 'Processes Manager : $ envoie la commande au script auxiliaire (cases 9, 10)'),
+    ('mSL_show_Utilities.jsfx-inc', 'shw_Proc_FlagKey'): ('module', 'Processes Manager : le drapeau choisi et sa valeur (cases 9, 10)'),
     ('GamePlayer.jsfx-inc', 'show_PlayLog'): ('module', 'Play log'),
     ('GamePlayer.jsfx-inc', 'show_Dyn_pars'): ('module', 'paramètres dynamiques'),
     ('GamePlayer.jsfx-inc', 'show_Studio_Play_Pad'): ('module', 'pad Studio'),
