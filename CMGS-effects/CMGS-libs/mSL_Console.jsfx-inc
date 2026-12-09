@@ -18,8 +18,12 @@
             ? / ? n     the help of the console in the log / the explanation of the error n (CMGS-data/CMGS-Erreurs.tsv,
                         read in REAPER/Data ; 2026-11-29 : in English, CMGS-Erreurs-EN.tsv, after ? en or the menu ; ? fr :
                         French again) ; the mode does not change
-        Up, Down    the last lines run (MCON_NH)
+        Up, Down    the last lines run (MCON_NH) ; (2026-12-09) in a line of several rows : the row above / below,
+                    the history from the first / the last row
         Left, Right, Home, End, Backspace, Del : edit the line
+    (2026-12-09, the user) A line wider than the module is folded on several rows (the display only : mcon_Wrap), after
+    a space or a punctuation, never inside a string nor a name, a number, an operator (but when wider than the row) ;
+    MCON_WVIS rows at most (2 lines of the output kept), more : they scroll with the cursor (a thin bar on the right).
         Cmd+V       (2026-12-07 ; also over the module, and the first item of the menu) the text of the clipboard of the
                     system, inserted at the cursor as one line (mcon_PasteText : the lines joined, the comments removed) ;
                     read by CMGS-auxiliary.eel (1.8 : its command 32, aux_Clip ; a JSFX can not read the clipboard)
@@ -91,7 +95,17 @@ mcon_hp = 0;                // the line shown by Up / Down (mcon_hn : the line b
 #mcon_src = "";             // the line compiled (the host compiles it as a file : see above)
 #mcon_save = "";            // the line being typed, while Up / Down show the others
 mcon_cur = 0;               // the cursor (0 ... strlen)
-mcon_off = 0;               // the first character shown
+mcon_off = 0;               // the first character shown (only without mcon_rst : the line on one row, scrolled)
+// (2026-12-09, the user) the line typed folded on several rows of the display (mcon_Wrap, part 2)
+MCON_WMAX = 1024;           // the rows, at most (the last one takes the rest)
+MCON_WVIS = 8;              // the rows shown, at most (and 2 lines of the output kept) ; more : they scroll
+mcon_rst = make_array(MCON_WMAX + 1); // the first character of each row (mcon_rst[mcon_nrow] : the length)
+(mcon_rst <= 0) ? (MCON_WMAX = 0;); // (no static memory : one row, as before)
+mcon_nrow = 1;              // the rows of the line
+mcon_vrow = 1;              // the rows shown (show_Console)
+mcon_roff = 0;              // the first row shown
+mcon_lw = -1; mcon_lh = -1; // the width (ui units) and the height of the text of the last layout
+#mcon_lsrc = "";            // the line of the last layout
 mcon_foc = 0;               // 1 : the line has the keyboard
 mcon_busy = 0;              // 1 : a line waits in the compile list (set to 0 by the host when it takes it)
 mcon_bt = 0;                // when it was sent (10 s at most)
@@ -1251,10 +1265,110 @@ local(c, c1)
     (c === '?') ? 3 : mcon_mode;
 );
 
+// (2026-12-09, the user) The line typed folded on several rows (of the display only : it stays one line). A row ends,
+// by order of preference : after a space outside the strings, after a punctuation or an operator outside the strings
+// (in the second half of the row first, then anywhere), after a space of a string ; else (a word wider than the row)
+// where the row is full. A space that does not fit stays at the end of its row. The syntactic units ("..." and '...'
+// strings, names, numbers, operators of 2 characters) are not cut, but when they are wider than the row.
+
+// The state of the scan of the line after c (c1 : the next character) : 0 outside, 1 in "...", 2 after its \,
+// 3 in '...', 4 in a comment //
+function mcon_QStep(q, c, c1)
+(
+    (q === 0) ? ((c === 0x22) ? 1 : (c === 0x27) ? 3 : ((c === '/') && (c1 === '/')) ? 4 : 0) :
+    (q === 1) ? ((c === 0x5C) ? 2 : (c === 0x22) ? 0 : 1) :
+    (q === 2) ? 1 :
+    (q === 3) ? ((c === 0x27) ? 0 : 3) : 4;
+);
+
+// 1 : outside the strings, a row may end after c (c1 : the next one) : a punctuation, an operator not followed by
+// another character of an operator
+function mcon_WBrk(c, c1)
+(
+    (c === ',') || (c === ';') || (c === '(') || (c === ')') || (c === '[') || (c === ']') || (c === '{') || (c === '}') ||
+    (((c === '+') || (c === '-') || (c === '*') || (c === '/') || (c === '=') || (c === '<') || (c === '>') ||
+      (c === '&') || (c === '|') || (c === '%') || (c === '^') || (c === ':')) &&
+     !((c1 === '=') || (c1 === '<') || (c1 === '>') || (c1 === '&') || (c1 === '|') || (c1 === '+') || (c1 === '-') ||
+       (c1 === '*') || (c1 === '/') || (c1 === '!') || (c1 === '%') || (c1 === '^')));
+);
+
+// The rows of the line for a width w (ui units ; the font set) : mcon_rst, mcon_nrow ; again only when the line, the
+// width or the font change. Without mcon_rst (MCON_WMAX 0) : one row.
+function mcon_Wrap(w)
+local(n, s, e, lo, hi, m, q, qs, p, c, c1, b1, b2, b3, b, w1, k)
+(
+    (MCON_WMAX <= 0) ? (mcon_nrow = 1;) :
+    ((w !== mcon_lw) || (ui_texth_retina() !== mcon_lh) || (strcmp(#mcon_line, #mcon_lsrc) !== 0)) ? (
+        mcon_lw = w; mcon_lh = ui_texth_retina(); strcpy(#mcon_lsrc, #mcon_line);
+        n = strlen(#mcon_line);
+        w1 = max(0.5, ui_text_width("i") / 2); // (less than the narrowest character : a bound of the search)
+        s = 0; k = 0; q = 0;
+        mcon_rst[0] = 0;
+        while ((s < n) && (k < MCON_WMAX - 1)) (
+            strcpy_from(#mcon_wr, #mcon_line, s);
+            ((n - s <= 1) || (ui_text_width(#mcon_wr) <= w)) ? (
+                s = n; // (the last row)
+            ) : (
+                // e : the most characters from s that fit in w (1 at least)
+                lo = s + 1; hi = max(lo, min(n - 1, s + 2 + ceil(w / w1)));
+                while (lo < hi) (
+                    m = ceil((lo + hi) / 2);
+                    strcpy_substr(#mcon_wr, #mcon_line, s, m - s);
+                    (ui_text_width(#mcon_wr) <= w) ? (lo = m;) : (hi = m - 1;);
+                );
+                e = lo;
+                // the places where the row may end (after the character p : p + 1)
+                b1 = b2 = b3 = 0; qs = q; p = s;
+                while (p <= e) (
+                    c = str_getchar(#mcon_line, p);
+                    c1 = (p + 1 < n) ? str_getchar(#mcon_line, p + 1) : 0;
+                    (c === ' ') ? (
+                        ((q === 0) || (q === 4)) ? (b1 = p + 1;) : (b3 = p + 1;);
+                    ) : (
+                        ((q === 0) && (p < e) && mcon_WBrk(c, c1)) ? (b2 = p + 1;);
+                    );
+                    q = mcon_QStep(q, c, c1);
+                    p += 1;
+                    // (p === e + 1 : only a space at e, that does not fit, ends the row ; at most one)
+                    ((p === e) && (str_getchar(#mcon_line, e) !== ' ')) ? (p = e + 1;);
+                );
+                m = s + (e - s) / 2;
+                b = (b1 > m) ? b1 : (b2 > m) ? b2 : b1 ? b1 : b2 ? b2 : b3 ? b3 : e;
+                // (a row full : not inside a character UTF-8, é ... : its bytes after the first one are 0x80 ... 0xBF)
+                while ((b > s + 1) && (b < n) && ((str_getchar(#mcon_line, b) & 0xC0) === 0x80)) (b -= 1;);
+                // the state of the scan at b
+                q = qs; p = s;
+                while (p < b) (
+                    q = mcon_QStep(q, str_getchar(#mcon_line, p), (p + 1 < n) ? str_getchar(#mcon_line, p + 1) : 0);
+                    p += 1;
+                );
+                s = b; k += 1; mcon_rst[k] = s;
+            );
+        );
+        mcon_nrow = k + 1;
+        mcon_rst[mcon_nrow] = n;
+    );
+);
+
+// The first character of the row r and the one after its last character (without mcon_rst : the line from mcon_off)
+function mcon_RS(r) ( (MCON_WMAX > 0) ? mcon_rst[r] : mcon_off; );
+function mcon_RE(r) ( (MCON_WMAX > 0) ? mcon_rst[r + 1] : strlen(#mcon_line); );
+
+// The row of the cursor cur (a cursor at the start of a row : on that row)
+function mcon_CurRow(cur)
+local(r)
+(
+    r = 0;
+    (MCON_WMAX > 0) ? while ((r < mcon_nrow - 1) && (cur >= mcon_rst[r + 1])) (r += 1;);
+    r;
+);
+
 // The line typed (the current rect) : a clic gives it the keyboard and places the cursor ; its text in the color of
-// the mode
+// the mode. (2026-12-09) Its rows (mcon_Wrap, done by show_Console) : mcon_vrow of them shown, from mcon_roff (the row
+// of the cursor always shown ; a thin bar on the right when some are hidden) ; Up / Down go from row to row, the
+// history beyond the first / the last one
 function mcon_Input()
-local(n, t, c, rgb, rs, cx0, cy0, cx1, cy1, fv, fh, fc, lt, hc)
+local(n, t, c, rgb, rs, cx0, cy0, cx1, cy1, fv, fh, fc, lt, hc, th, r, cr, s, e, i, x, y0, xr, yb)
 (
     ui_push();
         ui_align(0, 0.5);
@@ -1265,7 +1379,7 @@ local(n, t, c, rgb, rs, cx0, cy0, cx1, cy1, fv, fh, fc, lt, hc)
             rs = uix_drawconfig_current[9];
             cx0 = floor(ui_left() * rs); cy0 = floor(ui_top() * rs); cx1 = floor(ui_right() * rs); cy1 = floor(ui_bottom() * rs);
             uix_setgfxfont();
-            fv = max(1, floor((cy1 - cy0 - gfx_texth) / 2) - rs); // (the fill : the height of the text + 2 rs)
+            fv = max(1, floor((cy1 - cy0 - mcon_vrow * gfx_texth) / 2) - rs); // (the fill : the height of the rows + 2 rs)
             fh = max(1, floor(min(ui_jpad_fade * rs, (cx1 - cx0) / 10)));
             fc = (ui_jcolor_text >= 0) ? ui_jcolor_text : 0xD0D0D0;
             mcon_inc ? (fc = mcon_IncTint(fc, 0.45);); // (2026-12-08) Incremental : the fill tinted
@@ -1291,8 +1405,15 @@ local(n, t, c, rgb, rs, cx0, cy0, cx1, cy1, fv, fh, fc, lt, hc)
         mcon_cur = max(0, min(n, mcon_cur));
         ui_mouse_down(1) ? (
             mcon_foc = 1;
-            strcpy_from(#mcon_w, #mcon_line, mcon_off);
-            mcon_cur = min(n, mcon_off + uix_control_closest_substring_width(#mcon_w, ui_mouse_x() - ui_padding_x()));
+            // (2026-12-09) the row clicked, then the character
+            th = ui_texth();
+            r = mcon_roff + max(0, min(mcon_vrow - 1, floor((ui_mouse_y() - (ui_height() - mcon_vrow * th) / 2) / th)));
+            r = min(r, mcon_nrow - 1);
+            s = mcon_RS(r); e = mcon_RE(r);
+            strcpy_substr(#mcon_w, #mcon_line, s, e - s);
+            mcon_cur = s + uix_control_closest_substring_width(#mcon_w, ui_mouse_x() - ui_padding_x());
+            (r < mcon_nrow - 1) ? (mcon_cur = min(mcon_cur, e - 1);); // (e : the start of the next row)
+            mcon_cur = min(n, mcon_cur);
             uix_control_cursortimeoffset = time_precise();
         );
         ui_mouse_down_outside(1) ? (mcon_foc = 0; GM_ktext = 0;);
@@ -1301,9 +1422,24 @@ local(n, t, c, rgb, rs, cx0, cy0, cx1, cy1, fv, fh, fc, lt, hc)
             c = uix_latestchar;
             (c > 0) ? (
                 uix_latestchar = 0; // (one key per frame, as GM_key_take)
-                mcon_Key(c);
+                // (2026-12-09) Up / Down in a line of several rows : the row above / below, at the same place ; from the
+                // first / the last row : the history (mcon_Key)
+                (((c === 'up') || (c === 'down')) && (mcon_nrow > 1)) ? (
+                    cr = mcon_CurRow(mcon_cur);
+                    r = cr + ((c === 'up') ? -1 : 1);
+                    ((r >= 0) && (r < mcon_nrow)) ? (
+                        strcpy_substr(#mcon_w, #mcon_line, mcon_rst[cr], mcon_cur - mcon_rst[cr]);
+                        x = ui_text_width(#mcon_w);
+                        strcpy_substr(#mcon_w, #mcon_line, mcon_rst[r], mcon_rst[r + 1] - mcon_rst[r]);
+                        mcon_cur = mcon_rst[r] + uix_control_closest_substring_width(#mcon_w, x);
+                        (r < mcon_nrow - 1) ? (mcon_cur = min(mcon_cur, mcon_rst[r + 1] - 1););
+                        c = 0;
+                    );
+                );
+                c ? mcon_Key(c);
                 uix_control_cursortimeoffset = time_precise();
                 n = strlen(#mcon_line);
+                mcon_Wrap(mcon_lw); // (the line changed : its rows again, the same width)
             );
             ui_GFXdoNow |= 4; // (the cursor blinks)
         );
@@ -1312,30 +1448,57 @@ local(n, t, c, rgb, rs, cx0, cy0, cx1, cy1, fv, fh, fc, lt, hc)
             // (texth + 8 - 16 : the text went up, its bottom cut)
             ui_pad(-1, 0);
             ui_font_refresh();
-            // the characters shown : from mcon_off, the cursor visible
-            mcon_off = max(0, min(mcon_off, mcon_cur));
-            strcpy_substr(#mcon_w, #mcon_line, mcon_off, mcon_cur - mcon_off);
-            while ((mcon_off < mcon_cur) && (ui_text_width(#mcon_w) > ui_width() - 4)) (
-                mcon_off += 1;
+            (MCON_WMAX <= 0) ? (
+                // (no mcon_rst : one row) the characters shown : from mcon_off, the cursor visible
+                mcon_off = max(0, min(mcon_off, mcon_cur));
                 strcpy_substr(#mcon_w, #mcon_line, mcon_off, mcon_cur - mcon_off);
+                while ((mcon_off < mcon_cur) && (ui_text_width(#mcon_w) > ui_width() - 4)) (
+                    mcon_off += 1;
+                    strcpy_substr(#mcon_w, #mcon_line, mcon_off, mcon_cur - mcon_off);
+                );
             );
-            gfx_x = ui_left_retina();
-            gfx_y = ui_top_retina() + (ui_height_retina() - gfx_texth) / 2;
+            // (2026-12-09) the rows shown : the row of the cursor among them
+            cr = mcon_CurRow(mcon_cur);
+            mcon_roff = max(0, min(mcon_roff, mcon_nrow - mcon_vrow));
+            (cr < mcon_roff) ? (mcon_roff = cr;) : (cr >= mcon_roff + mcon_vrow) ? (mcon_roff = cr - mcon_vrow + 1;);
+            th = gfx_texth;
+            y0 = ui_top_retina() + floor((ui_height_retina() - mcon_vrow * th) / 2);
+            xr = ui_left_retina() + ui_width_retina(); yb = ui_top_retina() + ui_height_retina();
+            gfx_x = ui_left_retina(); gfx_y = y0;
             ((n === 0) && !mcon_foc) ? (
                 // a hint
                 ui_pcolor(hc);
-                gfx_drawstr("mSL : click here, type, Enter runs it  (? : the help ; right clic : the menu)",
-                    0, ui_left_retina() + ui_width_retina(), ui_top_retina() + ui_height_retina());
+                gfx_drawstr("mSL : click here, type, Enter runs it  (? : the help ; right clic : the menu)", 0, xr, yb);
             ) : (
                 // (2026-11-19) the color of the mode, or of the one its first character announces ('?' : the help)
                 ui_pcolor(mcon_Col(mcon_NextMode(), rgb));
-                gfx_drawstr(#mcon_w);
-                mcon_foc ? (
-                    t = time_precise() - uix_control_cursortimeoffset;
-                    ((t - floor(t)) < 0.5) ? gfx_line(gfx_x, gfx_y, gfx_x, gfx_y + gfx_texth);
+                i = 0;
+                loop(min(mcon_vrow, mcon_nrow - mcon_roff),
+                    r = mcon_roff + i;
+                    s = mcon_RS(r); e = mcon_RE(r);
+                    gfx_x = ui_left_retina(); gfx_y = y0 + i * th;
+                    (r === cr) ? (
+                        strcpy_substr(#mcon_w, #mcon_line, s, mcon_cur - s);
+                        gfx_drawstr(#mcon_w, 0, xr, yb);
+                        mcon_foc ? (
+                            t = time_precise() - uix_control_cursortimeoffset;
+                            ((t - floor(t)) < 0.5) ? gfx_line(gfx_x, gfx_y, gfx_x, gfx_y + th);
+                        );
+                        strcpy_substr(#mcon_w, #mcon_line, mcon_cur, e - mcon_cur);
+                    ) : (
+                        strcpy_substr(#mcon_w, #mcon_line, s, e - s);
+                    );
+                    gfx_drawstr(#mcon_w, 0, xr, yb);
+                    i += 1;
                 );
-                strcpy_from(#mcon_w, #mcon_line, mcon_cur);
-                gfx_drawstr(#mcon_w, 0, ui_left_retina() + ui_width_retina(), ui_top_retina() + ui_height_retina());
+                // some rows hidden : a thin bar on the right, its thumb the rows shown
+                (mcon_nrow > mcon_vrow) ? (
+                    rs = uix_drawconfig_current[9];
+                    x = max(2, floor(2 * rs));
+                    ui_pcolor(hc);
+                    gfx_rect(xr - x, y0 + floor(mcon_vrow * th * mcon_roff / mcon_nrow), x,
+                        max(2, floor(mcon_vrow * th * mcon_vrow / mcon_nrow)));
+                );
             );
         ui_pop();
         !ui_jstyle ? control_finish_inset();
@@ -1529,6 +1692,17 @@ local(hneed, hmin, zzmi, hi, n)
             strcpy(#mcon_title, "mSL Console");
             control_group(#mcon_title);
             ui_pad(0, ui_cg_pad_top, 0, ui_cg_pad_bottom);
+            // (2026-12-09, the user) the line typed on several rows : its rows for the width of its text (as in
+            // mcon_Input : the pads, the font), MCON_WVIS at most shown, 2 lines of the output kept
+            ui_push();
+                ui_pad(4, 2, 4, 2);
+                ui_pad(-1, 0);
+                ui_font_refresh();
+                mcon_Wrap(ui_width() - 4);
+                n = ui_texth();
+            ui_pop();
+            mcon_vrow = max(1, min(min(mcon_nrow, MCON_WVIS), floor((ui_height() - hi - 2 * (n + 2)) / n) + 1));
+            hi += (mcon_vrow - 1) * n;
             ui_split_bottom(hi);
                 ui_pad(4, 2, 4, 2);
                 mcon_Input();
