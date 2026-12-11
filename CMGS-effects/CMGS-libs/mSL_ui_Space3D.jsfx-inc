@@ -85,8 +85,9 @@
                     mouse moves (s3d_mtarget : 0 the trajectory, 1 the sources, 3 the balls of the host ; a placement :
                     the trajectory placed) in gold, the rest dimmed (s3d_dimA ; not with s3d_oNoDim ; the speakers
                     never) ; s3d_oHideHd hides the objects of the host ; the trajectories of the host (s3d_gtNb of them,
-                    s3d_gtA : S3D_GTW words each : their points (x y z in a row), their count, closed, their kind 0 ... 3
-                    the trajectories A ... D, 4 the path) drawn thin under the trajectory, never in gold
+                    s3d_gtA : S3D_GTW words each : their points (x y z in a row), their count, closed, their kind 0 ... 7
+                    the trajectories A ... H, 8 the path ; 2026-12-10 : 9 the trajectory edited, yellow, not dimmed ; until
+                    then A ... D and 4) drawn thin under the trajectory, never in gold
 
     Except s3d_init and s3d_load_lay (which may be called in @init), everything runs in @gfx :
     the s3d_* work globals are never touched by @block. @block may write the gains and levels.
@@ -125,6 +126,8 @@ s3d_oHideSpk = 16384;       // (2026-12-09, the user) the balls of the speakers 
                             // s3d_hShow ; inverted as s3d_oHideSrc) : not chosen by a clic ; their gains, levels, infos as chosen
 s3d_oHidePth = 32768;       // (2026-12-09, the user) the path of the host hidden ("Display Path (p)" unchecked, with s3d_hShow ;
                             // inverted) : Espaces, the barycentres A ... D and their thread (the host fills s3d_bc as it says)
+s3d_oEdTrj = 65536;         // (2026-12-10, the user) "Display Edited Trajectory" (with s3d_hShow) : the host shows the trajectory
+                            // placed last, outside its placement too (Espaces : a trajectory of kind 9 in s3d_gtA)
 s3d_tgtHL = 0;              // (2026-12-07) set by the host : the target of the mouse in gold, the rest dimmed
 s3d_dimA = 0.35;            // the opacity of what is dimmed
 // (2026-12-09, the user : the mode Path of the views Space A ... D) the barycentres of the host : s3d_bcN of them in s3d_bc
@@ -136,7 +139,8 @@ S3D_BCW = 6;
 s3d_bc = 0; s3d_bcN = 0;
 // (2026-12-09, the user) s3d_hShow 1 (set by the host : the views Space A ... D of Espaces) : the menu shows "Display
 // Speakers", "Display Path (p)" (s3d_oHidePth), "Display Trajectory (x)" (s3d_oTraj), "Display Trajectories A ... D" and
-// "Display Head" after "Display Source" (see s3d_menu)
+// "Display Head" after "Display Source" (see s3d_menu) ; (2026-12-10) "Display Current Trajectory (x)", "Display Edited
+// Trajectory" (s3d_oEdTrj)
 s3d_hShow = 0;
 // (2026-12-09, the user) with s3d_gest5, the mode Path : a press on a barycentre (s3d_bcHit) : s3d_bcDrag its index during
 // the drag (else -1 : Alt, Cmd, a drag alone move it, see s3d_mouse) ; s3d_bcEv 1 at each press in the view, s3d_bcPress
@@ -219,6 +223,12 @@ local(k, a, b)
     s3d_az = s3d_Az3D; s3d_el = s3d_El3D; s3d_dist = s3d_Dist3D;
     s3d_roll = 0; s3d_camId = 7; s3d_lvId = 0; // (2026-11-21 : the roll of the camera, the levelling ; see s3d_basis)
     s3d_pres = 0; s3d_presZ = 0; // (2026-11-21 : the presentation of the room, see s3d_grids)
+    // (2026-12-10, the user) the radius of the plane z (Plane z, Polar z : 1 ... 4, Cmd + right drag in the view) ; the size
+    // of the cube of the room (1 ... 2 : the limit to the room, s3d_lim ; the host sets it) ; a clic : the object chosen when
+    // the view is drawn (s3d_pickRq : the projections of this view, s3d_sort) ; the point that a drag moves (s3d_lpOn,
+    // given by the host : kept in the cube when limited) ; the centre of the path of the host pressed (s3d_bcX)
+    s3d_presR = 1; s3d_roomR = 1; s3d_pickRq = 0; s3d_pkx = s3d_pky = 0; s3d_lpOn = 0; s3d_lpx = s3d_lpy = s3d_lpz = 0;
+    s3d_bcX = 0; s3d_rmy = 0; s3d_bcLoop = 0;
     s3d_pgs = 1; s3d_pgrx = s3d_pgry = s3d_pgrz = 0; s3d_pvOn = 0; s3d_pvx = s3d_pvy = s3d_pvz = 0; // (a placement, see s3d_mouse)
     s3d_fov = 50 * $pi / 180;
     s3d_opt = s3d_oGains | s3d_oInfos | s3d_oBox | s3d_oTraj | s3d_oClamp;
@@ -827,14 +837,30 @@ local(i, t)
     );
 );
 
+// (2026-12-10, the user) The square grid of the plane z = c, its step 1 / div, from - rad to rad (rad : 1 ... 4, s3d_presR ;
+// beyond the room, the lines and columns added on each side)
+function s3d_zplane(c, div, rad)
+local(n, i, t, e)
+(
+    n = max(1, ceil(rad * div - 0.0001)); e = n / div;
+    i = - n;
+    loop(2 * n + 1,
+        t = i / div;
+        s3d_line(t, - e, c, t, e, c); s3d_line(- e, t, c, e, t, c);
+        i += 1;
+    );
+);
+
 // The polar grid of the plane z = c : the circles of radii k / d (k = 1 ... d), nr rays from the center, evenly spaced
-// from the axis x (the color is set ; the camera is set)
-function s3d_polar(c, d, nr)
-local(k, j, r, a, ns, x0, y0, x1, y1)
+// from the axis x (the color is set ; the camera is set) ; (2026-12-10, the user) rad (1 ... 4, s3d_presR) : the circles
+// added beyond the radius 1, at the same step, up to rad
+function s3d_polar(c, d, nr, rad)
+local(k, j, r, a, ns, x0, y0, x1, y1, nc)
 (
     ns = 72; // (the segments of a circle)
+    nc = max(d, floor(rad * d + 0.0001));
     k = 1;
-    loop(d,
+    loop(nc,
         r = k / d;
         x0 = r; y0 = 0; j = 1;
         loop(ns,
@@ -848,7 +874,7 @@ local(k, j, r, a, ns, x0, y0, x1, y1)
     j = 0;
     loop(nr,
         a = 2 * $pi * j / nr;
-        s3d_line(0, 0, c, cos(a), sin(a), c);
+        s3d_line(0, 0, c, nc / d * cos(a), nc / d * sin(a), c);
         j += 1;
     );
 );
@@ -905,7 +931,7 @@ local(gn, ax, sg, aa)
     ) : ((g === 3) || (g === 4)) ? (
         // the plane z = zv : its square grid, or its circles and rays (Polar z)
         gfx_set(1, 0.85, 0.2, 0.5);
-        (g === 3) ? s3d_plane(2, zv) : s3d_polar(zv, div, nr);
+        (g === 3) ? s3d_zplane(zv, div, s3d_presR) : s3d_polar(zv, div, nr, s3d_presR);
     ); // (Axes : no grid)
     (g <= 4) ? (
         // the axes, over the grid, an arrow at their end +1
@@ -970,8 +996,10 @@ function s3d_label(x, y, r, str)
 // the host (s3d_cuOn, s3d_cuAz ...) ;
 // s3d_ViewInfo(w, h, v, d, dy) : in the image of w x h pixels being drawn, the view v (0 ... 4), the distance d (written
 // relative to that of the 3D view, s3d_Dist3D : 1), dy pixels left free at the bottom ; during a change of view
-// (s3d_ViewGo), the view asked and the distance going on
+// (s3d_ViewGo), the view asked and the distance going on ; (2026-12-10) its box in the image (s3d_viX0, s3d_viY0,
+// s3d_viX1, s3d_viY1 : the host may make it a zone of clics, Espaces : v, Shift : V)
 s3d_vInfo = 1;
+s3d_viX0 = s3d_viY0 = s3d_viX1 = s3d_viY1 = 0;
 function s3d_ViewKind(a, e, r)
 (
     ((abs(a - $pi / 2) < 0.0001) && (abs(e + 1.55) < 0.0001) && (abs(r) < 0.0001)) ? 5 :
@@ -989,13 +1017,14 @@ function s3d_ViewNext(k, d)
     ((k >= 4) || (k < 0)) ? ((d > 0) ? 0 : 3) : (k + ((d > 0) ? 1 : 3)) % 4;
 );
 function s3d_ViewInfo(w, h, v, d, dy)
-local(y)
+local(y, tw)
 (
     gfx_measurestr("0", s3d_tw, s3d_th);
     y = h - 6 - dy - s3d_th;
     gfx_set(s3d_txr, s3d_txg, s3d_txb, 0.7);
     sprintf(#s3d_vil, "distance %.2f", d / s3d_Dist3D);
     gfx_measurestr(#s3d_vil, s3d_tw, s3d_th);
+    tw = s3d_tw;
     gfx_x = w - s3d_tw - 8; gfx_y = y;
     gfx_drawstr(#s3d_vil);
     strcpy(#s3d_vil, (v === 0) ? "Front view" : (v === 1) ? "Side view" : (v === 2) ? "Top view" : (v === 3) ? "3D view" :
@@ -1003,6 +1032,8 @@ local(y)
     gfx_measurestr(#s3d_vil, s3d_tw, s3d_th);
     gfx_x = w - s3d_tw - 8; gfx_y = y - s3d_th - 2;
     gfx_drawstr(#s3d_vil);
+    s3d_viX0 = w - max(tw, s3d_tw) - 14; s3d_viX1 = w - 2;
+    s3d_viY0 = y - s3d_th - 6; s3d_viY1 = y + s3d_th + 4;
 );
 
 
@@ -1158,6 +1189,13 @@ local(k, e, q, r, a, x, y)
             ((e[4] === 1) && (q[4] === 1)) ? s3d_line(e[0], e[1], e[2], q[0], q[1], q[2]);
             k += 1;
         );
+        // (2026-12-10, the user : s3d_bcLoop, set by the host) the chain a loop : the last one of the chain back to the first
+        s3d_bcLoop ? (
+            k = 0; e = -1;
+            loop(s3d_bcN, q = s3d_bc + S3D_BCW * k; (q[4] === 1) ? (e = q); k += 1;);
+            q = s3d_bc;
+            ((e > q) && (q[4] === 1)) ? s3d_line(e[0], e[1], e[2], q[0], q[1], q[2]);
+        );
         s3d_lw = 1;
         k = 0;
         loop(s3d_bcN,
@@ -1195,6 +1233,37 @@ local(k, e, d, r, i)
     i;
 );
 
+
+
+// Select the nearest object under the mouse (mx, my relative to the view)
+// (2026-12-09, the user) also the barycentres of the host (s3d_bcHit : their balls), unless a nearer speaker or source
+// (2026-12-10) within 10 pixels (of the screen : x the retina) or its ball ; called by s3d_draw (s3d_pickRq)
+function s3d_pick(mx, my)
+local(k, e, d, bd, rt, r)
+(
+    s3d_sel = -1; bd = 10^10; rt = max(1, gfx_ext_retina);
+    k = 0;
+    loop((s3d_opt & s3d_oHideSpk) ? 0 : s3d_nspk, // (2026-12-09 : hidden, not chosen)
+        e = s3d_spk + k * s3d_st;
+        (e[s3d_fsz] > 0) ? (
+            r = max(10 * rt, 0.035 * s3d_foc / e[s3d_fsz] * s3d_kSpk + 2);
+            d = sqr(e[s3d_fsx] - mx) + sqr(e[s3d_fsy] - my);
+            ((d < r * r) && (d < bd)) ? ( bd = d; s3d_sel = s3d_tSpk * 1024 + k; );
+        );
+        k += 1;
+    );
+    k = 0;
+    loop(s3d_nsrc,
+        e = s3d_src + k * s3d_st;
+        (e[s3d_fsz] > 0) ? (
+            r = max(10 * rt, 0.03 * s3d_foc / e[s3d_fsz] * s3d_kSrc + 2);
+            d = sqr(e[s3d_fsx] - mx) + sqr(e[s3d_fsy] - my);
+            ((d < r * r) && (d < bd)) ? ( bd = d; s3d_sel = s3d_tSrc * 1024 + k; );
+        );
+        k += 1;
+    );
+    (((k = s3d_bcHit(mx, my)) >= 0) && ((s3d_sel < 0) || (s3d_bcD < bd))) ? (s3d_sel = s3d_tBc * 1024 + k);
+);
 
 
 function s3d_draw(x, y, w, h)
@@ -1278,7 +1347,9 @@ local(k, e, ax, s, p, q, r, od, bx, by, bz, gc, da)
         loop(s3d_gtNb,
             e = s3d_gtA + S3D_GTW * k;
             (e[1] > 1) ? (
-                (e[3] === 4) ? gfx_set(1, 0.5, 0.05, 0.8 * s3d_dim(0)) : gfx_set(1, 0.85, 0.2, 0.7 * s3d_dim(0));
+                (e[3] === 8) ? gfx_set(1, 0.5, 0.05, 0.8 * s3d_dim(0)) : // (2026-12-10 : 8, until then 4)
+                (e[3] === 9) ? gfx_set(1, 0.9, 0.1, 0.95) : // (2026-12-10, the user : the trajectory edited, as in its placement)
+                    gfx_set(1, 0.85, 0.2, 0.7 * s3d_dim(0));
                 p = 0;
                 loop(e[1] - 1 + (e[2] != 0),
                     q = e[0] + 3 * p; r = e[0] + 3 * ((p + 1) % e[1]);
@@ -1313,6 +1384,9 @@ local(k, e, ax, s, p, q, r, od, bx, by, bz, gc, da)
 
     // speakers and sources, far objects first
     s3d_sort();
+    // (2026-12-10) a clic of s3d_mouse : the object chosen with the projections of this view (the speakers are shared by
+    // the views and the HP box of the live screen : their projections are those of the last one drawn)
+    s3d_pickRq ? (s3d_pickRq = 0; s3d_pick(s3d_pkx, s3d_pky););
     // the group center : drawn with the objects behind it
     k = 0;
     r = s3d_gon && !(s3d_opt & s3d_oHideSrc) && s3d_proj(s3d_gx, s3d_gy, s3d_gz);
@@ -1419,46 +1493,31 @@ local(k, e, ax, s, p, q, r, od, bx, by, bz, gc, da)
 );
 
 
-// Select the nearest object under the mouse (mx, my relative to the view)
-// (2026-12-09, the user) also the barycentres of the host (s3d_bcHit : their balls), unless a nearer speaker or source
-function s3d_pick(mx, my)
-local(k, e, d, bd)
-(
-    s3d_sel = -1; bd = 100; // squared distance max : 10 pixels
-    k = 0;
-    loop((s3d_opt & s3d_oHideSpk) ? 0 : s3d_nspk, // (2026-12-09 : hidden, not chosen)
-        e = s3d_spk + k * s3d_st;
-        (e[s3d_fsz] > 0) && ((d = sqr(e[s3d_fsx] - mx) + sqr(e[s3d_fsy] - my)) < bd) ? (
-            bd = d; s3d_sel = s3d_tSpk * 1024 + k;
-        );
-        k += 1;
-    );
-    k = 0;
-    loop(s3d_nsrc,
-        e = s3d_src + k * s3d_st;
-        (e[s3d_fsz] > 0) && ((d = sqr(e[s3d_fsx] - mx) + sqr(e[s3d_fsy] - my)) < bd) ? (
-            bd = d; s3d_sel = s3d_tSrc * 1024 + k;
-        );
-        k += 1;
-    );
-    (((k = s3d_bcHit(mx, my)) >= 0) && ((s3d_sel < 0) || (s3d_bcD < bd))) ? (s3d_sel = s3d_tBc * 1024 + k);
-);
-
-
 // (2026-12-04, the user) The keys b, f (backward, forward) : the previous (d = -1) or the next (d = 1) object of the kind
 // of the one selected (speakers, sources : circular) ; none selected : the first (f) or the last (b) speaker, or source
-// when there is no speaker (the sources hidden : speakers only)
+// when there is no speaker (the sources hidden : speakers only) ; (2026-12-10, the user) a barycentre of the host : the
+// previous, the next one of its path (those of the chain, e[4] 1 ; the white cross skipped), circular : the host calls it
+// while s3d_bc is filled (Espaces : after sx_BcFill)
 function s3d_SelStep(d)
-local(ty, k, n)
+local(ty, k, n, i, f, e)
 (
     ty = (s3d_sel >= 0) ? (s3d_sel / 1024) | 0 : 0;
     k = (s3d_sel >= 0) ? s3d_sel - ty * 1024 : -1;
-    (((ty === s3d_tSrc) && (s3d_opt & s3d_oHideSrc)) || (ty === s3d_tBc)) ? (ty = 0; k = -1;);
-    (ty === 0) ? (ty = (s3d_nspk > 0) ? s3d_tSpk : !(s3d_opt & s3d_oHideSrc) ? s3d_tSrc : s3d_tSpk;);
-    n = (ty === s3d_tSpk) ? s3d_nspk : s3d_nsrc;
-    (n > 0) ? (
-        k = ((k < 0) || (k >= n)) ? ((d > 0) ? 0 : n - 1) : (k + d + n) % n;
-        s3d_sel = ty * 1024 + k;
+    ((ty === s3d_tBc) && (s3d_bc > 0) && (s3d_bcN > 0) && (k < s3d_bcN)) ? (
+        n = s3d_bcN; i = 0; f = 0;
+        while (!f && (i < n)) (
+            k = (k + d + n) % n; e = s3d_bc + S3D_BCW * k; f = (e[4] === 1);
+            i += 1;
+        );
+        f ? (s3d_sel = ty * 1024 + k);
+    ) : (
+        (((ty === s3d_tSrc) && (s3d_opt & s3d_oHideSrc)) || (ty === s3d_tBc)) ? (ty = 0; k = -1;);
+        (ty === 0) ? (ty = (s3d_nspk > 0) ? s3d_tSpk : !(s3d_opt & s3d_oHideSrc) ? s3d_tSrc : s3d_tSpk;);
+        n = (ty === s3d_tSpk) ? s3d_nspk : s3d_nsrc;
+        (n > 0) ? (
+            k = ((k < 0) || (k >= n)) ? ((d > 0) ? 0 : n - 1) : (k + d + n) % n;
+            s3d_sel = ty * 1024 + k;
+        );
     );
 );
 
@@ -1484,9 +1543,9 @@ local(i, v)
 );
 
 // (2026-12-09, the user : s3d_hShow) 1 Display Diffusers, 2 Speakers (s3d_oHideSpk), 3 Source, 4 Path (s3d_oHidePth),
-// 5 Trajectory (s3d_oTraj), 6 Trajectories (s3d_oTrjAll), 7 Head (s3d_oHideHd), then the others as without it (c : 8 ...
-// 19 -> 3 ... 14, "Display Trajectory" not at its place : 20 ... -> 16 ...) ; the keys of the views Space of Espaces in
-// parentheses
+// 5 Current Trajectory (s3d_oTraj), 6 Edited Trajectory (2026-12-10, s3d_oEdTrj), 7 Trajectories (s3d_oTrjAll), 8 Head
+// (s3d_oHideHd), then the others as without it (c : 9 ... 20 -> 3 ... 14, "Display Trajectory" not at its place : 21 ...
+// -> 16 ...) ; the keys of the views Space of Espaces in parentheses
 function s3d_menu()
 local(c, b, k, v, g)
 (
@@ -1498,10 +1557,10 @@ local(c, b, k, v, g)
     // s3d_ViewGo for the camera s3d_camId) ; the keys of the views of Espaces in parentheses
     g = s3d_PresCur();
     s3d_hShow ? (
-        sprintf(#s3d_mnu, "%sDisplay Diffusers (d)|%sDisplay Speakers (Shift + o)|%sDisplay Source (Shift + s)|%sDisplay Path (p)|%sDisplay Trajectory (x)|%sDisplay Trajectories A ... D, each one placed (Shift + x)|%sDisplay Head (Shift + h)|",
+        sprintf(#s3d_mnu, "%sDisplay Diffusers (d)|%sDisplay Speakers (Shift + o)|%sDisplay Source (Shift + s)|%sDisplay Path (p)|%sDisplay Current Trajectory (x)|%sDisplay Edited Trajectory (e)|%sDisplay Trajectories A ... H, each one placed (Shift + x)|%sDisplay Head|",
             (s3d_opt & s3d_oGains) ? "!" : "", (s3d_opt & s3d_oHideSpk) ? "" : "!", (s3d_opt & s3d_oHideSrc) ? "" : "!",
-            (s3d_opt & s3d_oHidePth) ? "" : "!", (s3d_opt & s3d_oTraj) ? "!" : "", (s3d_opt & s3d_oTrjAll) ? "!" : "",
-            (s3d_opt & s3d_oHideHd) ? "" : "!");
+            (s3d_opt & s3d_oHidePth) ? "" : "!", (s3d_opt & s3d_oTraj) ? "!" : "", (s3d_opt & s3d_oEdTrj) ? "!" : "",
+            (s3d_opt & s3d_oTrjAll) ? "!" : "", (s3d_opt & s3d_oHideHd) ? "" : "!");
     ) : (
         sprintf(#s3d_mnu, "%sDisplay Diffusers|%sDisplay Source|",
             (s3d_opt & s3d_oGains) ? "!" : "", (s3d_opt & s3d_oHideSrc) ? "" : "!");
@@ -1533,9 +1592,10 @@ local(c, b, k, v, g)
         (c === 3) ? ( c = 2; ) :
         (c === 4) ? ( s3d_opt = s3d_opt ~ s3d_oHidePth; c = 0; s3d_changed = 1; ) :
         (c === 5) ? ( s3d_opt = s3d_opt ~ s3d_oTraj; c = 0; s3d_changed = 1; ) :
-        (c === 6) ? ( s3d_opt = s3d_opt ~ s3d_oTrjAll; c = 0; s3d_changed = 1; ) :
-        (c === 7) ? ( s3d_opt = s3d_opt ~ s3d_oHideHd; c = 0; s3d_changed = 1; ) :
-        (c > 7) ? ( c -= 5; (c >= 15) ? c += 1; );
+        (c === 6) ? ( s3d_opt = s3d_opt ~ s3d_oEdTrj; c = 0; s3d_changed = 1; ) :
+        (c === 7) ? ( s3d_opt = s3d_opt ~ s3d_oTrjAll; c = 0; s3d_changed = 1; ) :
+        (c === 8) ? ( s3d_opt = s3d_opt ~ s3d_oHideHd; c = 0; s3d_changed = 1; ) :
+        (c > 8) ? ( c -= 6; (c >= 15) ? c += 1; );
     );
     s3d_hres = ((s3d_hmn > 0) && (c >= 22 + 3 * s3d_kN + s3d_VaN)) ? c - (21 + 3 * s3d_kN + s3d_VaN) : 0;
     (((c >= 1) && (c <= 5)) || ((c >= 12) && (c <= 16))) ? (
@@ -1706,11 +1766,13 @@ local(mx, my, inside, used, dx, dy, f, v, b, sg, mc, pgy)
                 );
                 // (2026-12-09, the user : s3d_gest5, the mode Path) a barycentre pressed : chosen, its drags move it ;
                 // elsewhere : the whole path (the host reads s3d_bcEv, s3d_bcPress)
-                s3d_bcDrag = -1;
+                s3d_bcDrag = -1; s3d_bcX = 0;
                 (s3d_gest5 && (s3d_mtarget === 0)) ? (
                     s3d_camera(w, h); // (the camera of this view : another view may have been drawn since)
                     s3d_bcDrag = s3d_bcPress = s3d_bcHit(mx, my); s3d_bcEv = 1;
-                    ((s3d_bcDrag >= 0) && (s3d_bc[S3D_BCW * s3d_bcDrag + 4] === 2)) ? (s3d_bcDrag = s3d_bcPress = -1;); // (the cross)
+                    // (the cross, the centre of the path : the whole path again ; 2026-12-10, the user : its drags move it,
+                    // s3d_bcX)
+                    ((s3d_bcDrag >= 0) && (s3d_bc[S3D_BCW * s3d_bcDrag + 4] === 2)) ? (s3d_bcDrag = s3d_bcPress = -1; s3d_bcX = 1;);
                 );
             ) : (
                 s3d_mdown = -1; // pressed outside of the view
@@ -1733,6 +1795,10 @@ local(mx, my, inside, used, dx, dy, f, v, b, sg, mc, pgy)
                     ) : ((s3d_mtarget === 0) && (s3d_bcDrag >= 0)) ? (
                         // (2026-12-09) Path, a barycentre pressed : moved (a drag alone, or Alt), in depth (Cmd)
                         ((mc === 0) || (mc === 16)) ? 16 : (mc === 4) ? 24 : -1
+                    ) : ((s3d_mtarget === 0) && s3d_bcX) ? (
+                        // (2026-12-10, the user) Path, the cross pressed : the whole path moved (a drag alone, or Alt), in
+                        // depth (Cmd), its size (Shift), turned in the plane of the screen (Shift + Alt)
+                        ((mc === 0) || (mc === 16)) ? 16 : (mc === 4) ? 24 : (mc === 8) ? 8 : (mc === 24) ? 20 : -1
                     ) : (
                         // Path, Traj. : turned, moved, size, in depth, turned in the plane of the screen
                         (mc === 0) ? 4 : (mc === 16) ? 16 : (mc === 8) ? 8 : (mc === 4) ? 24 : (mc === 24) ? 20 : -1
@@ -1834,6 +1900,15 @@ local(mx, my, inside, used, dx, dy, f, v, b, sg, mc, pgy)
                         s3d_qy = f * (dx * s3d_rgy - dy * s3d_upy);
                         s3d_qz = f * (dx * s3d_rgz - dy * s3d_upz);
                     );
+                    // (2026-12-10, the user) limited to the room : the point moved (a barycentre placed, the centre of the
+                    // path : s3d_lpOn, given by the host) kept in the cube of the room (its size s3d_roomR)
+                    ((s3d_opt & s3d_oClamp) && s3d_lpOn) ? (
+                        f = s3d_roomR;
+                        s3d_qx = max(-f, min(f, s3d_lpx + s3d_qx)) - s3d_lpx;
+                        s3d_qy = max(-f, min(f, s3d_lpy + s3d_qy)) - s3d_lpy;
+                        s3d_qz = max(-f, min(f, s3d_lpz + s3d_qz)) - s3d_lpz;
+                        s3d_lpx += s3d_qx; s3d_lpy += s3d_qy; s3d_lpz += s3d_qz;
+                    );
                     s3d_plmode ? s3d_plvec(s3d_qx, s3d_qy, s3d_qz, 1);
                     s3d_ttx = max(-4, min(4, s3d_ttx + s3d_qx));
                     s3d_tty = max(-4, min(4, s3d_tty + s3d_qy));
@@ -1870,14 +1945,24 @@ local(mx, my, inside, used, dx, dy, f, v, b, sg, mc, pgy)
             s3d_lmx = mouse_x; s3d_lmy = mouse_y;
         );
     ) : (
-        ((s3d_mdown === 1) && (s3d_moved === 0)) ? ( (s3d_bcN > 0) ? s3d_camera(w, h); s3d_pick(mx, my); );
-        (s3d_mdown === 1) ? (s3d_xdrag = -1; s3d_bcDrag = -1;);
+        // (2026-12-10 : the object chosen when the view is drawn, s3d_pickRq)
+        ((s3d_mdown === 1) && (s3d_moved === 0)) ? ( s3d_pickRq = 1; s3d_pkx = mx; s3d_pky = my; );
+        (s3d_mdown === 1) ? (s3d_xdrag = -1; s3d_bcDrag = -1; s3d_bcX = 0;);
         s3d_mdown = 0;
         s3d_dmode = 0;
     );
     (b & 2) ? (
-        // pressed inside, without Shift : the menu at the release (2 : no menu ; shift + right clic : left to the host)
-        (s3d_rdown === 0) ? (s3d_rdown = (inside && !(mouse_cap & 8)) ? 1 : 2);
+        // pressed inside, without modifier : the menu at the release (2 : no menu ; 2026-12-10, the user : with a
+        // modifier, never the menu : Cmd, the radius of the plane z, s3d_presR, up larger ; the others left to the host)
+        (s3d_rdown === 0) ? (
+            mc = mouse_cap & 60;
+            s3d_rdown = !inside ? 2 : (mc === 0) ? 1 : (mc === 4) ? 3 : 2;
+            s3d_rmy = mouse_y;
+        ) : (s3d_rdown === 3) ? (
+            dy = mouse_y - s3d_rmy; s3d_rmy = mouse_y;
+            (dy != 0) ? ( s3d_presR = max(1, min(4, s3d_presR - dy * 0.01)); s3d_changed = 1; used = 1; );
+            s3d_dmode = 12;
+        );
     ) : (
         ((s3d_rdown === 1) && inside) ? (s3d_menu(); s3d_menued = 1;);
         s3d_rdown = 0;
@@ -1900,10 +1985,11 @@ s3d_TrjNames = "None|Circle|Square|Star|Spiral|Central Point|File";
 s3d_TrjCount = 7;
 s3d_TrjFile = 6;
 
-// a coordinate, limited to the room [-1,1] when the option s3d_oClamp is set
+// a coordinate, limited to the room [-1,1] when the option s3d_oClamp is set (2026-12-10, the user : to the cube of the
+// room, its size s3d_roomR, 1 ... 2)
 function s3d_lim(v)
 (
-    (s3d_opt & s3d_oClamp) ? max(-1, min(1, v)) : v;
+    (s3d_opt & s3d_oClamp) ? max(- s3d_roomR, min(s3d_roomR, v)) : v;
 );
 
 // a point of the trajectory, transformed around the center (s3d_tcx, s3d_tcy, s3d_tcz) :

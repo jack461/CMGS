@@ -466,9 +466,9 @@ local(rc, m, v, k)
     ) :
     (c === 2) ? (
         // (2026-12-01, the user) the mode Off is not proposed : a projector switched off takes it (updpstatus), it works as
-        // Manual and is shown as Manual
-        m = prv_Menu(prv_ModeMenu, 7, max(0, prv_Get(p, prx_savopmod, sldopmod) - 1));
-        (m >= 0) ? prv_Request(prv_rMode, p, m + 1);
+        // Manual and is shown as Manual ; (2026-12-11, the user) with the sub-menu of its modules : the menu shown by
+        // prv_ModMenu (part 2, after the MetaSurfaces and the Sound Brushes : gl_Gfx, the same run of @gfx)
+        prv_mmP = p;
     ) :
     ((c >= 3) && (c <= 5)) ? (
         // scene, group, item : right = a menu, left = the next one, Shift + left = the previous one
@@ -563,16 +563,17 @@ function prv_Driver(p, str) local(o, v)
     v = ((p >= 1) && (p <= akousmax)) ? 0|serialBlock[Pr7_PrjSpace + p - 1] : 0;
     // (2026-12-01, the user : short, easier to read) "MS A", "SB C", "Space 3"
     (o >= 0) ? (sprintf(str, (o < MS_NVM) ? "MS %c" : "SB %c", 'A' + ((o < MS_NVM) ? o : o - MS_NVM)); 1) :
-    ((v > 0) && (v < SP_NSRC) && (sp_srcN[v] > 0)) ? (sprintf(str, "Space %d", v); 2) : 0;
+    ((v > 0) && (v < SP_NSRC) && (sp_srcN[v] > 0)) ? (sprintf(str, "Space %d", v); 2) :
+    (v === SP_MONO) ? (strcpy(str, "Space Mono"); 2) : 0;
 );
 // The label of the source of the projector p (spatial : Espaces-Spatial), in str ; its color
 function prv_SpaceLab(str, p)
 local(v)
 (
     v = 0|serialBlock[Pr7_PrjSpace + p - 1];
-    (v <= 0) ? strcpy(str, "Space none") :
+    (v <= 0) ? strcpy(str, "Space none") : (v === SP_MONO) ? strcpy(str, "Space Mono") :
     ((v < SP_NSRC) && (sp_srcN[v] > 0)) ? sprintf(str, "Space %d (%d)", v, sp_srcN[v]) : sprintf(str, "Space %d ?", v);
-    (v <= 0) ? Col_P1 : ((v < SP_NSRC) && (sp_srcN[v] > 0)) ? Col_P2 : Col_P6;
+    (v <= 0) ? Col_P1 : ((v === SP_MONO) || ((v < SP_NSRC) && (sp_srcN[v] > 0))) ? Col_P2 : Col_P6;
 );
 
 // The label of the diffusion of the inputs (out = 0) or of the outputs (out = 1) of the projector p, in str ; its color
@@ -1351,12 +1352,121 @@ local(pp, i, v, solo, st)
     );
 );
 
+/*
+    (2026-12-11, the user) The menu of the cell Mode of the projector p (a clic : prv_Cell1, prv_mmP ; shown here, the
+    MetaSurfaces and the Sound Brushes being included before this part) : its modes (Manual ... Hyper Slider), then the
+    sub-menu "Modules of the projector" :
+    - the views MetaSurface A ... D, Sound Brush A ... D whose surface aims at p, checked when in Play. One in Play, chosen :
+      to Edit (prv_ModOff : its state kept, as a clic on its cell Play / Edit ; the projector released, its configuration
+      loaded again with its Morph, its mode before given back : ms_Release), the projector goes on alone (the AKAI, ...).
+      One in Edit, chosen : the only one in Play on p (the others to Edit) and it drives p (prv_ModOn : its sound taken
+      again where it was left, else started with its fade ; a Sound Brush : its brush down) ;
+    - its source (Space : the module after the matrix, the views do not stop it) : None and back (prv_spMem, the session) ;
+    - its animation (Space X : the key a of the views Space, sp_fAnim).
+*/
+prv_spMem = make_array(projucnt + 1);
+prv_mmap = make_array(MS_NV + 4);
+function prv_ModOff(w) local(e)
+(
+    e = ms_VGet(w, ms_vE);
+    (w < MS_NVM) ? (ms_Bypass(w, e, 0); ms_lm[w] = 0;); // (its state kept now : ms_Release stops the sound)
+    ms_VSet(w, ms_vMode, 0);
+    (ms_ownp[w] > 0) ? ms_Release(w);
+    (w >= SB_V0) ? sb_down[w - SB_V0] = 0;
+);
+function prv_ModOn(v, p) local(w, e, was)
+(
+    w = 0;
+    loop(MS_NV,
+        ((w !== v) && ms_VGet(w, ms_vMode) && ((ms_ownp[w] === p) || (ms_S(ms_VGet(w, ms_vE), ms_sProj) === p))) ? prv_ModOff(w);
+        w += 1;
+    );
+    e = ms_VGet(v, ms_vE); was = ms_VGet(v, ms_vMode);
+    ms_VSet(v, ms_vMode, 1); ms_alK[v] = 0;
+    (v < MS_NVM) ? (
+        // back in Play : ms_Bypass (ms_Frame) takes its sound again where it was left ; not sounding : started now (ms_OnOff,
+        // from the start of its path)
+        (was ? ((ms_st[v] !== 1) && (ms_st[v] !== 2)) : !ms_bpS[v]) ? (
+            !was ? (ms_bpM[v] = 0; ms_lm[v] = 1;);
+            ms_OnOff(v, e, 1);
+        );
+    ) : (
+        !sb_down[v - SB_V0] ? sb_OnOff(v, e, 1);
+    );
+);
+function prv_SrcName(v, str)
+(
+    (v === SP_MONO) ? strcpy(str, "Mono") : sprintf(str, "Source %d", v);
+);
+function prv_ModMenu(p) local(k, n, w, e, v, st, m, ok)
+(
+    // the modes (1 ... 7)
+    strcpy(#prv_mnu, ""); k = 0; v = max(0, prv_Get(p, prx_savopmod, sldopmod) - 1);
+    loop(7,
+        sx_Nth(prv_ModeMenu, k, #prv_it);
+        (k > 0) ? strcat(#prv_mnu, "|");
+        (k === v) ? strcat(#prv_mnu, "!");
+        strcat(#prv_mnu, #prv_it);
+        k += 1;
+    );
+    strcat(#prv_mnu, "||>Modules of the projector");
+    // the views aiming at p (8 ...)
+    n = 0; w = 0;
+    loop(MS_NV,
+        e = ms_VGet(w, ms_vE);
+        (ms_S(e, ms_sProj) === p) ? (
+            ms_VName(w, #prv_t3);
+            sprintf(#prv_t2, "|%s%s  (%s%s)", ms_VGet(w, ms_vMode) ? "!" : "", #prv_t3, ms_VGet(w, ms_vMode) ? "Play" : "Edit",
+                (ms_ownp[w] === p) ? ", drives it" : "");
+            strcat(#prv_mnu, #prv_t2); prv_mmap[n] = w + 1; n += 1;
+        );
+        w += 1;
+    );
+    (n === 0) ? (strcat(#prv_mnu, "|#No MetaSurface or Sound Brush aims at this projector"); prv_mmap[n] = 0; n += 1;);
+    strcat(#prv_mnu, "|");
+    // its source, its animation (the last item of the sub-menu)
+    v = 0|serialBlock[Pr7_PrjSpace + p - 1];
+    (v > 0) ? (prv_SrcName(v, #prv_t3); sprintf(#prv_t2, "|!Space : %s", #prv_t3);) :
+    (prv_spMem[p] > 0) ? (prv_SrcName(prv_spMem[p], #prv_t3); sprintf(#prv_t2, "|Space : %s  (off : None)", #prv_t3);) :
+        strcpy(#prv_t2, "|#Space : no source");
+    strcat(#prv_mnu, #prv_t2); prv_mmap[n] = 100; n += 1;
+    ok = (p >= 1) && (p <= SP_NP);
+    st = sp_st + (p - 1) * SP_SS;
+    sprintf(#prv_t2, "|%s%s<Space : animation", (ok && st[sp_fAnim]) ? "!" : "", ok ? "" : "#");
+    strcat(#prv_mnu, #prv_t2); prv_mmap[n] = 101; n += 1;
+    gfx_x = mouse_x; gfx_y = mouse_y;
+    m = gfx_showmenu(#prv_mnu); prv_MenuEnd(m > 0);
+    ((m >= 1) && (m <= 7)) ? prv_Request(prv_rMode, p, m) :
+    ((m > 7) && (m <= 7 + n)) ? (
+        k = prv_mmap[m - 8];
+        ((k >= 1) && (k <= MS_NV)) ? (
+            w = k - 1;
+            ms_VGet(w, ms_vMode) ? prv_ModOff(w) : prv_ModOn(w, p);
+        ) :
+        (k === 100) ? (
+            v = 0|serialBlock[Pr7_PrjSpace + p - 1];
+            (v > 0) ? (prv_spMem[p] = v; serialBlock[Pr7_PrjSpace + p - 1] = 0;) : (
+                v = prv_spMem[p];
+                ((v === SP_MONO) || ((v > 0) && (v < SP_NSRC) && (sp_srcN[v] > 0))) ? serialBlock[Pr7_PrjSpace + p - 1] = v;
+            );
+            prv_dirty = 1; prv_dirtyT = time_precise();
+        ) :
+        ((k === 101) && ok) ? (
+            st[sp_fAnim] = !st[sp_fAnim]; sp_stSeq[p - 1] += 1;
+            prv_dirty = 1; prv_dirtyT = time_precise();
+        );
+        ui_GFXdoNow |= 4;
+    );
+);
+
 // Each run of @gfx (2026-11-20) : the project marked as changed for REAPER (an undo point : sliderchange(-1), as ui-lib
 // does) once the requests posted stopped for 1 s (a drag : one mark ; until then the native sliders did it) ; after
 // the read of an older project (prv_glOld, gl_Serialize), the generic sliders set to 0 (REAPER gave them the values of
 // the old native sliders 1 ... 23 : gsl_Zero)
-function gl_Gfx()
+function gl_Gfx() local(p)
 (
+    // (2026-12-11) the menu of the cell Mode of a projector (asked by prv_Cell1)
+    (prv_mmP > 0) ? (p = prv_mmP; prv_mmP = 0; prv_ModMenu(p););
     prv_glOld ? (
         prv_glOld = 0;
         gsl_Zero();

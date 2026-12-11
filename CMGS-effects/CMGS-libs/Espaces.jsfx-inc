@@ -956,6 +956,8 @@ hyp_len = make_array(akousmax);
 hyp_f = make_array(akousmax);
 SP_NSRC = 256;  // the sources 1 ... 255
 SP_MAXP = 128;  // their points 1 ... 128
+SP_MONO = SP_NSRC; // (2026-12-10, the user) the source "Mono" of every projector : one point, all its channels on it ;
+                   // always there, outside the table (no definition ; "space Mono" in a preset)
 sp_srcN = make_array(SP_NSRC);
 sp_srcP = make_array(SP_NSRC * SP_MAXP * 3);
 sp_defSeq = 0;
@@ -1378,11 +1380,14 @@ prx_iochg = prjidx; prjidx+=1;
 prx_blout = prjidx; prjidx+=1;
 // the spatial projectors (2026-11-11, see Espaces-Spatial) : the source (a preset : "space n" ; the truth :
 // serialBlock[Pr7_PrjSpace + p - 1], cf_IOBlock copies it here) ; -- work, set by sp_Block for @sample : the buffer of
-// the points (0 : not spatial), their count, 1 / sqrt(count) (the blur)
+// the points (0 : not spatial), their count, 1 / sqrt(count) (the blur) ; (2026-12-10) the last channel that goes to its
+// own point (the channels beyond go to the slot prx_spl : the count of the points ; the source Mono : 0, all the
+// channels into the point 1)
 prx_space = prjidx; prjidx+=1;
 prx_spv = prjidx; prjidx+=1;
 prx_spn = prjidx; prjidx+=1;
 prx_spq = prjidx; prjidx+=1;
+prx_spl = prjidx; prjidx+=1;
 // the Hyper Slider (2026-11-11) : its mode (serialBlock[Pr7_HypMode + p - 1], copied by cf_IOBlock), the configuration
 // chosen in the cell Config when it is in no group (0 : that of the scene / group / item ; see rebuildhypconf)
 prx_hypmode = prjidx; prjidx+=1;
@@ -1884,6 +1889,7 @@ kxw_source = mSL_symbol("source"); // the sources of the spatial projectors (Esp
 kxw_use = mSL_symbol("use");           // (2026-12-01) "hppos use "name" ;" : the named layout of the speakers in use
 kxw_speakers = mSL_symbol("speakers"); // (2026-12-01) "source n : speakers [first [last]] ;" : an image of the speakers
 kxw_space = mSL_symbol("space");   // the source of a projector preset
+kxw_MonoU = mSL_symbol("Mono"); kxw_MonoL = mSL_symbol("mono"); // (2026-12-10) "space Mono" : the source Mono (SP_MONO)
 kxw_trajectory = mSL_symbol("trajectory"); // the library of trajectories of the spatial projectors (Espaces-Spatial)
 kxw_closed = mSL_symbol("closed");
 kxw_open = mSL_symbol("open");
@@ -3275,6 +3281,7 @@ fm_Init();
         Edit            Edit A ... D : the editors that have points (ed_XpLines)
         Trajectories    trajectory n : the library (tr_XpLines)
         Curves          Curve ... : the curves, then the exact values of the sampled ones (crv_XpCurve, crv_XpSamples)
+        Spaces          Space n : the spatial projectors (those with a source), their views Space A ... D (esp_XpSpace)
         MetaSurfaces    MetaSurface n : those used (a configuration, or a name : as ms_ExportK)
         Sound Brushes   SoundBrush n : those used (a setting changed, or a name)
         Metas           Meta "name" ... End : the meta-algorithms (ma_XpMark, ma_XpBody)
@@ -3292,6 +3299,61 @@ function esp_XpMsUsed(i, sb) local(b)
     b = ms_E(i);
     (sb ? b[ms_eUsed] : (ms_N(i) > 0)) || (strlen(ms_Name(i, #esp_xe)) > 0);
 );
+// (2026-12-10, the user) The block Space of the projector p (0 ...), as read by spt_Tb (Espaces-Set-Table) ; fst : the
+// first one, with the size of the room (all the views)
+function esp_Deg(dst, a) ( ed_Fmt(dst, floor(a * 180 / $pi * 10000 + 0.5) / 10000); );
+function esp_XpPlace(q0, x, y, z, s, rx, ry, rz)
+(
+    sprintf(#esp_xp, "place %s %s %s %s %s %s %s", ed_Fmt(#esp_f1, x), ed_Fmt(#esp_f2, y), ed_Fmt(#esp_f3, z), ed_Fmt(#esp_f4, s),
+        esp_Deg(#esp_f5, rx), esp_Deg(#esp_f6, ry), esp_Deg(#esp_f7, rz));
+    #esp_xp;
+);
+function esp_XpSpace(p, fst) local(st, s, t, q, k, n)
+(
+    st = sp_st + p * SP_SS; s = 0|serialBlock[Pr7_PrjSpace + p];
+    (s === SP_MONO) ? strcpy(#esp_f4, "Mono") : (s > 0) ? sprintf(#esp_f4, "%d", s) : strcpy(#esp_f4, "None");
+    sprintf(#esp_xl, "Space %d  mode %s  attached %s  at %s %s %s  space %s", p + 1,
+        (st[sp_fOpM] === 2) ? "Move" : (st[sp_fOpM] === 1) ? "Direct" : "Trajectory", st[sp_fAtt] ? "On" : "Off",
+        ed_Fmt(#esp_f1, st[sp_fMvX]), ed_Fmt(#esp_f2, st[sp_fMvY]), ed_Fmt(#esp_f3, st[sp_fMvZ]), #esp_f4);
+    xpt_Line(#esp_xl);
+    sx_Nth(SP_LawNames, max(0, min(2, st[sp_fLaw])), #esp_f1);
+    sprintf(#esp_xl, "    law %s  reach %s  level %s  rolloff %s", #esp_f1, ed_Fmt(#esp_f2, st[sp_fReach]),
+        ed_Fmt(#esp_f3, max(-120, st[sp_fLevel])), ed_Fmt(#esp_f4, st[sp_fRoff]));
+    xpt_Line(#esp_xl);
+    t = 0;
+    loop(SP_NT,
+        q = sp_TpQ(p, t); k = st[sp_TrF(t)];
+        sprintf(#esp_xl, "    %c %s", 'A' + t, ms_XpKind(#esp_f8, k));
+        !sp_TpIsId(q) ? (
+            strcat(#esp_xl, "  ");
+            strcat(#esp_xl, esp_XpPlace(q, q[sp_tpX], q[sp_tpY], q[sp_tpZ], q[sp_tpS], q[sp_tpRx], q[sp_tpRy], q[sp_tpRz]));
+        );
+        xpt_Line(#esp_xl);
+        t += 1;
+    );
+    n = max(2, min(SP_NT + 1, st[sp_fTrN]));
+    sx_Nth("AB|ABC|ABCD|ABCDE|ABCDEF|ABCDEFG|ABCDEFGH|AA", n - 2, #esp_f1);
+    sprintf(#esp_xl, "    chain %s  mix %s  radius %s  glide %s %s", #esp_f1, ed_Fmt(#esp_f2, st[sp_fMix]), ed_Fmt(#esp_f3, st[sp_fRad]),
+        ed_Fmt(#esp_f4, max(1, min(300, st[sp_fGlide]))), st[sp_fGMode] ? "On" : "Off");
+    xpt_Line(#esp_xl);
+    k = st[sp_fCurve];
+    ((k >= CRV_DYN) && (k < CRV_DYN + CRV_MX)) ? ms_XpCrv(#esp_f3, k - CRV_DYN) : sx_Nth(#mst_Ease, max(0, min(9, k)), #esp_f3);
+    sprintf(#esp_xl, "    anim %s  speed %s  pace %s  dyn %s %s", st[sp_fAnim] ? "On" : "Off", ed_Fmt(#esp_f1, st[sp_fSpeed]),
+        st[sp_fSpdM] ? "Points" : "Path", #esp_f3,
+        (st[sp_fMode] === 1) ? "Out" : (st[sp_fMode] === 2) ? "InOut" : (st[sp_fMode] === 3) ? "OutIn" : "In");
+    xpt_Line(#esp_xl);
+    sprintf(#esp_xl, "    frame %s  spread %s  size %s  yaw %s  pitch %s  roll %s", st[sp_fFrame] ? "Trajectory" : "Absolute",
+        ed_Fmt(#esp_f1, st[sp_fSpread]), ed_Fmt(#esp_f2, st[sp_fGsc]), esp_Deg(#esp_f3, st[sp_fYaw]), esp_Deg(#esp_f4, st[sp_fPitch]),
+        esp_Deg(#esp_f5, st[sp_fRoll]));
+    xpt_Line(#esp_xl);
+    sprintf(#esp_xl, "    path %s  limit %s", esp_XpPlace(0, st[sp_fTtx], st[sp_fTty], st[sp_fTtz], st[sp_fTsc], st[sp_fTrx], st[sp_fTry],
+        st[sp_fTrz]), st[sp_fClamp] ? "On" : "Off");
+    fst ? ( sprintf(#esp_f1, "  roomsize %s", ed_Fmt(#esp_f2, s3d_roomR)); strcat(#esp_xl, #esp_f1); );
+    xpt_Line(#esp_xl);
+    xpt_Line("End");
+);
+// the projector p (0 ...) is exported : it has a source
+function esp_XpSpHas(p) ( (0|serialBlock[Pr7_PrjSpace + p]) > 0; );
 function scr_HostHas(tag) local(i, r, q)
 (
     r = 0;
@@ -3305,6 +3367,7 @@ function scr_HostHas(tag) local(i, r, q)
     (tag === 'msf') ? ( i = 0; loop(MS_NLIB, esp_XpMsUsed(i, 0) ? (r = 1); i += 1;); ) :
     (tag === 'sbr') ? ( i = MS_NLIB; loop(MS_NLIB, esp_XpMsUsed(i, 1) ? (r = 1); i += 1;); ) :
     (tag === 'mta') ? ( i = 0; loop(MA_N, ma_Def(i) ? (r = 1); i += 1;); ) :
+    (tag === 'spc') ? ( i = 0; loop(SP_NP, esp_XpSpHas(i) ? (r = 1); i += 1;); ) :
     (tag === 'bgc') ? (r = cg_bgSet);
     r;
 );
@@ -3348,6 +3411,11 @@ function scr_HostPart(tag, kind) local(i, q)
             i += 1;
         );
     ) :
+    (tag === 'spc') ? (
+        xpt_Line("settings(data(");
+        q = 1; i = 0; loop(SP_NP, esp_XpSpHas(i) ? ( esp_XpSpace(i, q); q = 0; ); i += 1;);
+        xpt_Line("));");
+    ) :
     (tag === 'rvb') ? ( esp_xBody = 1; i = 0; loop(RVB_N, rvb_XText(i); i += 1;); esp_xBody = 0; ) :
     (tag === 'lsn') ? ( esp_xBody = 1; i = 0; loop(LSN_N, lsn_XText(i); i += 1;); esp_xBody = 0; ) :
     (tag === 'bgc') ? ( sprintf(#esp_xl, "settings(data( bgcolor 0x%06X 0x%06X ; ));", cg_bg1, cg_bg2); xpt_Line(#esp_xl); );
@@ -3370,6 +3438,7 @@ scr_PartAdd('prp', "Presets", "Diffusion", i__a);
 scr_PartAdd('edt', "Edit", "Shapes", i__p);
 scr_PartAdd('trj', "Trajectories", "Shapes", i__p);
 scr_PartAdd('crv', "Curves", "Shapes", i__p);
+scr_PartAdd('spc', "Spaces", "Shapes", i__p); // (2026-12-10 : the spatial projectors, their views Space A ... D)
 scr_PartAdd('msf', "MetaSurfaces", "Meta", i__p);
 scr_PartAdd('sbr', "Sound Brushes", "Meta", i__p);
 scr_PartAdd('mta', "Metas", "Meta", i__p);
@@ -3500,7 +3569,7 @@ local (cq, cx, flu, flk, kuz, zplm)
 
 // keepBlockInfos : see mSL_Panes.jsfx-inc
 gui_show_syslog = gui_show_memory = 1;
-SysLogBox[5] = 6;
+SysLogBox[5] = 1; // (2026-12-11 : 1, as the menu said ; until then 6)
 SysLogBox[6] = 0;
 mSL_log(SysLogBox, "*** Espaces initialized ***");
 
@@ -5850,7 +5919,7 @@ while ((ppro = dlist[0]) > 0) (
         (
             s__pld = proutdiffs;
             lvol = ppro[prx_prvol] * ppro[prx_vcur];
-            ((s__dst = ppro[prx_spv]) > 0) ? (s__lim = ppro[prx_spn]) : (s__dst = outputs; s__lim = 127;);
+            ((s__dst = ppro[prx_spv]) > 0) ? (s__lim = ppro[prx_spl]) : (s__dst = outputs; s__lim = 127;); // (2026-12-10 : Mono, 0)
             // (2026-12-01 : no wet part, rather than no blur : the blur may be modulated, see Espaces-ModInputs)
             !(ppro[prx_blurwet] > 0) ? (
                 zzwkv = 0;
@@ -5873,7 +5942,7 @@ while ((ppro = dlist[0]) > 0) (
                 (s__dst !== outputs) ? (
                     s__wkw = ppro[prx_blurwet] * ppro[prx_spq] * ttsp;
                     s__uch = 0;
-                    loop(s__lim, s__dst[s__uch] += s__wkw; s__uch += 1;);
+                    loop(ppro[prx_spn], s__dst[s__uch] += s__wkw; s__uch += 1;);
                 ) :
                 ((s__blo = ppro[prx_blout]) > 0) ? (
                     s__wkw = ppro[prx_blurwet] * s__blo[1] * ttsp;
@@ -6653,6 +6722,8 @@ local (h1, h3, disps, mini, avail, uix_jneed, uix_jmini, ptr, nc, as, fl, flg, z
             ui_align(0,0);
             as = box[2]; // array size
             fl = box[1]; // first line
+            // (2026-12-11) the tick of the menu on the columns really used (box[5] : its default, the project, mSL ; it said 1 column)
+            (uix_jlog_tick !== box[5]) ? (uix_jlog_tick = box[5]; ui_menu_tick(menu_uix_jlog, max(1, min(8, box[5]|0)), -1););
             xx = control_jmenu(menu_uix_jlog);
             (xx > 0) ? (
                 (xx === 1) ? (
