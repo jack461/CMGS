@@ -1,0 +1,352 @@
+/*
+    mSL_ui_Matrix.jsfx-inc  (2026-12-12, the user : the clickable matrix and its command line, a widget of its own ;
+    taken out of mSL_UserModules, where the element diffusion uses it)
+
+    A matrix of weights, N inputs (its rows) x M outputs (its columns), and the line that describes it :
+        "1 > 1 ; 2 > 2, 3 0.5"      each input, its outputs, their weights (1 by default, 0 ... 1000), separated by ";"
+                                    (an empty one ignored ; "conf ... :" before it ignored ; the same output twice : the
+                                    sum) ; valid when it gives one output at least, every number within the channels
+    The widget knows neither what the matrix drives nor where it is kept : its owner gives it the matrix to show and the
+    text to show, and receives events ; it applies them as it likes (Espaces : a configuration given to a projector).
+
+    The matrices : MXW_MAX x MXW_MAX words, mx[(s - 1) * MXW_MAX + d - 1] the weight of the input s on the output d.
+
+        mxw_Parse(s, ni, no, mx)        the text s into mx ; 1 valid, 0 otherwise
+        mxw_Text(mx, s)                 the text of mx into s (the weights 1 not written ; an empty matrix : "")
+        mxw_Cell(w, no)                 the size of a cell (ui units) for no outputs in the width w
+        mxw_Line(key, show, ni, no, mx) the line, in the current rect ; key : the number of the widget (> 0, unique among
+                                        those shown) ; show : its text when it is not being edited ; returns the events
+                                        MXW_CLICK (it was clicked) | MXW_EDIT (its text changed : #mxw_txt ; mxw_ok, 1
+                                        when it is a valid diffusion of ni inputs on no outputs, then in mx) ; a clic
+                                        edits it in place (one line at a time : mxw_foc), Enter or a clic elsewhere leaves
+                                        it, Esc gives back the text it had when clicked (MXW_EDIT), Cmd+V pastes ; red
+                                        while mxw_bad (set to !mxw_ok at each change ; the owner may set it, 2 : not kept)
+        mxw_MatrixHit(cs, ni, no)       before the matrix is drawn, in its rect : 1 on a left clic in a cell, mxw_ci
+                                        (the input, from 0), mxw_cj (the output, from 0) ; 0 otherwise (the owner applies
+                                        it, then draws : the matrix seen as it is)
+        mxw_Matrix(cs, mx, ni, no)      the matrix in the current rect (cs : the size of a cell, ui units) : the numbers
+                                        of the inputs on the left, of the outputs on top, the cells with a weight tinted,
+                                        the weight written when it fits
+        mxw_Toggle(mx, i, j)            the cell i, j : 1 if empty, else emptied (the convention of the user modules)
+        mxw_PasteAsk(key, replace)      the clipboard asked (CMGS-auxiliary.eel, mSL_Console : mcon_PasteOther) for the
+                                        line key : inserted at its cursor (it is being edited), or replace = 1 : it
+                                        replaces its text, edited ; MXW_EDIT at its next draw
+        mxw_Frame()                     at each run of @gfx, before the lines are drawn : the paste answered ; the focus
+                                        dropped when its line was not drawn (a module removed, the window closed)
+        mxw_Drop(key)                   the line key left, if it is edited (0 : any)
+
+    Include : after mSL_Console part 2 (mcon_PasteOther, mcon_PastePoll), ui-lib and ui-lib-JJ-GUI ; in @init (scalars
+    and strings only, no memory).
+*/
+
+MXW_MAX = 128;                  // the inputs and the outputs, at most
+MXW_CLICK = 1; MXW_EDIT = 2;    // the events of mxw_Line
+mxw_foc = 0;                    // the key of the line being edited (0 : none)
+mxw_cur = mxw_off = 0;          // its cursor, its first character shown
+mxw_bad = 0; mxw_ok = 0;        // red ; the last text changed : a valid diffusion
+mxw_seen = 0;                   // (the line being edited was drawn since the last mxw_Frame)
+mxw_pst = 0; mxw_prep = 0;      // a paste asked : its key, 1 : it replaces the text
+mxw_pgot = 0;                   // the text pasted is in #mxw_clip, for the line mxw_pst
+mxw_ci = mxw_cj = -1;           // the cell clicked (mxw_Matrix)
+mxw_pi = mxw_pn = 0; mxw_tv = 0;
+strcpy(#mxw_txt, ""); strcpy(#mxw_save, ""); strcpy(#mxw_clip, "");
+
+// the next token of the text s from mxw_pi (mxw_pn : its length) : 0 the end, 1 a number (mxw_tv), '>', ',', ';', ':' ;
+// -1 anything else
+function mxw_Tok(s) local(c, v, f, d)
+(
+    while ((mxw_pi < mxw_pn) && (str_getchar(s, mxw_pi, 'cu') <= 32)) (mxw_pi += 1);
+    (mxw_pi >= mxw_pn) ? 0 : (
+        c = str_getchar(s, mxw_pi, 'cu');
+        (((c >= '0') && (c <= '9')) || (c === '.')) ? (
+            v = 0; f = 0; d = 0.1;
+            while ((mxw_pi < mxw_pn) && ((((c = str_getchar(s, mxw_pi, 'cu')) >= '0') && (c <= '9')) || ((c === '.') && !f))) (
+                (c === '.') ? (f = 1) : f ? ( v += (c - '0') * d; d *= 0.1; ) : ( v = v * 10 + c - '0'; );
+                mxw_pi += 1;
+            );
+            mxw_tv = v;
+            1;
+        ) : (
+            mxw_pi += 1;
+            ((c === '>') || (c === ',') || (c === ';') || (c === ':')) ? c : -1;
+        );
+    );
+);
+
+// the text s : for each input, its outputs and their weights, into mx ; the inputs 1 ... ni, the outputs 1 ... no ; 1 if
+// valid (one output at least), 0 otherwise
+function mxw_Parse(s, ni, no, mx) local(t, st, src, dst, w, n, ok, c)
+(
+    memset(mx, 0, MXW_MAX * MXW_MAX);
+    mxw_pn = strlen(s); mxw_pi = 0; ok = 1; n = 0;
+    while ((mxw_pi < mxw_pn) && (str_getchar(s, mxw_pi, 'cu') <= 32)) (mxw_pi += 1);
+    c = (mxw_pi < mxw_pn) ? str_getchar(s, mxw_pi, 'cu') : 0;
+    ((c === 'c') || (c === 'C')) ? (
+        while ((mxw_pi < mxw_pn) && (str_getchar(s, mxw_pi, 'cu') !== ':')) (mxw_pi += 1);
+        ok = (mxw_pi < mxw_pn); mxw_pi += 1;
+    );
+    st = 0;
+    while (ok && (st >= 0)) (
+        t = mxw_Tok(s);
+        (st === 0) ? (
+            (t === 0) ? (st = -1) : (t === ';') ? (st = 0) :
+            ((t === 1) && (mxw_tv === floor(mxw_tv)) && (mxw_tv >= 1) && (mxw_tv <= ni)) ? ( src = mxw_tv; st = 1; ) : (ok = 0);
+        ) :
+        (st === 1) ? ( (t === '>') ? (st = 2) : (ok = 0); ) :
+        (st === 2) ? (
+            ((t === 1) && (mxw_tv === floor(mxw_tv)) && (mxw_tv >= 1) && (mxw_tv <= no)) ? ( dst = mxw_tv; w = 1; st = 3; ) : (ok = 0);
+        ) : (
+            // (3 : after an output, 4 : after its weight)
+            ((st === 3) && (t === 1)) ? ( (mxw_tv <= 1000) ? ( w = mxw_tv; st = 4; ) : (ok = 0); ) :
+            ((t === ',') || (t === ';') || (t === 0)) ? (
+                mx[(src - 1) * MXW_MAX + dst - 1] += w; n += 1;
+                st = (t === ',') ? 2 : (t === ';') ? 0 : -1;
+            ) : (ok = 0);
+        );
+    );
+    ok && (n > 0);
+);
+
+// the text of the matrix mx into s : "1 > 1 ; 2 > 2, 3 0.5" (the weights 1 not written)
+function mxw_Text(mx, s) local(i, j, p, k)
+(
+    strcpy(s, "");
+    i = 0;
+    loop(MXW_MAX,
+        p = mx + i * MXW_MAX; k = 0; j = 0;
+        loop(MXW_MAX,
+            (p[j] > 0) ? (
+                (k === 0) ? ( (strlen(s) > 0) ? strcat(s, " ; "); sprintf(#mxw_t, "%d > ", i + 1); strcat(s, #mxw_t); ) :
+                    strcat(s, ", ");
+                (p[j] === 1) ? sprintf(#mxw_t, "%d", j + 1) : sprintf(#mxw_t, "%d %g", j + 1, p[j]);
+                strcat(s, #mxw_t);
+                k += 1;
+            );
+            j += 1;
+        );
+        i += 1;
+    );
+    s;
+);
+
+// the cell i, j of mx : 1 if it was empty, else emptied
+function mxw_Toggle(mx, i, j) local(q)
+(
+    ((i >= 0) && (i < MXW_MAX) && (j >= 0) && (j < MXW_MAX)) ? ( q = mx + i * MXW_MAX + j; q[0] = (q[0] > 0) ? 0 : 1; );
+);
+
+// the size of a cell of the matrix (ui units) for no outputs in the width w (and the column of the numbers)
+function mxw_Cell(w, no) ( max(4, min(24, floor(w / (max(1, no) + 1)))); );
+// (2026-12-12) the size of a cell filling the rect w x h (ui units ; the column and the row of the numbers too) : the
+// matrix given more room (a module made higher) has larger cells, no bound but the rect
+function mxw_CellFit(w, h, ni, no) ( max(4, floor(min(w / (max(1, no) + 1), h / (max(1, ni) + 1)))); );
+
+// the line key left, if it is being edited (key 0 : any)
+function mxw_Drop(key) ( (mxw_foc && ((key === 0) || (mxw_foc === key))) ? ( mxw_foc = 0; GM_ktext = 0; ); );
+
+// the clipboard asked for the line key (replace : 1, its text replaced)
+function mxw_PasteAsk(key, replace)
+(
+    (mxw_pst === 0) ? ( mxw_pst = key; mxw_prep = replace; mxw_pgot = 0; mcon_PasteOther(); );
+);
+
+// At each run of @gfx, before the lines : the answer of the paste (the line feeds, the tabs, several spaces : one space ;
+// kept in #mxw_clip until the line mxw_pst is drawn) ; the focus of a line no more drawn dropped
+function mxw_Frame() local(n, i, c, sp)
+(
+    (mxw_pst && !mxw_pgot) ? (
+        mcon_PastePoll();
+        mcon_pgot ? (
+            mcon_pgot = 0; mcon_ptgt = 0;
+            strcpy(#mxw_clip, ""); n = strlen(#mcon_clip); i = 0; sp = 0;
+            loop(n,
+                c = str_getchar(#mcon_clip, i, 'cu');
+                (c <= 32) ? (sp = 1) : (
+                    (sp && (strlen(#mxw_clip) > 0)) ? strcat(#mxw_clip, " ");
+                    sp = 0;
+                    str_setchar(#mxw_clip, -0.25, c, 'cu');
+                );
+                i += 1;
+            );
+            mxw_pgot = 1;
+            ui_GFXdoNow |= 4;
+        ) :
+        (mcon_pq <= 0) ? ( mxw_pst = 0; mcon_ptgt = 0; );
+    );
+    (mxw_foc && !mxw_seen) ? mxw_Drop(0);
+    mxw_seen = 0;
+);
+
+// a key c typed in the line being edited ; 1 when its text changed
+function mxw_Key(c) local(n, chg)
+(
+    n = strlen(#mxw_txt); chg = 0;
+    ((c >= 32) && (c < 127)) ? (
+        (n < 4000) ? (
+            strcpy_substr(#mxw_w, #mxw_txt, 0, mxw_cur);
+            sprintf(#mxw_w2, "%c", c); strcat(#mxw_w, #mxw_w2);
+            strcpy_from(#mxw_w2, #mxw_txt, mxw_cur); strcat(#mxw_w, #mxw_w2);
+            strcpy(#mxw_txt, #mxw_w);
+            mxw_cur += 1; chg = 1;
+        );
+    ) :
+    (c === 8) ? (
+        (mxw_cur > 0) ? (
+            strcpy_substr(#mxw_w, #mxw_txt, 0, mxw_cur - 1);
+            strcpy_from(#mxw_w2, #mxw_txt, mxw_cur); strcat(#mxw_w, #mxw_w2);
+            strcpy(#mxw_txt, #mxw_w);
+            mxw_cur -= 1; chg = 1;
+        );
+    ) :
+    (c === 'del') ? (
+        (mxw_cur < n) ? (
+            strcpy_substr(#mxw_w, #mxw_txt, 0, mxw_cur);
+            strcpy_from(#mxw_w2, #mxw_txt, mxw_cur + 1); strcat(#mxw_w, #mxw_w2);
+            strcpy(#mxw_txt, #mxw_w);
+            chg = 1;
+        );
+    ) :
+    (c === 'left') ? (mxw_cur = max(0, mxw_cur - 1)) :
+    (c === 'rght') ? (mxw_cur = min(n, mxw_cur + 1)) :
+    (c === 'home') ? (mxw_cur = 0) :
+    (c === 'end') ? (mxw_cur = n) :
+    (c === 13) ? mxw_Drop(0) :
+    (c === 27) ? ( strcpy(#mxw_txt, #mxw_save); chg = 1; mxw_Drop(0); ) :
+    (c === 22) ? mxw_PasteAsk(mxw_foc, 0);
+    chg;
+);
+
+// The line of the widget key in the current rect (show : its text when it is not edited) ; MXW_CLICK | MXW_EDIT
+function mxw_Line(key, show, ni, no, mx) local(foc, n, c, t, rgb, xr, yb, ev)
+(
+    ev = 0;
+    foc = (mxw_foc === key);
+    ui_push();
+        control_background_inset(0);
+        rgb = (uix_drawconfig_current[0] << 16) | (uix_drawconfig_current[1] << 8) | uix_drawconfig_current[2];
+        ui_align(0, 0.5);
+        // a paste for it : at the cursor, or in place of its text
+        (mxw_pgot && (mxw_pst === key)) ? (
+            (foc && !mxw_prep) ? (
+                strcpy_substr(#mxw_w, #mxw_txt, 0, mxw_cur); strcat(#mxw_w, #mxw_clip);
+                strcpy_from(#mxw_w2, #mxw_txt, mxw_cur); strcat(#mxw_w, #mxw_w2);
+                strcpy(#mxw_txt, #mxw_w);
+                mxw_cur += strlen(#mxw_clip);
+            ) : (
+                strcpy(#mxw_save, show); strcpy(#mxw_txt, #mxw_clip);
+                mxw_cur = strlen(#mxw_txt); mxw_off = 0;
+                mxw_foc = key; foc = 1;
+            );
+            mxw_pgot = 0; mxw_pst = 0;
+            ev |= MXW_EDIT;
+        );
+        ui_mouse_down(1) ? (
+            ev |= MXW_CLICK;
+            !foc ? (
+                strcpy(#mxw_txt, show); strcpy(#mxw_save, show);
+                mxw_bad = 0; mxw_off = 0; mxw_foc = key; foc = 1;
+            );
+            strcpy_from(#mxw_w, #mxw_txt, mxw_off);
+            mxw_cur = min(strlen(#mxw_txt), mxw_off + uix_control_closest_substring_width(#mxw_w, ui_mouse_x() - ui_padding_x()));
+            uix_control_cursortimeoffset = time_precise();
+        );
+        (foc && ui_mouse_down_outside(1)) ? ( mxw_Drop(key); foc = 0; );
+        foc ? (
+            mxw_seen = 1;
+            GM_ktext = 2; // (the keys : for this frame and the next one ; see GM_key_frame)
+            c = uix_latestchar;
+            (c > 0) ? (
+                uix_latestchar = 0; // (one key per frame, as GM_key_take)
+                mxw_Key(c) ? (ev |= MXW_EDIT);
+                uix_control_cursortimeoffset = time_precise();
+            );
+            ui_GFXdoNow |= 4; // (the cursor blinks)
+        );
+        (ev & MXW_EDIT) ? ( mxw_ok = mxw_Parse(#mxw_txt, ni, no, mx); mxw_bad = !mxw_ok; );
+        foc = (mxw_foc === key);
+        ui_push();
+            ui_pad(-1, 0);
+            ui_font_refresh();
+            xr = ui_left_retina() + ui_width_retina(); yb = ui_top_retina() + ui_height_retina();
+            gfx_x = ui_left_retina(); gfx_y = ui_top_retina() + floor((ui_height_retina() - gfx_texth) / 2);
+            foc ? (
+                n = strlen(#mxw_txt); mxw_cur = max(0, min(n, mxw_cur));
+                mxw_off = max(0, min(mxw_off, mxw_cur));
+                strcpy_substr(#mxw_w, #mxw_txt, mxw_off, mxw_cur - mxw_off);
+                while ((mxw_off < mxw_cur) && (ui_text_width(#mxw_w) > ui_width() - 4)) (
+                    mxw_off += 1;
+                    strcpy_substr(#mxw_w, #mxw_txt, mxw_off, mxw_cur - mxw_off);
+                );
+                ui_pcolor((mxw_bad !== 0) ? Col_Error : rgb, 1);
+                gfx_drawstr(#mxw_w, 0, xr, yb);
+                t = time_precise() - uix_control_cursortimeoffset;
+                ((t - floor(t)) < 0.5) ? gfx_line(gfx_x, gfx_y, gfx_x, gfx_y + gfx_texth);
+                strcpy_from(#mxw_w, #mxw_txt, mxw_cur);
+                gfx_drawstr(#mxw_w, 0, xr, yb);
+            ) : (
+                ui_pcolor(rgb, 1);
+                gfx_drawstr(show, 0, xr, yb);
+            );
+        ui_pop();
+        control_finish_inset();
+    ui_pop();
+    ev;
+);
+
+// the number s centred in the cell at x, y (c pixels), when it fits
+function mxw_Nb(s, x, y, c) local(w, h)
+(
+    gfx_measurestr(s, w, h);
+    (w <= c - 2) ? ( gfx_x = x + floor((c - w) / 2); gfx_y = y + floor((c - h) / 2); gfx_drawstr(s); );
+);
+
+// a left clic in a cell of the matrix of the current rect (cs : the size of a cell, ui units ; ni inputs, no outputs) :
+// 1, mxw_ci, mxw_cj (from 0) ; 0 otherwise (the numbers of the inputs and of the outputs : no cell)
+function mxw_MatrixHit(cs, ni, no) local(rs, c, i, j, r)
+(
+    r = 0;
+    rs = uix_drawconfig_current[9]; c = max(2, floor(cs * rs));
+    ui_mouse_down(1) ? (
+        i = floor(ui_mouse_y() * rs / c) - 1; j = floor(ui_mouse_x() * rs / c) - 1;
+        ((i >= 0) && (i < ni) && (j >= 0) && (j < no)) ? ( mxw_ci = i; mxw_cj = j; r = 1; );
+    );
+    r;
+);
+
+// The matrix mx in the current rect : the inputs 1 ... ni (the rows), the outputs 1 ... no (the columns) ; cs : the size
+// of a cell (ui units)
+function mxw_Matrix(cs, mx, ni, no) local(rs, c, x0, y0, i, j, v, tc, ac, x1, y1)
+(
+    rs = uix_drawconfig_current[9]; c = max(2, floor(cs * rs));
+    x0 = ui_left_retina(); y0 = ui_top_retina();
+    x1 = x0 + (no + 1) * c; y1 = y0 + (ni + 1) * c;
+    tc = (ui_jcolor_text >= 0) ? ui_jcolor_text : 0xD0D0D0; ac = uix_theme_accent();
+    ui_font_refresh();
+    // the cells with a weight : tinted
+    ui_pcolor(ac, 0.35);
+    i = 0;
+    loop(ni,
+        j = 0;
+        loop(no, (mx[i * MXW_MAX + j] > 0) ? gfx_rect(x0 + (j + 1) * c + 1, y0 + (i + 1) * c + 1, c - 1, c - 1); j += 1;);
+        i += 1;
+    );
+    // the grid
+    ui_pcolor(tc, 0.2);
+    i = 0; loop(ni + 1, gfx_line(x0 + c, y0 + (i + 1) * c, x1, y0 + (i + 1) * c); i += 1;);
+    j = 0; loop(no + 1, gfx_line(x0 + (j + 1) * c, y0 + c, x0 + (j + 1) * c, y1); j += 1;);
+    // the numbers of the inputs and of the outputs
+    ui_pcolor(tc, 0.55);
+    j = 0; loop(no, sprintf(#mxw_t, "%d", j + 1); mxw_Nb(#mxw_t, x0 + (j + 1) * c, y0, c); j += 1;);
+    i = 0; loop(ni, sprintf(#mxw_t, "%d", i + 1); mxw_Nb(#mxw_t, x0, y0 + (i + 1) * c, c); i += 1;);
+    // the weights
+    ui_pcolor(tc, 1);
+    i = 0;
+    loop(ni,
+        j = 0;
+        loop(no,
+            ((v = mx[i * MXW_MAX + j]) > 0) ? ( sprintf(#mxw_t, "%g", v); mxw_Nb(#mxw_t, x0 + (j + 1) * c, y0 + (i + 1) * c, c); );
+            j += 1;
+        );
+        i += 1;
+    );
+);

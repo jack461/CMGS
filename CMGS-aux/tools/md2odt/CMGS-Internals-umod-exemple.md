@@ -87,7 +87,7 @@ avoir sa propre fonction, qui passe alors avant la générique. Un élément d'i
 ```
 // Proj-1.mSL : le script du module "Projecteur 1"
 var M = "Projecteur 1";
-var choix = data("1 > 1 ; 2 > 2",          // Stéréo
+var choix = array("1 > 1 ; 2 > 2",          // Stéréo
                  "1 > 1, 2 ; 2 > 1, 2",    // Mono
                  "1 > 2 ; 2 > 1",          // Croisé
                  "1 > 1 0");               // Silence
@@ -332,3 +332,82 @@ Réalisation : `umd_DiffToggle(b, p, i, j)` (lit les poids par `umd_HostDiffGet`
   fichier de démarrage `CMGS-data/Diffusions/Diffusion-1.mSL` : `prop 9 (Off); pload 1 9;` (les projecteurs 2 à 16 le
   sont déjà ; le projecteur 1 reste le projecteur courant). Un projet sauvé ne relit pas ce fichier : il garde ses états.
   Vérifié par un essai automatique (crochet temporaire, retiré) : le projecteur 1 Off au départ, et encore 3 s après.
+
+### La matrice devient un widget (demande de l'auteur, 12 décembre 2026)
+
+La ligne de commande et la matrice cliquable forment un widget à part, `mSL_ui_Matrix.jsfx-inc` (préfixe `mxw_`), utilisable
+hors des modules utilisateurs. Il n'a pas de mémoire : des scalaires et des chaînes ; la matrice appartient à l'appelant
+(`MXW_MAX` × `MXW_MAX` poids, 128). Il s'inclut après la partie 2 de `mSL_Console` (le collage) et les bibliothèques
+d'interface.
+
+- `mxw_Parse(s, ni, no, mx)` : une ligne (« 1 > 1 2, 2 ; 2 > 2 », préfixe « conf n : » accepté) en poids ; 1, 0 si ce n'est
+  pas une diffusion de `ni` entrées sur `no` sorties ; `mxw_Text(mx, s)` : la matrice en ligne ; `mxw_Toggle(mx, i, j)` ;
+- `mxw_Line(key, show, ni, no, mx)` : la ligne dessinée et éditée (clé : un nombre qui identifie la ligne chez
+  l'appelant) ; rend `MXW_CLICK | MXW_EDIT` ; après une édition, `mxw_ok` (une diffusion valide, déjà dans `mx`) ; la ligne
+  en rouge tant que `mxw_bad` ; `mxw_Frame()` une fois par `@gfx` (le collage attendu, la ligne quittée si elle n'est plus
+  dessinée) ; `mxw_PasteAsk(key, replace)`, `mxw_Drop(key)` ;
+- `mxw_Matrix(cs, mx, ni, no)` dessine ; `mxw_MatrixHit(cs, ni, no)` : 1 et `mxw_ci`, `mxw_cj` sur un clic gauche dans une
+  case ; `mxw_Cell(w, no)` : la taille d'une case.
+
+Les modules utilisateurs n'en gardent que l'application à leur projecteur (`umd_DiffApply`, `umd_DiffToggle`,
+`umd_DiffShow`) ; leur clé de ligne est `umd_WKey(module, élément)`.
+
+### L'étape 4, écrite (12 décembre 2026) : umod et les scripts
+
+L'opération `umod` (opcode 144 d'Espaces ; `mSL_Evaluator` est maintenant inclus après la partie 2 des modules
+utilisateurs, pour lier `mSL_144` à `umd_Op`) :
+
+| Appel | Effet |
+|---|---|
+| `` umod(`set, M, élément, valeur) `` | un texte : son texte (une chaîne ou un nombre) ; une diffusion : la ligne à appliquer ; un pad, un curseur, un potentiomètre, une valeur : son réglage (`bind`), sinon sa valeur propre (bornée pour un curseur, un potentiomètre) |
+| `` umod(`get, M, élément) `` | le texte, le texte de la configuration d'une diffusion, le réglage ou la valeur propre (un pad : la case allumée, -1 aucune) |
+| `` umod(`apply, M, élément) `` | une diffusion : la ligne donnée par `` `set `` appliquée (son projecteur actif, morphing 1 s) ; 0, ou 890 |
+| `` umod(`on, M, élément [, case [, geste]], f) `` | la fonction de ces interactions (case -1 : toutes ; geste 0 : tous) ; f = 0 la retire ; 32 par module |
+| `` umod(`handler, M, f) `` | la fonction générique : les interactions sans fonction propre ; 0 : aucune |
+| `` umod(`run, M) `` | le script du module relancé ; 1, 0 s'il n'en a pas |
+
+- `M` : le nom du module (une chaîne), son identifiant (1 … 255) ou son numéro (257 … 511). L'élément : son nom (`` `diff ``).
+- La fonction reçoit l'événement `ev`, comme dans l'exemple : un bloc de paires (clé, valeur), lu en table associative :
+  `` ev[`mod] `` (l'identifiant du module), `` ev[`elem] ``, `` ev[`cell] ``, `` ev[`gest] ``, `` ev[`val] ``, `` ev[`err] ``.
+  Il est fait comme `array(...)` le fait ; le ramasse-miettes le libère après le processus. Une fonction sans paramètre
+  ne le reçoit pas.
+- Seul écart avec l'exemple, imposé par mSL : un nom après l'apostrophe inverse est un identificateur ; les gestes
+  s'écrivent `` `left ``, `` `right ``, `` `Alt_left ``, `` `Shift_left ``, `` `Cmd_left ``, `` `Cmd_Shift_Alt_right `` … ;
+  `` `key `` : une ligne tapée ou collée (la valeur : le numéro de la configuration).
+- La case d'un pad : 0 …; celle de la matrice : 1000 × (entrée) + sortie (comptées depuis 1), la valeur : son poids.
+  La meilleure correspondance l'emporte : case et geste, puis geste, puis case, puis l'élément seul, enfin la générique.
+- Chaque fonction s'exécute dans un processus à elle (`mSL_run_fct`) ; elle peut attendre (`wait`) sans bloquer
+  l'interface ; les mouvements d'un curseur n'envoient pas plus de dix événements par seconde. Le script n'a pas besoin
+  de boucle d'attente : le module garde ses fonctions (à vérifier à l'essai : les variables globales du script
+  qu'elles utilisent, après la fin du script).
+- Les éléments sans `bind` ont une valeur propre : un curseur, un potentiomètre dans `min` … `max` (0 … 1 par défaut),
+  un pad (la case cliquée), une valeur, un texte. Un curseur ou un potentiomètre sans `bind` n'est plus une erreur.
+- Le script : `script "fichier"` dans la description ; cherché tel quel s'il contient un « / », sinon dans le dossier
+  Data du projet, puis dans REAPER/Data/CMGS ; lancé à la définition du module (pas à une redéfinition qui garde le même
+  script : ses fonctions sont alors retirées, et le script relancé seulement s'il change), et au chargement du projet
+  (quand le dossier du projet est connu, au plus tard 3 s après).
+- Erreurs 0891 … 0899 (`CMGS-Erreurs`) ; test `Ex-3023`.
+
+L'exemple réécrit avec les appels réels :
+
+```
+// Proj-1.mSL : le script du module "Projecteur 1"
+var M = "Projecteur 1";
+var choix = array("1 > 1 ; 2 > 2", "1 > 1, 2 ; 2 > 1, 2", "1 > 2 ; 2 > 1", "1 > 1 0");
+
+function poser(k) (
+    umod(`set, M, `diff, choix[k]);
+    umod(`apply, M, `diff);
+    umod(`set, M, `msg, sprintf(0, "Diffusion appliquée (morphing %.2f s)", umod(`get, M, `morph)));
+);
+function reagir(ev) (
+    ((ev[`elem] == `choix) && (ev[`gest] == `left)) ? poser(ev[`cell]);
+    ((ev[`elem] == `diff) && (ev[`err] != 0)) ?
+        umod(`set, M, `msg, sprintf(0, "Erreur %04d : rien n'a changé", ev[`err]));
+);
+umod(`on, M, `choix, 3, `Alt_left, function (ev) local(m) (
+    m = umod(`get, M, `morph);
+    umod(`set, M, `morph, 10); poser(3); wait(10); umod(`set, M, `morph, m);
+));
+umod(`handler, M, reagir);
+```
