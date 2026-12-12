@@ -313,7 +313,7 @@ Un **bloc** est une zone de mémoire précédée d'un en-tête : si `t` est un b
 Un bloc peut servir de **table associative** : les éléments de rang pair sont des clés (des symboles), les suivants
 leurs valeurs, et `` t[`clé] `` rend la valeur de la première paire de cette clé (0 si elle n'y est pas, ou si `t` n'est
 pas un bloc) ; `` t[`clé] = v `` (et `+=`, `*=` …) change cette valeur, la clé doit y être (un bloc ne s'agrandit pas :
-erreur 1634). Seul un indice de 2^32 ou plus (un symbole) est cherché comme clé ; un indice ordinaire indexe le bloc.
+erreur 1634). Seul un indice de 2³² ou plus (un symbole) est cherché comme clé ; un indice ordinaire indexe le bloc.
 
 **Lecture et écriture.** On peut lire n'importe quel mot de la mémoire du plug-in (`a[i]`), et de la mémoire partagée
 entre plug-ins (`gmem[i]`). En revanche, l'écriture indexée `t[i] = v` (et `+=`, `*=`…) n'est permise que :
