@@ -51,7 +51,8 @@ prv_rConf = 22;             // a configuration chosen in the cell Config (prv_Ap
 prv_rCtl = 23;              // (unused since 2026-11-28 : the generic sliders Ctl shown or hidden ; always hidden, see togglesliders)
 prv_rStatAll = 24;          // (2026-12-04, the user) the status of all the projectors (menu of the cell 0 of the module
                             // "Projectors") : 0 Stop all (Off), 1 Mute all (Active and Solo : Mute), 2 Unmute all (Mute : Active)
-PRV_NREQ = 25;
+prv_rClearAll = 25;         // (2026-12-12, the user) Clear All (the menu Action of the module "Global") : prv_ClearAll
+PRV_NREQ = 26;
 prv_prj = make_array(PRV_NREQ);     // the projector (1 ... ; 0 : a global setting)
 prv_val = make_array(PRV_NREQ);     // the value
 prv_seq = make_array(PRV_NREQ);     // incremented by @gfx when the request is posted
@@ -777,7 +778,11 @@ local(rc, m, v)
     // (the cell 7 : the generic sliders Ctl shown or hidden until 2026-11-28 ; 2026-12-03 : the menu of the actions)
     (c === 7) ? (
         // the actions : a menu (both clics)
-        m = prv_Menu("CPU -> log (the cost of the audio, a share of one core)|Reset the CPU peaks|Profile the reverbs (2 s) -> log", 3, -1);
+        // (2026-12-12, the user) Clear All : the projector 1 alone, nothing else acting on the sound (pns_ClrReq : d3_ClearAll,
+        // as the item of the Studio menu) ; Remove all modules : those of all the tabs, but "Global" (pns_RmAllReq : pns_RmAll)
+        m = prv_Menu("CPU -> log (the cost of the audio, a share of one core)|Reset the CPU peaks|Profile the reverbs (2 s) -> log|Clear All (projector 1 only, nothing else acts on the sound)|Remove all modules (all the tabs, but Global)", 5, -1);
+        (m === 3) ? (pns_ClrReq = 1) :
+        (m === 4) ? (pns_RmAllReq = 1) :
         (m === 0) ? prv_CpuLog() :
         (m === 1) ? (
             memset(cpu_P, 0, CPU_NP); memset(cpu_W, 0, CPU_NP); memset(cpu_Q, 0, CPU_NP); cpu_PT = cpu_WT = cpu_QT = 0;
@@ -1241,6 +1246,47 @@ local(i, k, s0, r)
     r;
 );
 
+// (2026-12-12, the user) Clear All (@block ; the menu Action of the module "Global") : each projector back to its start, as
+// in a new instance : the projector 1 Active and current, the others Off ; the mode Manual, the morphing, the blur, the
+// random delay, the Hyper Slider (its position, its ambitus, Linear) by default, the volume 0 dB, no diffusion of the
+// inputs or outputs, no source ; the scene, the group, the item 1 (its configuration chosen again). Asked by d3_ClearAll
+// (@gfx, Espaces.jsfx-inc), that has first unplugged and reset what else acts on the sound (MetaSurfaces, Sound Brushes,
+// reverbs, listeners, meters, blocks, modulation inputs, spatial settings, mSL threads).
+function prv_ClearAll()
+local(i, pp, st)
+(
+    // the projector 1 current first (the settings of the current one saved into it by sliderevent)
+    (slprjcur !== 1) ? ( slprjcurD = 0; sliderevent(1); projUI = currentpro; );
+    i = 0;
+    loop(projucnt,
+        pp = projectors + i * projsize;
+        st = (i === 0) ? prx__statactive : prx__statoff;
+        updpstatus(pp, st, 0);
+        updtopmod(pp, (st === prx__statoff) ? 0 : 1, 0);
+        pp[prx_svmorph] = defaultprojector[prx_svmorph]; changmorph(pp, defaultprojector[prx_svmorph], 0);
+        changblur(pp, 0, 0);
+        switchdelaytim(pp, sldrndchdef, 0);
+        pp[prx_svhypsl] = 0; pp[prx_svhypam] = defaultprojector[prx_svhypam];
+        pp[prx_svscene] = pp[prx_svgroup] = pp[prx_savitem] = 1;
+        serialBlock[Pr7_PrjVol + i] = 0;
+        serialBlock[Pr7_PrjInD + i] = serialBlock[Pr7_PrjOutD + i] = 0;
+        serialBlock[Pr7_PrjSpace + i] = 0;
+        serialBlock[Pr7_HypMode + i] = 0;
+        pp[prx_iochg] = 1;
+        // its configuration : that of the scene, the group, the item 1, chosen again
+        pp[prx_newchoice] = 0; pp[prx_prvchoice] = -2; pp[prx_ptrconf] = -3;
+        i += 1;
+    );
+    // the variables of the current projector (the projector 1)
+    slprjstat = prx__statactive; sldopmod = 1;
+    sldcmrphtim = defaultprojector[prx_svmorph]; sldblur = 0; sldrndch = sldrndchdef;
+    sldhypersl = 0; sldhypambi = defaultprojector[prx_svhypam];
+    sldconfscnD = sldconfgrpD = sldconfitmD = 0;
+    sliderevent(1);
+    zzrefreshUI |= refresh_all;
+    mSL_log(SysLogBox, "Projectors : Clear All (the projector 1 active, the others off, their settings by default)");
+);
+
 // Apply a request (@block) : first the change of the current projector, then the variable of the setting, then
 // sliderevent (until 2026-11-20 : as a move of the native slider)
 function prv_Apply(k, p, v)
@@ -1248,6 +1294,7 @@ local(pos, pp, i, s, ns, nc)
 (
   // (2026-12-04, the user) the status of all the projectors : Stop all (Off), Mute all (Off stays Off), Unmute all (Mute
   // becomes Active ; Off and Solo stay) ; as prv_rStat, updpstatus on each projector, its current projector not changed
+  (k === prv_rClearAll) ? prv_ClearAll() :
   (k === prv_rStatAll) ? (
     nc = 0;
     i = 0; loop(projucnt,

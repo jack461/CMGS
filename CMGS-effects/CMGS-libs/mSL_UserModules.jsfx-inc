@@ -1,0 +1,1342 @@
+/*
+    mSL_UserModules.jsfx-inc  (2026-12-12, the user : the user modules, version 2 ; see CMGS-Internals, "Les modules
+    utilisateurs")
+    The user modules shared by the CMGS applications (step 1 : Espaces) : a module described by the settings, compiled,
+    kept in the dynamic memory, saved with the project, chosen in the sub-menu "User" of the Studio menu.
+
+        settings(data(
+        UserModule "Projecteur 1"  short "Proj 1"  script "Proj-1.mSL"
+            pad    etat     cells "Actif|Muet|Solo|Arrêt"  bind Projector 1 status
+            slider volume   bind Projector 1 volume  label "Volume"
+            slider morph    bind Projector 1 morph   label "Morphing"
+            diffusion diff  bind Projector 1  conf "Proj-1"  init "1 > 1 ; 2 > 2"
+            pad    choix    cells "Stéréo|Mono|Croisé|Silence"
+            text   msg      ""
+        End
+        ));
+
+    UserModule "name" (or a name without quotes), then, in any order, up to End or the first word that is neither one of its
+    keys nor an element (that word starts the next block of the settings) :
+        short "text"            the short name (the pads, 8 characters)
+        script "file"           the script associated (step 4)
+        columns n               the columns of its pads (1 ... 16, 8 by default)
+        remove                  the module is removed (the rest of the block is read, then ignored)
+    and its elements, from top to bottom ; each one : its kind, a name (optional ; 8 characters at most, unique in the
+    module : the scripts designate an element by its name), a "text" (optional : its main text), then its keys :
+        text [name] "text"                      a line of text
+        pad [name] "cells"                      a line of cells ; cells "A|B|C", roles "..." (the roles of the cells),
+                                                lines n (1 ... 16)
+        slider [name], dial [name]              a slider, a potentiometer ; label "...", fmt "...", min, max, default
+        value [name] "label"                    a value shown ; label, fmt, min, max, default
+        separator                               a line
+        diffusion [name] "text"                 a diffusion typed (Espaces) ; init "text" (its text at the start),
+                                                conf n | "name" (the diffusion that it defines)
+        bind Object n [setting]                 (pad, slider, dial, value, diffusion) the element bound to a setting of
+                                                the application : the host declares its objects and their settings
+                                                (umd_BindObj, umd_BindSet ; Espaces : Projector n status, mode, volume,
+                                                morph, blur, delay, config)
+    A name is taken after the kind only when a "text", a key, an element or End follows it : a block of the application
+    after the module (Listener A ...) is not taken for a name. Step 1 : the description, its compiled form, the module in
+    the Studio menu. Step 2 : the elements bound are live (a pad : the cell of the value lit, a left clic gives its value ;
+    a slider, a dial : right clic, the default ; a value : its text) ; a pad without bind is inert until the scripts (step
+    4). A pad has 64 cells at most (UMD_PADC) ; its columns : lines n, else those of the module (columns) ; consecutive
+    dials : one grid (the geometry of the dials of the module, Studio menu).
+    Step 3 (the user, 2026-12-12) : the diffusion, a line and its matrix. The line : the text of its configuration ("1 > 1 ;
+    2 > 2, 3 0.5" : each input, its outputs, their weights, 1 by default ; umd_DiffParse) ; a clic edits it in place, each
+    key applied when the text is a diffusion of the inputs on the outputs of the track (red otherwise : the configuration
+    keeps the last one), Enter or a clic elsewhere leaves it, Esc gives back the text it had ; Cmd+V pastes the clipboard
+    (CMGS-auxiliary.eel, mSL_Console : mcon_PasteOther) at the cursor, or over the module in place of the line. The matrix,
+    read only : N inputs x M outputs (the channels of the track), the weights as typed (not normalized). Its configuration :
+    conf n, or conf "name" (found by its name, else a new number), else the name of the module ; at the definition of the
+    module : init "text", else the identity (error 0890 : not a diffusion). Applied : the host defines the configuration
+    and gives it to the projector (Espaces : the morphing 1 s, the mode Manual, Active).
+
+    The compiled form : a block of the dynamic memory (mSL_Dyn_Alloc, type 'umod'), the module (its header, UMD_HS words),
+    then its elements (UMD_ES words each), then its characters (one byte per word ; the offsets are relative to the block) :
+        header   0 'umd1'   1 its id (1 ... UMD_IDMX)   2 its size (words)   3 the count of its elements
+                 4, 5 its name (offset, length)   6, 7 short   8, 9 script   10 columns   11 ... 15 0
+        element  0 kind (UMD_TY_TEXT ... UMD_TY_DIFF)   1 its name (a symbol, 0 : none)   2, 3 its main text (text, cells,
+                 label, init)   4 bind : the object + 1 (0 : none)   5 its number   6 the setting + 1 (0 : none)
+                 7 0   8 lines   9 min   10 max   11 default   12, 13 its second text (fmt, roles, the name of the conf)
+                 14 the number of the conf   15 flags (1 min, 2 max, 4 default given)
+    The module number of the id k is UMD_M0 + k (257 ... 511 : stable, saved in the panes ; PNS_U0 in mSL_Panes is the
+    same base). The modules : umd_list (a block of UMD_IDMX + 1 words, its word k the module k), kept from the GC by the
+    host's slot umd_prot in mm_usr_prot ; no static space for them (the user, 2026-12-12) but the work areas.
+
+    Two parts, selected by the preprocessor variable umd_part :
+    1 - in @init, before the analysis of the settings of the host (it calls umd_Block) : the data, the analysis, the staging ;
+        the host then declares its bindings (umd_BindObj, umd_BindSet) and its name (#umd_host) ;
+            d3_Settings / Set_Table : umd_Mark() at its start ; the word UserModule (umd_kUM) : p = umd_Block(tbl, itc, p),
+            umd_err ; at its end umd_Stage(1) without error, umd_Stage(0) otherwise ; umd_kUM ends the other blocks.
+    2 - after mSL_Panes part 1 (pns_USet, mkModuleMenu) and mSL_Serialize : umd_Frame() at each run of @gfx (the modules
+        staged and loaded installed, the Studio menu rebuilt), umd_Show(igb) from the host's show_Module, umd_Serialize()
+        in @serialize (record 'umd1', the last one of the host : older projects end before it).
+        The host defines before it (o : its object, n : its number, s : the setting, the index given by umd_BindSet) :
+            umd_HostGet(o, n, s)            the value of the setting
+            umd_HostSet(o, n, s, v)         a new value (heard at once)
+            umd_HostRange(o, n, s)          1 for a numeric setting : umd_lo, umd_hi, umd_def, umd_slope (slider_ctl),
+                                            umd_rnd, #umd_hfmt (its format) ; 0 otherwise
+            umd_HostText(o, n, s, v, str)   the text of the value v of a setting that is not numeric, into str
+            umd_HostChoice(o, s, i)         a pad : the value of its cell i (-1 : none)
+            umd_HostRole(s, c)              the role of the cell lit, of value c (ui_jpad_rl_...)
+            (step 3, a host with diffusions)
+            umd_HostDiffIO()                the inputs and outputs of the matrix : umd_dni, umd_dno (1 ... UMD_DMX)
+            umd_HostConfNorm(s)             the name s as the host keeps the names of its configurations (in place)
+            umd_HostConfIs(c, s)            the configuration c is named s
+            umd_HostConfNamed(s)            the configuration named s, or 0
+            umd_HostConfNew()               a free number, or 0
+            umd_HostDiffKey(c)              what changes with the weights of c (the text shown is made again)
+            umd_HostDiffGet(c, mx)          its weights into mx (UMD_DMX x UMD_DMX)
+            umd_HostDiffSet(o, n, c, nm, mx)  c (named nm ; 0 : its name) defined by mx, given to the object n
+    The host keeps a slot of mm_usr_prot : umd_prot = its index (umd_list is written in it).
+
+    Errors 0882 ... 0890 (in the log, "ERR: 0882    Espaces settings (word n) : UserModule : ...", and the notes of "? n").
+*/
+
+<? umd_part != 1 ? _suppress = 1; ?>
+
+UMD_HS = 16;            // the header of a module (words)
+UMD_ES = 16;            // an element (words)
+UMD_EMX = 64;           // the elements of a module, at most
+UMD_CMX = 4096;         // the characters of a module, at most (one per word)
+UMD_TMX = 1023;         // a text, at most
+UMD_WMX = 16384;        // the work area of the settings : the modules read, staged until umd_Frame
+UMD_STGMX = 32768;      // the modules loaded by @serialize, until umd_Frame
+UMD_IDMX = 255;         // the ids 1 ... 255
+UMD_M0 = 256;           // the module number of the id k : UMD_M0 + k (PNS_U0 in mSL_Panes : the same)
+UMD_BOMX = 16; UMD_BSMX = 64; // the objects and the settings that the elements may bind
+// the kinds of the elements
+UMD_TY_TEXT = 1; UMD_TY_PAD = 2; UMD_TY_SLIDER = 3; UMD_TY_DIAL = 4; UMD_TY_VALUE = 5; UMD_TY_SEP = 6; UMD_TY_DIFF = 7; UMD_TY_N = 8;
+#umd_kinds = "?|Text|Pad|Slider|Dial|Value|Separator|Diffusion";
+
+umd_wk = make_array(UMD_WMX); umd_wn = umd_wn0 = 0; umd_rdy = 0;
+umd_stg = make_array(UMD_STGMX); umd_stgN = 0; umd_ldRdy = 0; umd_ldCnt = 0; umd_lost = 0;
+umd_el = make_array(UMD_EMX * UMD_ES); umd_ne = 0;     // the elements of the module read
+umd_ch = make_array(UMD_CMX); umd_cn = 0;               // its characters
+umd_hd = make_array(UMD_HS);                            // its header
+umd_hdr = make_array(4);                                // (@serialize)
+umd_boSym = make_array(UMD_BOMX); umd_boNam = make_array(UMD_BOMX); umd_boMax = make_array(UMD_BOMX);
+umd_boMask0 = make_array(UMD_BOMX); umd_boN = 0;
+umd_bsSym = make_array(UMD_BSMX); umd_bsNam = make_array(UMD_BSMX); umd_bsObj = make_array(UMD_BSMX);
+umd_bsMask = make_array(UMD_BSMX); umd_bsN = 0;
+umd_list = 0;           // the modules (a dynamic block, UMD_IDMX + 1 words)
+umd_prot = -1;          // the host's slot in mm_usr_prot
+umd_err = 0; umd_tbl = umd_n = umd_p = 0; umd_to = umd_tl = 0;
+umd_kEof = -(10^30);
+#umd_host = "CMGS";
+// the words
+umd_kUM = mSL_symbol("UserModule");
+umd_kEnd = mSL_symbol("End"); umd_kEnd2 = mSL_symbol("end");
+umd_kShort = mSL_symbol("short"); umd_kScript = mSL_symbol("script"); umd_kColumns = mSL_symbol("columns");
+umd_kRemove = mSL_symbol("remove");
+umd_kText = mSL_symbol("text"); umd_kPad = mSL_symbol("pad"); umd_kSlider = mSL_symbol("slider");
+umd_kDial = mSL_symbol("dial"); umd_kValue = mSL_symbol("value"); umd_kSep = mSL_symbol("separator");
+umd_kDiff = mSL_symbol("diffusion");
+umd_kCells = mSL_symbol("cells"); umd_kRoles = mSL_symbol("roles"); umd_kLines = mSL_symbol("lines");
+umd_kLabel = mSL_symbol("label"); umd_kFmt = mSL_symbol("fmt"); umd_kMin = mSL_symbol("min"); umd_kMax = mSL_symbol("max");
+umd_kDefault = mSL_symbol("default"); umd_kBind = mSL_symbol("bind"); umd_kConf = mSL_symbol("conf");
+umd_kInit = mSL_symbol("init");
+// (step 2) the pads of the elements : a few, shared by the modules shown (the views of the projectors share one pad) ; a pad
+// element draws with the pad of its rank among the pads of its module (the last one beyond UMD_PADN) ; UMD_PADC cells each
+UMD_PADN = 8; UMD_PADC = 64;
+umd_pads = make_array(UMD_PADN);
+umd_i = 0;
+loop(UMD_PADN,
+    umd_pads[umd_i] = make_jpad(ui_jpad_ty_act | ui_jpad_mk_labs | ui_jpad_mk_colors | ui_jpad_mk_values, 1, 8, UMD_PADC);
+    umd_i += 1;
+);
+umd_lo = umd_hi = umd_def = umd_slope = 0; umd_rnd = 0.01; // (the range of a setting : umd_HostRange of the host)
+strcpy(#umd_hfmt, "%g");
+// (step 3) the diffusions : the matrix read from a text (umd_DiffParse), the matrix shown (the weights of the configuration)
+UMD_DMX = 128;                                  // the inputs and the outputs, at most (the host : the same, CE_MAX in Espaces)
+umd_mx = make_array(UMD_DMX * UMD_DMX);         // mx[(s - 1) * UMD_DMX + d - 1] : the weight of the input s on the output d
+umd_mxS = make_array(UMD_DMX * UMD_DMX);
+umd_dni = umd_dno = 2;                          // the inputs and the outputs shown (umd_HostDiffIO)
+// the line being edited (one at a time) : its element (umd_dFoc = 256 x the id of the module + the element + 1 ; 0 : none),
+// its text, its cursor, its first character shown, its text when it was clicked (Esc), its state (umd_dBad : 0 valid,
+// 1 not a diffusion, 2 not kept : no number, no memory)
+umd_dFoc = 0; umd_dCur = umd_dOff = 0; umd_dBad = 0;
+strcpy(#umd_dLine, ""); strcpy(#umd_dSave, "");
+umd_dPst = 0; umd_dPrep = 0;                    // a paste asked (mcon_PasteOther) : its element, 1 : it replaces the line
+umd_dGen = 0; umd_sId = umd_sC = umd_sK = umd_sG = -1; // (the text shown : made again after a change, umd_DiffShow)
+strcpy(#umd_dShow, "");
+
+// The bindings of the host (in @init) : an object (its word, its numbers 1 ... nmax ; mask0 : the kinds of the elements
+// that may bind it without a setting, 1 << kind), and its settings (mask : the kinds that may bind them) ; their names :
+// strings that last (literals) ; a setting is never named as a key of the elements (bind ... conf would take the key conf
+// of a diffusion : Espaces names it config)
+function umd_BindObj(name, nmax, mask0) local(o)
+(
+    o = umd_boN;
+    (o < UMD_BOMX) ? (
+        umd_boSym[o] = mSL_symbol(name); umd_boNam[o] = name; umd_boMax[o] = nmax; umd_boMask0[o] = mask0;
+        umd_boN += 1;
+    );
+    o;
+);
+function umd_BindSet(o, name, mask) local(s)
+(
+    s = umd_bsN;
+    (s < UMD_BSMX) ? (
+        umd_bsSym[s] = mSL_symbol(name); umd_bsNam[s] = name; umd_bsObj[s] = o; umd_bsMask[s] = mask;
+        umd_bsN += 1;
+    );
+    s;
+);
+
+// the module of the id k (a block), or 0
+function umd_Blk(k) ( ((umd_list > 0) && (k >= 1) && (k <= UMD_IDMX)) ? umd_list[k|0] : 0; );
+
+// the name of the kind k (#umd_kn)
+function umd_KindName(k) local(i, p, q, n)
+(
+    strcpy(#umd_kn, "?");
+    n = strlen(#umd_kinds); i = 0; p = 0;
+    while ((i < k) && (p < n)) ( (str_getchar(#umd_kinds, p, 'cu') === '|') ? (i += 1); p += 1; );
+    (i === k) ? (
+        q = p; while ((q < n) && (str_getchar(#umd_kinds, q, 'cu') !== '|')) (q += 1);
+        strcpy_substr(#umd_kn, #umd_kinds, p, q - p);
+    );
+    #umd_kn;
+);
+
+// the first error stops the analysis (logged once)
+function umd_Fail(code, msg)
+(
+    (umd_err === 0) ? (
+        umd_err = code;
+        sprintf(#umd_e, "ERR: %04d    %s settings (word %d) : UserModule : %s", code, #umd_host, umd_p, msg);
+        mSL_log(SysLogBox, #umd_e);
+        mSL_ErrNote(code, msg);
+    );
+    0;
+);
+
+// the next word (commas and semicolons skipped ; umd_kEof after the last one)
+function umd_Peek() local(w, r)
+(
+    r = umd_kEof;
+    while ((umd_p < umd_n) && (r === umd_kEof)) (
+        w = umd_tbl[umd_p];
+        ((w === mSL_cstComma) || (w === ';' + mSL_CharConst)) ? (umd_p += 1) : (r = w);
+    );
+    r;
+);
+function umd_Next() local(w) ( w = umd_Peek(); (umd_p < umd_n) ? (umd_p += 1); w; );
+// a word, for the messages
+function umd_Word(w) ( (w === umd_kEof) ? "(the end)" : mSL_edit_value(#umd_v, w); );
+function umd_IsIdt(w) ( (w > mSL_Sym_Low) && (w < mSL_Sym_High); );
+function umd_IsNum(w) ( (w === mSL_cstMinus) || ((w !== umd_kEof) && (abs(w) < mSL_CharConst) && !mSL_isString(w)); );
+
+// the kind of an element (its word), or 0
+function umd_Kind(w)
+(
+    (w === umd_kText) ? UMD_TY_TEXT : (w === umd_kPad) ? UMD_TY_PAD : (w === umd_kSlider) ? UMD_TY_SLIDER :
+    (w === umd_kDial) ? UMD_TY_DIAL : (w === umd_kValue) ? UMD_TY_VALUE : (w === umd_kSep) ? UMD_TY_SEP :
+    (w === umd_kDiff) ? UMD_TY_DIFF : 0;
+);
+// a key of an element
+function umd_IsElKey(w)
+(
+    (w === umd_kCells) || (w === umd_kRoles) || (w === umd_kLines) || (w === umd_kLabel) || (w === umd_kFmt) ||
+    (w === umd_kMin) || (w === umd_kMax) || (w === umd_kDefault) || (w === umd_kBind) || (w === umd_kConf) ||
+    (w === umd_kInit);
+);
+// a word of the module : a kind, a key, End
+function umd_IsKey(w)
+(
+    (umd_Kind(w) > 0) || umd_IsElKey(w) || (w === umd_kShort) || (w === umd_kScript) || (w === umd_kColumns) ||
+    (w === umd_kRemove) || (w === umd_kEnd) || (w === umd_kEnd2) || (w === umd_kUM);
+);
+
+// a number in [lo, hi] (a "-" word before it changes its sign) ; 0 and an error otherwise
+function umd_Num(key, lo, hi) local(w, s)
+(
+    s = 1;
+    ((w = umd_Next()) === mSL_cstMinus) ? ( s = -1; w = umd_Next(); );
+    ((w !== umd_kEof) && (abs(w) < mSL_CharConst) && !mSL_isString(w) && (w * s >= lo) && (w * s <= hi)) ? w * s : (
+        sprintf(#umd_m, "%s : %s is not a value in [%g, %g]", key, umd_Word(w), lo, hi);
+        umd_Fail(0883, #umd_m);
+    );
+);
+
+// the characters of the string s added to the module (umd_to, umd_tl : their offset in umd_ch, their count)
+function umd_PutS(s) local(i, n)
+(
+    umd_to = umd_tl = 0;
+    n = min(UMD_TMX, strlen(s));
+    (umd_cn + n > UMD_CMX) ? (
+        sprintf(#umd_m, "the texts of the module are too long (%d characters at most)", UMD_CMX);
+        umd_Fail(0886, #umd_m);
+    ) : (
+        umd_to = umd_cn; umd_tl = n;
+        i = 0; loop(n, umd_ch[umd_cn] = str_getchar(s, i, 'cu'); umd_cn += 1; i += 1;);
+    );
+);
+// the next word, a "text" (or a name) : added to the module
+function umd_Text(key) local(w)
+(
+    w = umd_Next();
+    mSL_isString(w) ? umd_PutS(w) :
+    umd_IsIdt(w) ? (
+        // (a word without quotes : 8 characters at most, a longer one can not be written back)
+        mSL_edit_value(#umd_t, w);
+        (mSL_symbol(#umd_t) === w) ? umd_PutS(#umd_t) : (
+            umd_to = umd_tl = 0;
+            sprintf(#umd_m, "%s : a word of more than 8 characters must be written between quotes", key);
+            umd_Fail(0884, #umd_m);
+        );
+    ) : (
+        umd_to = umd_tl = 0;
+        sprintf(#umd_m, "%s : a \"text\" is expected, not %s", key, umd_Word(w));
+        umd_Fail(0884, #umd_m);
+    );
+);
+
+// the key w applies to the element of kind k (mask : 1 << the kinds) ; an error otherwise
+function umd_KeyFor(w, k, mask)
+(
+    (mask & (1 << k)) ? 1 : (
+        sprintf(#umd_m, "the key %s does not apply to a %s", umd_Word(w), umd_KindName(k));
+        umd_Fail(0883, #umd_m);
+    );
+);
+
+// bind Object n [setting] (the word bind read) : the element p
+function umd_Bind(p) local(w, o, n, s, i, k)
+(
+    k = p[0];
+    w = umd_Next(); o = -1;
+    i = 0; loop(umd_boN, (umd_boSym[i] === w) ? (o = i); i += 1;);
+    (o < 0) ? (
+        strcpy(#umd_l, "");
+        i = 0; loop(umd_boN, (i > 0) ? strcat(#umd_l, ", "); strcat(#umd_l, umd_boNam[i]); i += 1;);
+        (umd_boN === 0) ? strcpy(#umd_l, "nothing : this application has no setting to bind");
+        sprintf(#umd_m, "bind %s : %s is expected", umd_Word(w), #umd_l);
+        umd_Fail(0885, #umd_m);
+    ) : (
+        n = floor(umd_Num("bind", 1, umd_boMax[o]));
+        (umd_err === 0) ? (
+            w = umd_Peek(); s = -1;
+            i = 0; loop(umd_bsN, ((umd_bsObj[i] === o) && (umd_bsSym[i] === w)) ? (s = i); i += 1;);
+            (s >= 0) ? (
+                umd_Next();
+                !(umd_bsMask[s] & (1 << k)) ? (
+                    sprintf(#umd_m, "bind %s %d %s : not for a %s", umd_boNam[o], n, umd_bsNam[s], umd_KindName(k));
+                    umd_Fail(0885, #umd_m);
+                );
+            ) : (
+                !(umd_boMask0[o] & (1 << k)) ? (
+                    strcpy(#umd_l, "");
+                    i = 0; loop(umd_bsN, ((umd_bsObj[i] === o) && (umd_bsMask[i] & (1 << k))) ? (
+                        (strlen(#umd_l) > 0) ? strcat(#umd_l, ", "); strcat(#umd_l, umd_bsNam[i]); ); i += 1;);
+                    sprintf(#umd_m, "bind %s %d : a setting is expected for a %s (%s)", umd_boNam[o], n, umd_KindName(k), #umd_l);
+                    umd_Fail(0885, #umd_m);
+                );
+            );
+            p[4] = o + 1; p[5] = n; p[6] = s + 1;
+        );
+    );
+);
+
+// a key of the element e (the word w, not read yet) : 1 if it is one (read), 0 otherwise
+function umd_ElKey(e, w) local(p, k, r, v, m)
+(
+    p = umd_el + e * UMD_ES; k = p[0]; r = 1;
+    m = (1 << UMD_TY_SLIDER) | (1 << UMD_TY_DIAL) | (1 << UMD_TY_VALUE); // (label, fmt, min, max, default)
+    (w === umd_kCells) ? ( umd_Next(); umd_KeyFor(w, k, 1 << UMD_TY_PAD) ? ( umd_Text("cells"); p[2] = umd_to; p[3] = umd_tl; ); ) :
+    (w === umd_kRoles) ? ( umd_Next(); umd_KeyFor(w, k, 1 << UMD_TY_PAD) ? ( umd_Text("roles"); p[12] = umd_to; p[13] = umd_tl; ); ) :
+    (w === umd_kLines) ? ( umd_Next(); umd_KeyFor(w, k, 1 << UMD_TY_PAD) ? ( p[8] = floor(umd_Num("lines", 1, 16)); ); ) :
+    (w === umd_kLabel) ? ( umd_Next(); umd_KeyFor(w, k, m) ? ( umd_Text("label"); p[2] = umd_to; p[3] = umd_tl; ); ) :
+    (w === umd_kFmt) ? ( umd_Next(); umd_KeyFor(w, k, m) ? ( umd_Text("fmt"); p[12] = umd_to; p[13] = umd_tl; ); ) :
+    (w === umd_kMin) ? ( umd_Next(); umd_KeyFor(w, k, m) ? ( p[9] = umd_Num("min", -(10^9), 10^9); p[15] |= 1; ); ) :
+    (w === umd_kMax) ? ( umd_Next(); umd_KeyFor(w, k, m) ? ( p[10] = umd_Num("max", -(10^9), 10^9); p[15] |= 2; ); ) :
+    (w === umd_kDefault) ? ( umd_Next(); umd_KeyFor(w, k, m) ? ( p[11] = umd_Num("default", -(10^9), 10^9); p[15] |= 4; ); ) :
+    (w === umd_kBind) ? (
+        umd_Next();
+        umd_KeyFor(w, k, (1 << UMD_TY_PAD) | m | (1 << UMD_TY_DIFF)) ? (
+            (p[4] > 0) ? umd_Fail(0883, "bind : the element is bound already") : umd_Bind(p);
+        );
+    ) :
+    (w === umd_kConf) ? (
+        umd_Next();
+        umd_KeyFor(w, k, 1 << UMD_TY_DIFF) ? (
+            v = umd_Peek();
+            umd_IsNum(v) ? ( p[14] = floor(umd_Num("conf", 1, 4095)); p[12] = p[13] = 0; ) :
+                ( umd_Text("conf"); p[12] = umd_to; p[13] = umd_tl; p[14] = 0; );
+        );
+    ) :
+    (w === umd_kInit) ? ( umd_Next(); umd_KeyFor(w, k, 1 << UMD_TY_DIFF) ? ( umd_Text("init"); p[2] = umd_to; p[3] = umd_tl; ); ) :
+    (r = 0);
+    r;
+);
+
+// a new element of kind k (its word read) : its name, its main text ; its index, or -1
+function umd_ElNew(k) local(e, p, w, x, i, q)
+(
+    (umd_ne >= UMD_EMX) ? (
+        sprintf(#umd_m, "more than %d elements in the module", UMD_EMX);
+        umd_Fail(0886, #umd_m);
+        -1;
+    ) : (
+        e = umd_ne; umd_ne += 1;
+        p = umd_el + e * UMD_ES; memset(p, 0, UMD_ES);
+        p[0] = k; p[8] = 1;
+        // a name : an identifier not a key, followed by a "text", a key, an element or the end (else : the next block)
+        w = umd_Peek();
+        (umd_IsIdt(w) && !umd_IsKey(w) && (k !== UMD_TY_SEP)) ? (
+            q = umd_p; umd_Next(); x = umd_Peek();
+            (mSL_isString(x) || umd_IsKey(x) || (x === umd_kEof)) ? (
+                // 8 characters at most (its symbol written back : the scripts and the messages show it)
+                mSL_edit_value(#umd_t, w);
+                (mSL_symbol(#umd_t) !== w) ? (
+                    // (a longer word can not be written back : not shown)
+                    sprintf(#umd_m, "%s : the name of an element has 8 characters at most", umd_KindName(k));
+                    umd_Fail(0889, #umd_m);
+                ) : (
+                    i = 0; loop(e, (umd_el[i * UMD_ES + 1] === w) ? (
+                        sprintf(#umd_m, "%s : this name is used by another element of the module", #umd_t);
+                        umd_Fail(0889, #umd_m);
+                    ); i += 1;);
+                    p[1] = w;
+                );
+            ) : (
+                umd_p = q; // (not a name : the word is read again, it ends the module)
+            );
+        );
+        // the main text
+        ((umd_err === 0) && mSL_isString(umd_Peek())) ? (
+            umd_Text(umd_KindName(k)); p[2] = umd_to; p[3] = umd_tl;
+        );
+        e;
+    );
+);
+
+// the count of the cells "A|B|C" : the characters off ... off + n - 1 of b (one per word) ; 0 : none
+function umd_CellCnt(b, off, n) local(i, c)
+(
+    c = (n > 0) ? 1 : 0;
+    i = 0; loop(max(0, n|0), (b[off + i] === '|') ? (c += 1); i += 1;);
+    c;
+);
+
+// the end of the element e (-1 : none) : complete ?
+function umd_ElEnd(e) local(p, k)
+(
+    ((e >= 0) && (umd_err === 0)) ? (
+        p = umd_el + e * UMD_ES; k = p[0];
+        ((k === UMD_TY_PAD) && (p[3] <= 0)) ? umd_Fail(0887, "pad : its cells are expected (\"A|B|C\", or cells \"A|B|C\")") :
+        ((k === UMD_TY_PAD) && (umd_CellCnt(umd_ch, p[2], p[3]) > UMD_PADC)) ? (
+            sprintf(#umd_m, "pad : %d cells at most", UMD_PADC);
+            umd_Fail(0887, #umd_m);
+        ) :
+        (((k === UMD_TY_SLIDER) || (k === UMD_TY_DIAL)) && (p[4] <= 0)) ?
+            umd_Fail(0887, "slider, dial : bind is expected (the own parameters of the modules : a later step)") :
+        ((k === UMD_TY_DIFF) && (p[4] <= 0)) ? umd_Fail(0887, "diffusion : bind is expected (bind Projector n)");
+    );
+);
+
+// the module read, written into the work area : a definition (op 1 : its size, then the module) or a removal (op 2 : the
+// length of its name, then its characters)
+function umd_Put(rm) local(s, c0, b, e, p)
+(
+    rm ? (
+        s = umd_hd[5];
+        (umd_wn + 2 + s > UMD_WMX) ? umd_Fail(0886, "too many modules in these settings") : (
+            umd_wk[umd_wn] = 2; umd_wk[umd_wn + 1] = s;
+            memcpy(umd_wk + umd_wn + 2, umd_ch + umd_hd[4], s);
+            umd_wn += 2 + s;
+        );
+    ) : (
+        c0 = UMD_HS + umd_ne * UMD_ES; s = c0 + umd_cn;
+        (umd_wn + 2 + s > UMD_WMX) ? umd_Fail(0886, "too many modules in these settings") : (
+            umd_wk[umd_wn] = 1; umd_wk[umd_wn + 1] = s;
+            b = umd_wk + umd_wn + 2;
+            memcpy(b, umd_hd, UMD_HS);
+            b[0] = 'umd1'; b[1] = 0; b[2] = s; b[3] = umd_ne;
+            b[4] += c0; b[6] += c0; b[8] += c0; // (the offsets : from the block)
+            memcpy(b + UMD_HS, umd_el, umd_ne * UMD_ES);
+            e = 0; loop(umd_ne, p = b + UMD_HS + e * UMD_ES; p[2] += c0; p[12] += c0; e += 1;);
+            (umd_cn > 0) ? memcpy(b + c0, umd_ch, umd_cn);
+            umd_wn += 2 + s;
+        );
+    );
+);
+
+// A block UserModule (its word read) : read up to End, or the first word that is not its own
+function umd_Tb() local(w, go, e, k, rm)
+(
+    umd_ne = 0; umd_cn = 0; rm = 0; e = -1;
+    memset(umd_hd, 0, UMD_HS); umd_hd[10] = 8;
+    w = umd_Peek();
+    (mSL_isString(w) || (umd_IsIdt(w) && !umd_IsKey(w))) ? (
+        umd_Text("UserModule"); umd_hd[4] = umd_to; umd_hd[5] = umd_tl;
+        ((umd_err === 0) && (umd_tl === 0)) ? umd_Fail(0882, "UserModule \"\" : its name is empty");
+    ) : (
+        sprintf(#umd_m, "UserModule %s : a \"name\" is expected", umd_Word(w));
+        umd_Fail(0882, #umd_m);
+    );
+    go = (umd_err === 0);
+    while (go && (umd_err === 0)) (
+        w = umd_Peek();
+        ((k = umd_Kind(w)) > 0) ? ( umd_Next(); umd_ElEnd(e); e = umd_ElNew(k); ) :
+        (w === umd_kShort) ? ( umd_Next(); umd_Text("short"); umd_hd[6] = umd_to; umd_hd[7] = umd_tl; ) :
+        (w === umd_kScript) ? ( umd_Next(); umd_Text("script"); umd_hd[8] = umd_to; umd_hd[9] = umd_tl; ) :
+        (w === umd_kColumns) ? ( umd_Next(); umd_hd[10] = floor(umd_Num("columns", 1, 16)); ) :
+        (w === umd_kRemove) ? ( umd_Next(); rm = 1; ) :
+        ((e >= 0) && umd_ElKey(e, w)) ? 0 :
+        umd_IsElKey(w) ? (
+            sprintf(#umd_m, "%s : a key of an element, before any element", umd_Word(w));
+            umd_Fail(0883, #umd_m);
+        ) :
+        ((w === umd_kEnd) || (w === umd_kEnd2)) ? ( umd_Next(); go = 0; ) : (go = 0);
+    );
+    umd_ElEnd(e);
+    (umd_err === 0) ? umd_Put(rm);
+    umd_err;
+);
+
+// The host's analysis of the settings : the words tbl[0 ... n - 1], p the position after the word UserModule ; returns
+// the position of the first word after the block ; umd_err : 0 or the error (already in the log)
+function umd_Block(tbl, n, p)
+(
+    umd_tbl = tbl; umd_n = n; umd_p = p; umd_err = 0;
+    umd_Tb();
+    umd_p;
+);
+// at the start of the analysis of the settings : the modules staged so far are kept, those read now are added after them
+function umd_Mark() ( umd_wn0 = umd_wn; umd_err = 0; );
+// at its end : without error the modules read are staged (umd_Frame installs them), otherwise forgotten
+function umd_Stage(ok)
+(
+    ok ? ( umd_wn0 = umd_wn; umd_rdy = (umd_wn > 0); ) : ( umd_wn = umd_wn0; );
+);
+
+<? _suppress = 0; ?>
+
+
+<? umd_part != 2 ? _suppress = 1; ?>
+
+// the characters off ... off + n - 1 of the block b into the string s
+function umd_Chars(b, off, n, s) local(i, c)
+(
+    strcpy(s, "");
+    i = 0;
+    loop(max(0, n|0),
+        c = b[off + i];
+        (c > 0) ? ( strcpy(#umd_c1, " "); str_setchar(#umd_c1, 0, c, 'cu'); strcat(s, #umd_c1); );
+        i += 1;
+    );
+    s;
+);
+function umd_Name(b, s) ( umd_Chars(b, b[4], b[5], s); );
+// the name of the block b is the n characters at q (1 / 0)
+function umd_NameIs(b, q, n) local(i, r)
+(
+    r = (b[5] === n); i = 0;
+    while (r && (i < n)) ( r = (b[b[4] + i] === q[i]); i += 1; );
+    r;
+);
+// the id of the module named by the n characters at q, or 0
+function umd_Find(q, n) local(k, r)
+(
+    r = 0; k = 1;
+    while (!r && (k <= UMD_IDMX)) ( ((umd_Blk(k) > 0) && umd_NameIs(umd_list[k], q, n)) ? (r = k); k += 1; );
+    r;
+);
+
+// the list of the modules (allocated at the first module), kept from the GC by the host's slot
+function umd_ListOk()
+(
+    (umd_list <= 0) ? (
+        umd_list = mSL_Dyn_Alloc(UMD_IDMX + 1, 'umdl', mSL_StM_FlClear);
+        (umd_list > 0) ? memset(umd_list, 0, UMD_IDMX + 1);
+    );
+    ((umd_list > 0) && (umd_prot >= 0)) ? mm_usr_prot[umd_prot] = umd_list;
+    umd_list > 0;
+);
+
+// ====== (step 3) The diffusions : a line typed (or pasted), its matrix, a configuration of the host given to a projector
+
+// the next token of the text s from umd_pi (umd_pn0 : its length) : 0 the end, 1 a number (umd_tv), '>', ',', ';', ':' ;
+// -1 anything else
+function umd_Tok(s) local(c, v, f, d)
+(
+    while ((umd_pi < umd_pn0) && (str_getchar(s, umd_pi, 'cu') <= 32)) (umd_pi += 1);
+    (umd_pi >= umd_pn0) ? 0 : (
+        c = str_getchar(s, umd_pi, 'cu');
+        (((c >= '0') && (c <= '9')) || (c === '.')) ? (
+            v = 0; f = 0; d = 0.1;
+            while ((umd_pi < umd_pn0) && ((((c = str_getchar(s, umd_pi, 'cu')) >= '0') && (c <= '9')) || ((c === '.') && !f))) (
+                (c === '.') ? (f = 1) : f ? ( v += (c - '0') * d; d *= 0.1; ) : ( v = v * 10 + c - '0'; );
+                umd_pi += 1;
+            );
+            umd_tv = v;
+            1;
+        ) : (
+            umd_pi += 1;
+            ((c === '>') || (c === ',') || (c === ';') || (c === ':')) ? c : -1;
+        );
+    );
+);
+
+// The text s of a diffusion, "1 > 1 ; 2 > 2, 3 0.5" : for each input s, its outputs d and their weights w (1 by default),
+// "s > d [w], d [w] ..." separated by ";" (an empty one ignored ; "conf ... :" before it ignored ; the same output twice :
+// the sum) ; the inputs 1 ... ni, the outputs 1 ... no, a weight 0 ... 1000 ; into umd_mx ; 1 if valid (one output at
+// least), 0 otherwise
+function umd_DiffParse(s, ni, no) local(t, st, src, dst, w, n, ok, c)
+(
+    memset(umd_mx, 0, UMD_DMX * UMD_DMX);
+    umd_pn0 = strlen(s); umd_pi = 0; ok = 1; n = 0;
+    while ((umd_pi < umd_pn0) && (str_getchar(s, umd_pi, 'cu') <= 32)) (umd_pi += 1);
+    c = (umd_pi < umd_pn0) ? str_getchar(s, umd_pi, 'cu') : 0;
+    ((c === 'c') || (c === 'C')) ? (
+        while ((umd_pi < umd_pn0) && (str_getchar(s, umd_pi, 'cu') !== ':')) (umd_pi += 1);
+        ok = (umd_pi < umd_pn0); umd_pi += 1;
+    );
+    st = 0;
+    while (ok && (st >= 0)) (
+        t = umd_Tok(s);
+        (st === 0) ? (
+            (t === 0) ? (st = -1) : (t === ';') ? (st = 0) :
+            ((t === 1) && (umd_tv === floor(umd_tv)) && (umd_tv >= 1) && (umd_tv <= ni)) ? ( src = umd_tv; st = 1; ) : (ok = 0);
+        ) :
+        (st === 1) ? ( (t === '>') ? (st = 2) : (ok = 0); ) :
+        (st === 2) ? (
+            ((t === 1) && (umd_tv === floor(umd_tv)) && (umd_tv >= 1) && (umd_tv <= no)) ? ( dst = umd_tv; w = 1; st = 3; ) : (ok = 0);
+        ) : (
+            // (3 : after an output, 4 : after its weight)
+            ((st === 3) && (t === 1)) ? ( (umd_tv <= 1000) ? ( w = umd_tv; st = 4; ) : (ok = 0); ) :
+            ((t === ',') || (t === ';') || (t === 0)) ? (
+                umd_mx[(src - 1) * UMD_DMX + dst - 1] += w; n += 1;
+                st = (t === ',') ? 2 : (t === ';') ? 0 : -1;
+            ) : (ok = 0);
+        );
+    );
+    ok && (n > 0);
+);
+
+// the text of the matrix mx into s : "1 > 1 ; 2 > 2, 3 0.5" (the weights 1 not written)
+function umd_DiffText(mx, s) local(i, j, p, k)
+(
+    strcpy(s, "");
+    i = 0;
+    loop(UMD_DMX,
+        p = mx + i * UMD_DMX; k = 0; j = 0;
+        loop(UMD_DMX,
+            (p[j] > 0) ? (
+                (k === 0) ? ( (strlen(s) > 0) ? strcat(s, " ; "); sprintf(#umd_dt, "%d > ", i + 1); strcat(s, #umd_dt); ) :
+                    strcat(s, ", ");
+                (p[j] === 1) ? sprintf(#umd_dt, "%d", j + 1) : sprintf(#umd_dt, "%d %g", j + 1, p[j]);
+                strcat(s, #umd_dt);
+                k += 1;
+            );
+            j += 1;
+        );
+        i += 1;
+    );
+    s;
+);
+
+// the name of the configuration of the diffusion p of the module b (conf "name", else the name of the module) into s
+function umd_DiffName(b, p, s)
+(
+    (p[13] > 0) ? umd_Chars(b, p[12], p[13], s) : umd_Name(b, s);
+    umd_HostConfNorm(s);
+);
+// the number of its configuration (conf n ; a name : found by the host, kept in p[7], -1 : not found) ; create : a new
+// number if none ; 0 : none
+function umd_DiffNum(b, p, create) local(c)
+(
+    (p[14] > 0) ? p[14] : (
+        umd_DiffName(b, p, #umd_dnm);
+        c = p[7];
+        ((c > 0) && umd_HostConfIs(c, #umd_dnm)) ? c : (
+            ((c !== -1) || create) ? (
+                c = umd_HostConfNamed(#umd_dnm);
+                ((c <= 0) && create) ? (c = umd_HostConfNew());
+                p[7] = (c > 0) ? c : -1;
+            ) : (c = 0);
+            max(0, c);
+        );
+    );
+);
+
+// The text s applied to the diffusion p of the module b : valid, its configuration defined by its matrix and given to the
+// projector (umd_HostDiffSet) ; umd_dBad : 0, 1 not a diffusion (the channels : umd_HostDiffIO), 2 not kept
+function umd_DiffApply(b, p, s) local(c)
+(
+    umd_HostDiffIO();
+    umd_DiffParse(s, umd_dni, umd_dno) ? (
+        c = umd_DiffNum(b, p, 1);
+        umd_dBad = ((c > 0) && umd_HostDiffSet(p[4] - 1, p[5], c, (p[14] > 0) ? 0 : #umd_dnm, umd_mx)) ? 0 : 2;
+        umd_dGen += 1;
+    ) : (umd_dBad = 1);
+    umd_dBad;
+);
+
+// The diffusions of the module k, at its definition : their configurations defined by init, else the identity (1 > 1 ;
+// 2 > 2 ... as many as the inputs and the outputs of the track), given to their projectors
+function umd_DiffInits(k) local(b, e, p, i, n)
+(
+    b = umd_Blk(k);
+    e = 0;
+    loop((b > 0) ? b[3] : 0,
+        p = b + UMD_HS + e * UMD_ES;
+        (p[0] === UMD_TY_DIFF) ? (
+            p[7] = 0;
+            umd_HostDiffIO();
+            (p[3] > 0) ? umd_Chars(b, p[2], p[3], #umd_dl2) : (
+                strcpy(#umd_dl2, ""); n = min(umd_dni, umd_dno); i = 1;
+                loop(n, (i > 1) ? strcat(#umd_dl2, " ; "); sprintf(#umd_dt, "%d > %d", i, i); strcat(#umd_dl2, #umd_dt); i += 1;);
+            );
+            umd_DiffApply(b, p, #umd_dl2) ? (
+                (umd_dBad === 1) ? sprintf(#umd_t, "not a diffusion of %d input%s on %d output%s", umd_dni, (umd_dni > 1) ? "s" : "",
+                    umd_dno, (umd_dno > 1) ? "s" : "") : strcpy(#umd_t, "no configuration (no number free, or no memory)");
+                sprintf(#umd_dm, "ERR: 0890    User module \"%s\" : diffusion \"%s\" : %s", umd_Name(b, #umd_dn), #umd_dl2, #umd_t);
+                mSL_log(SysLogBox, #umd_dm);
+                mSL_ErrNote(0890, #umd_dm);
+            );
+        );
+        e += 1;
+    );
+);
+
+// the text shown by the line of the diffusion p (its element id) : that of the weights of its configuration (#umd_dShow,
+// its matrix umd_mxS) ; made again when the element, the configuration, its block (umd_HostDiffKey) or umd_dGen change
+function umd_DiffShow(id, b, p) local(c, key)
+(
+    c = umd_DiffNum(b, p, 0); key = umd_HostDiffKey(c);
+    ((id !== umd_sId) || (c !== umd_sC) || (key !== umd_sK) || (umd_dGen !== umd_sG)) ? (
+        umd_HostDiffGet(c, umd_mxS);
+        umd_DiffText(umd_mxS, #umd_dShow);
+        umd_sId = id; umd_sC = c; umd_sK = key; umd_sG = umd_dGen;
+    );
+);
+
+// the text of the clipboard (#mcon_clip, see mSL_Console : mcon_PasteOther) for the diffusion umd_dPst : the line feeds,
+// the tabs, several spaces : one space ; inserted at the cursor of the line being edited, else it replaces the line (then
+// edited : the text pasted is seen, red if it is not a diffusion) ; applied
+function umd_DiffPasted() local(k, e, b, p, n, i, c, sp)
+(
+    k = floor((umd_dPst - 1) / 256); e = (umd_dPst - 1) % 256;
+    b = umd_Blk(k);
+    ((b > 0) && (e < b[3]) && ((b + UMD_HS + e * UMD_ES)[0] === UMD_TY_DIFF)) ? (
+        p = b + UMD_HS + e * UMD_ES;
+        strcpy(#umd_dw, ""); n = strlen(#mcon_clip); i = 0; sp = 0;
+        loop(n,
+            c = str_getchar(#mcon_clip, i, 'cu');
+            (c <= 32) ? (sp = 1) : (
+                (sp && (strlen(#umd_dw) > 0)) ? strcat(#umd_dw, " ");
+                sp = 0;
+                str_setchar(#umd_dw, -0.25, c, 'cu');
+            );
+            i += 1;
+        );
+        ((umd_dFoc === umd_dPst) && !umd_dPrep) ? (
+            strcpy_substr(#umd_dw2, #umd_dLine, 0, umd_dCur); strcat(#umd_dw2, #umd_dw);
+            strcpy_from(#umd_dw3, #umd_dLine, umd_dCur); strcat(#umd_dw2, #umd_dw3);
+            strcpy(#umd_dLine, #umd_dw2);
+            umd_dCur += strlen(#umd_dw);
+        ) : (
+            umd_DiffShow(umd_dPst, b, p);
+            strcpy(#umd_dSave, #umd_dShow);
+            strcpy(#umd_dLine, #umd_dw);
+            umd_dCur = strlen(#umd_dLine); umd_dOff = 0;
+            umd_dFoc = umd_dPst;
+        );
+        umd_DiffApply(b, p, #umd_dLine);
+        ui_GFXdoNow |= 4;
+    );
+);
+
+// the size of a cell of the matrix in the width w (ui units ; the channels : umd_HostDiffIO)
+function umd_DiffCell(w) ( umd_HostDiffIO(); max(4, min(24, floor(w / (umd_dno + 1)))); );
+
+// the module src (s words) installed under the id k : a new block ; 1, or 0 (no memory)
+function umd_Install(src, s, k) local(b)
+(
+    b = mSL_Dyn_Alloc(s, 'umod', 0);
+    (b > 0) ? ( memcpy(b, src, s); b[1] = k; umd_list[k] = b; 1; ) : 0;
+);
+
+// a definition staged (src, s words) : the module of the same name replaced (its id kept), or a new id
+function umd_Define(src, s) local(k, ok)
+(
+    umd_Chars(src, src[4], src[5], #umd_dn);
+    k = umd_ListOk() ? umd_Find(src + src[4], src[5]) : -1;
+    (k === 0) ? ( k = 1; while ((k <= UMD_IDMX) && (umd_list[k] > 0)) (k += 1); (k > UMD_IDMX) ? (k = -2); );
+    ok = (k > 0) ? umd_Install(src, s, k) : 0;
+    ok ? (
+        sprintf(#umd_dm, "User module \"%s\" : %d element%s (module %d)", #umd_dn, src[3], (src[3] > 1) ? "s" : "", UMD_M0 + k);
+        mSL_log(SysLogBox, #umd_dm);
+        (floor((umd_dFoc - 1) / 256) === k) ? ( umd_dFoc = 0; GM_ktext = 0; );
+        umd_sId = -1;
+        umd_DiffInits(k); // (step 3 : its diffusions applied)
+    ) : (
+        sprintf(#umd_dm, "ERR: 0888    User module \"%s\" : %s", #umd_dn,
+            (k === -2) ? "255 user modules already" : "no memory for it");
+        mSL_log(SysLogBox, #umd_dm);
+        mSL_ErrNote(0888, #umd_dm);
+    );
+);
+
+// a removal staged (the n characters of its name at q)
+function umd_Remove(q, n) local(k)
+(
+    umd_Chars(q, 0, n, #umd_dn);
+    k = umd_Find(q, n);
+    (k > 0) ? (
+        umd_list[k] = 0; // (its block : freed by the GC)
+        (floor((umd_dFoc - 1) / 256) === k) ? ( umd_dFoc = 0; GM_ktext = 0; );
+        umd_sId = -1;
+        sprintf(#umd_dm, "User module \"%s\" removed (module %d)", #umd_dn, UMD_M0 + k);
+    ) : (
+        sprintf(#umd_dm, "User module \"%s\" : remove : no such module", #umd_dn);
+    );
+    mSL_log(SysLogBox, #umd_dm);
+);
+
+// the modules loaded by @serialize (umd_stg : [id, size, the block] ...) replace all the modules
+function umd_LoadApply() local(p, k, s, n)
+(
+    (umd_list > 0) ? memset(umd_list, 0, UMD_IDMX + 1);
+    n = 0; p = 0;
+    (umd_stgN > 0) ? (
+        umd_ListOk() ? (
+            while (p < umd_stgN) (
+                k = umd_stg[p]; s = umd_stg[p + 1];
+                ((k >= 1) && (k <= UMD_IDMX) && (s >= UMD_HS) && (umd_stg[p + 2] === 'umd1') && (umd_stg[p + 4] === s)) ?
+                    (umd_Install(umd_stg + p + 2, s, k) ? (n += 1));
+                p += 2 + s;
+            );
+        );
+        sprintf(#umd_dm, "User modules : %d loaded%s", n, (umd_lost > 0) ? sprintf(#umd_t, " (%d lost : too large)", umd_lost) : "");
+        mSL_log(SysLogBox, #umd_dm);
+    );
+    umd_stgN = 0; umd_lost = 0;
+);
+
+// the sub-menu "User" of the Studio menu (mSL_Panes : pns_USet, pns_UCnt), rebuilt
+function umd_Menu() local(k, b)
+(
+    pns_UCnt = 0;
+    k = 1;
+    loop(UMD_IDMX,
+        (((b = umd_Blk(k)) > 0) && (pns_UCnt < pns_UMx)) ? (
+            pns_USet(pns_UCnt, UMD_M0 + k, umd_Name(b, #umd_t));
+            pns_UCnt += 1;
+        );
+        k += 1;
+    );
+    mkModuleMenu();
+    ui_GFXdoNow |= 4;
+);
+
+// At each run of @gfx (even when the window is closed) : the modules loaded by @serialize, then those staged by the
+// settings ; the Studio menu rebuilt after a change
+function umd_Frame() local(p, op, s, chg)
+(
+    chg = 0;
+    // (step 3) a paste asked for a diffusion : the answer of CMGS-auxiliary.eel (mSL_Console)
+    umd_dPst ? (
+        mcon_PastePoll();
+        mcon_pgot ? ( mcon_pgot = 0; mcon_ptgt = 0; umd_DiffPasted(); umd_dPst = 0; ) :
+        (mcon_pq <= 0) ? ( umd_dPst = 0; mcon_ptgt = 0; );
+    );
+    umd_ldRdy ? ( umd_ldRdy = 0; umd_LoadApply(); chg = 1; );
+    umd_rdy ? (
+        umd_rdy = 0; p = 0;
+        while (p < umd_wn) (
+            op = umd_wk[p]; s = umd_wk[p + 1];
+            (op === 1) ? umd_Define(umd_wk + p + 2, s) : (op === 2) ? umd_Remove(umd_wk + p + 2, s);
+            p += 2 + s;
+        );
+        umd_wn = umd_wn0 = 0;
+        chg = 1;
+    );
+    chg ? umd_Menu();
+);
+
+// the binding of the element p (#umd_bt) : "Projector 1 volume" ; "" : none
+function umd_BindText(p) local(o, s)
+(
+    strcpy(#umd_bt, "");
+    ((o = p[4] - 1) >= 0) ? (
+        sprintf(#umd_bt, "%s %d", (o < umd_boN) ? umd_boNam[o] : "?", p[5]);
+        ((s = p[6] - 1) >= 0) ? ( strcat(#umd_bt, " "); strcat(#umd_bt, (s < umd_bsN) ? umd_bsNam[s] : "?"); );
+    );
+    #umd_bt;
+);
+
+// the line of the element e of the module b (step 1 : its description) into s
+function umd_ElLine(b, e, s) local(p, k, i, n, c)
+(
+    p = b + UMD_HS + e * UMD_ES; k = p[0];
+    (k === UMD_TY_TEXT) ? umd_Chars(b, p[2], p[3], s) :
+    (k === UMD_TY_SEP) ? strcpy(s, "--------------------------------") : (
+        sprintf(s, "%s", umd_KindName(k));
+        (p[1] !== 0) ? ( strcat(s, " "); strcat(s, mSL_edit_value(#umd_v, p[1])); );
+        (p[3] > 0) ? (
+            umd_Chars(b, p[2], p[3], #umd_t);
+            (k === UMD_TY_PAD) ? (
+                // the cells : "A | B | C"
+                strcpy(#umd_l, ""); n = strlen(#umd_t); i = 0;
+                loop(n, c = str_getchar(#umd_t, i, 'cu');
+                    (c === '|') ? strcat(#umd_l, " | ") : ( strcpy(#umd_c1, " "); str_setchar(#umd_c1, 0, c, 'cu'); strcat(#umd_l, #umd_c1); );
+                    i += 1;
+                );
+                strcat(s, " [ "); strcat(s, #umd_l); strcat(s, " ]");
+            ) : (
+                strcat(s, " \""); strcat(s, #umd_t); strcat(s, "\"");
+            );
+        );
+        (p[4] > 0) ? ( strcat(s, "  -> "); strcat(s, umd_BindText(p)); );
+        (k === UMD_TY_DIFF) ? (
+            (p[14] > 0) ? strcat(s, sprintf(#umd_t, ", conf %d", p[14])) :
+            (p[13] > 0) ? ( strcat(s, ", conf \""); strcat(s, umd_Chars(b, p[12], p[13], #umd_t)); strcat(s, "\""); );
+        );
+    );
+    s;
+);
+
+// (step 2) the label of the slider or the dial of the element p of the block b, for slider_ctl (#umd_lab) : its label, or
+// its name, or the name of its setting, its "%" doubled ; then ": " and its format (fmt, or that of the host)
+function umd_CtlLab(b, p) local(i, n, c, s)
+(
+    (p[3] > 0) ? umd_Chars(b, p[2], p[3], #umd_t) :
+    (p[1] !== 0) ? mSL_edit_value(#umd_t, p[1]) :
+    (((s = p[6] - 1) >= 0) && (s < umd_bsN)) ? strcpy(#umd_t, umd_bsNam[s]) : strcpy(#umd_t, "?");
+    strcpy(#umd_lab, ""); n = strlen(#umd_t); i = 0;
+    loop(n,
+        c = str_getchar(#umd_t, i, 'cu');
+        strcpy(#umd_c1, " "); str_setchar(#umd_c1, 0, c, 'cu'); strcat(#umd_lab, #umd_c1);
+        (c === '%') ? strcat(#umd_lab, "%");
+        i += 1;
+    );
+    strcat(#umd_lab, ": ");
+    (p[13] > 0) ? strcat(#umd_lab, umd_Chars(b, p[12], p[13], #umd_t)) : strcat(#umd_lab, #umd_hfmt);
+    #umd_lab;
+);
+// the range of the element p bound to a numeric setting (umd_HostRange of the host : 1) : its min, max, default within it
+function umd_CtlRange(p)
+(
+    umd_HostRange(p[4] - 1, p[5], p[6] - 1) ? (
+        (p[15] & 1) ? umd_lo = max(umd_lo, min(umd_hi, p[9]));
+        (p[15] & 2) ? umd_hi = max(umd_lo, min(umd_hi, p[10]));
+        umd_def = (p[15] & 4) ? max(umd_lo, min(umd_hi, p[11])) : max(umd_lo, min(umd_hi, umd_def));
+        1;
+    ) : 0;
+);
+// the geometry of the pad of the element p (columns : those of the module) : umd_pn cells, umd_pnc columns, umd_pnl lines
+function umd_PadGeo(b, p, cols)
+(
+    umd_pn = min(UMD_PADC, umd_CellCnt(b, p[2], p[3]));
+    umd_pnc = max(1, (p[8] > 1) ? ceil(umd_pn / p[8]) : min(umd_pn, max(1, cols)));
+    umd_pnl = max(1, ceil(umd_pn / umd_pnc));
+);
+// the count of the dials from the element e on (consecutive : one grid)
+function umd_DialRun(b, e) local(n)
+(
+    n = 0;
+    while ((e + n < b[3]) && ((b + UMD_HS + (e + n) * UMD_ES)[0] === UMD_TY_DIAL)) (n += 1);
+    n;
+);
+// the height of the element e of the module b (igb : its module number ; the dials : the first one of a grid has the
+// height of the grid, the others 0 ; w : the width of the elements)
+function umd_ElH(b, e, igb, w) local(p, k, n)
+(
+    p = b + UMD_HS + e * UMD_ES; k = p[0];
+    (k === UMD_TY_PAD) ? ( umd_PadGeo(b, p, b[10]); uix_jpadHeight(umd_pnl) + 4; ) :
+    (k === UMD_TY_SLIDER) ? ui_jd_slidh + 2 :
+    (k === UMD_TY_DIAL) ? (
+        ((e > 0) && ((p - UMD_ES)[0] === UMD_TY_DIAL)) ? 0 : (
+            n = umd_DialRun(b, e);
+            uix_jdl_geo(igb, w);
+            ceil(n / max(1, min(uix_jdl_nc, n))) * uix_jdl_ch + 4;
+        );
+    ) :
+    (k === UMD_TY_SEP) ? 9 :
+    (k === UMD_TY_DIFF) ? ( umd_HostDiffIO(); ui_texth() + 8 + (umd_dni + 1) * umd_DiffCell(w - 4) + 6; ) :
+    ui_texth() + 2;
+);
+
+// the pad element p of the module b (pad : the pad of the pool) : its cells, the cell of the value of its setting lit ; a
+// left clic on a cell gives its value to the setting (a pad without bind : inert until the scripts, step 4)
+function umd_PadEl(b, p, pad) local(labs, colrs, o, n, s, cur, i, j, c, zz, q, k)
+(
+    umd_PadGeo(b, p, b[10]);
+    pad[ui_jpad_nli] = umd_pnl; pad[ui_jpad_nco] = umd_pnc; pad[ui_jpad_siz] = umd_pn; pad[ui_jpad_linc] = umd_pnc;
+    labs = pad + pad[ui_jpad_labs]; colrs = pad + pad[ui_jpad_clrs];
+    mSL_setStrArray(labs, umd_pn);
+    // the labels : the cells "A|B|C"
+    i = 0; j = 0; q = p[2]; k = 0;
+    loop(p[3],
+        c = b[q + k];
+        (c === '|') ? ( j += 1; ) : (j < umd_pn) ? ( strcpy(#umd_c1, " "); str_setchar(#umd_c1, 0, c, 'cu'); strcat(labs[j], #umd_c1); );
+        k += 1;
+    );
+    o = p[4] - 1; n = p[5]; s = p[6] - 1;
+    cur = (s >= 0) ? umd_HostGet(o, n, s) : -(10^30);
+    i = 0;
+    loop(umd_pn,
+        colrs[i] = -1;
+        c = (s >= 0) ? umd_HostChoice(o, s, i) : -1;
+        ui_jpad_role(pad, i, (strlen(labs[i]) === 0) ? ui_jpad_rl_empty : ((s >= 0) && (c === cur)) ? umd_HostRole(s, c) :
+            ui_jpad_rl_choice);
+        ui_jpad_mark(pad, i, (s >= 0) && (c === cur) && (c >= 0), (s >= 0) && (c < 0));
+        ui_jpad_lock(pad, i, 0);
+        i += 1;
+    );
+    // the roles of the user (roles "..."), over those
+    (p[13] > 0) ? ui_jpad_roles_set(pad, 0, umd_Chars(b, p[12], p[13], #umd_t));
+    zz = control_jpad(pad);
+    (zz > 0) ? (
+        ui_GFXdoNow |= 4;
+        ((zz & ui_jpad_ev_lmc) && (s >= 0)) ? (
+            i = pad[ui_jpad_last] - 1;
+            c = umd_HostChoice(o, s, i);
+            (c >= 0) ? umd_HostSet(o, n, s, c);
+        );
+    );
+);
+
+// a slider bound to a numeric setting (right clic : its default)
+function umd_SliderEl(b, p) local(o, n, s, v, r)
+(
+    o = p[4] - 1; n = p[5]; s = p[6] - 1;
+    ui_split_top(ui_jd_slidh + 2);
+        umd_CtlRange(p) ? (
+            v = umd_HostGet(o, n, s);
+            r = uix_slider_ctl0(umd_CtlLab(b, p), v, umd_lo, umd_hi, umd_slope, umd_def, umd_rnd);
+            (r & 8) ? umd_HostSet(o, n, s, umd_def) : (r != 0) ? umd_HostSet(o, n, s, max(umd_lo, min(umd_hi, uix_jsl_val)));
+        );
+    ui_pop();
+);
+
+// the grid of the dials from the element e (their count nd) of the module igb ; each one known by the index of its element
+function umd_DialsEl(b, e, nd, igb, h) local(p, j, nc, cw, x0, y0, o, n, s, v, r)
+(
+    ui_split_top(h);
+        uix_jdl_geo(igb, ui_width());
+        nc = max(1, min(uix_jdl_nc, nd));
+        cw = (uix_jdl_cwf > 0) ? uix_jdl_cwf : ui_width() / nc;
+        x0 = ui_left() + ((uix_jdl_cwf > 0) ? floor(max(0, ui_width() - nc * cw) * uix_jdl_pf) : 0); y0 = ui_top() + 2;
+        j = 0;
+        loop(nd,
+            p = b + UMD_HS + (e + j) * UMD_ES;
+            o = p[4] - 1; n = p[5]; s = p[6] - 1;
+            umd_CtlRange(p) ? (
+                ui_push();
+                    ui_set_rect(x0 + (j % nc) * cw, y0 + floor(j / nc) * uix_jdl_ch, cw, uix_jdl_ch);
+                    uix_jdl_m = igb; uix_jdl_man = 1; uix_jdl_mk = e + j;
+                    v = umd_HostGet(o, n, s);
+                    r = ui_jdial_ctl(umd_CtlLab(b, p), v, umd_lo, umd_hi, umd_slope, umd_def, umd_rnd);
+                    uix_jdl_man = 0;
+                    (r & 8) ? umd_HostSet(o, n, s, umd_def) : (r & 1) ? umd_HostSet(o, n, s, max(umd_lo, min(umd_hi, uix_jsl_val)));
+                ui_pop();
+            );
+            j += 1;
+        );
+    ui_pop();
+);
+
+// a value shown : "label : its value" (its format : fmt, or that of the host)
+function umd_ValueEl(b, p) local(o, n, s, v)
+(
+    o = p[4] - 1; n = p[5]; s = p[6] - 1;
+    (p[3] > 0) ? umd_Chars(b, p[2], p[3], #umd_sl) : (p[1] !== 0) ? mSL_edit_value(#umd_sl, p[1]) :
+        ((s >= 0) && (s < umd_bsN)) ? strcpy(#umd_sl, umd_bsNam[s]) : strcpy(#umd_sl, "");
+    (s >= 0) ? (
+        v = umd_HostGet(o, n, s);
+        umd_CtlRange(p) ? (
+            (p[13] > 0) ? umd_Chars(b, p[12], p[13], #umd_t) : strcpy(#umd_t, #umd_hfmt);
+            sprintf(#umd_v, #umd_t, v);
+        ) : umd_HostText(o, n, s, v, #umd_v);
+        (strlen(#umd_sl) > 0) ? strcat(#umd_sl, " : ");
+        strcat(#umd_sl, #umd_v);
+    );
+    ui_split_top(ui_texth() + 2); ui_text(#umd_sl); ui_pop();
+);
+
+// (step 3) a key typed in the line of the diffusion p of the module b (it has the keyboard) : each change applied (heard
+// at once when it is a diffusion) ; Enter : the line left ; Esc : its text when it was clicked, applied ; Cmd+V : paste
+function umd_DiffKey(b, p, c) local(n, chg)
+(
+    n = strlen(#umd_dLine); chg = 0;
+    ((c >= 32) && (c < 127)) ? (
+        (n < 4000) ? (
+            strcpy_substr(#umd_dw, #umd_dLine, 0, umd_dCur);
+            sprintf(#umd_dw2, "%c", c); strcat(#umd_dw, #umd_dw2);
+            strcpy_from(#umd_dw2, #umd_dLine, umd_dCur); strcat(#umd_dw, #umd_dw2);
+            strcpy(#umd_dLine, #umd_dw);
+            umd_dCur += 1; chg = 1;
+        );
+    ) :
+    (c === 8) ? (
+        (umd_dCur > 0) ? (
+            strcpy_substr(#umd_dw, #umd_dLine, 0, umd_dCur - 1);
+            strcpy_from(#umd_dw2, #umd_dLine, umd_dCur); strcat(#umd_dw, #umd_dw2);
+            strcpy(#umd_dLine, #umd_dw);
+            umd_dCur -= 1; chg = 1;
+        );
+    ) :
+    (c === 'del') ? (
+        (umd_dCur < n) ? (
+            strcpy_substr(#umd_dw, #umd_dLine, 0, umd_dCur);
+            strcpy_from(#umd_dw2, #umd_dLine, umd_dCur + 1); strcat(#umd_dw, #umd_dw2);
+            strcpy(#umd_dLine, #umd_dw);
+            chg = 1;
+        );
+    ) :
+    (c === 'left') ? (umd_dCur = max(0, umd_dCur - 1)) :
+    (c === 'rght') ? (umd_dCur = min(n, umd_dCur + 1)) :
+    (c === 'home') ? (umd_dCur = 0) :
+    (c === 'end') ? (umd_dCur = n) :
+    (c === 13) ? ( umd_dFoc = 0; GM_ktext = 0; ) :
+    (c === 27) ? ( strcpy(#umd_dLine, #umd_dSave); chg = 1; umd_dFoc = 0; GM_ktext = 0; ) :
+    (c === 22) ? ( (umd_dPst === 0) ? ( umd_dPst = umd_dFoc; umd_dPrep = 0; mcon_PasteOther(); ); );
+    chg ? umd_DiffApply(b, p, #umd_dLine);
+);
+
+// the line of the diffusion p (its element id) : the text of its configuration ; a clic : edited in place (red while it is
+// not a diffusion ; the configuration keeps the last one that was)
+function umd_DiffLine(id, b, p) local(foc, n, c, t, rgb, xr, yb)
+(
+    foc = (umd_dFoc === id);
+    ui_push();
+        control_background_inset(0);
+        rgb = (uix_drawconfig_current[0] << 16) | (uix_drawconfig_current[1] << 8) | uix_drawconfig_current[2];
+        ui_align(0, 0.5);
+        ui_mouse_down(1) ? (
+            !foc ? (
+                umd_DiffShow(id, b, p);
+                strcpy(#umd_dLine, #umd_dShow); strcpy(#umd_dSave, #umd_dShow);
+                umd_dBad = 0; umd_dOff = 0; umd_dFoc = id; foc = 1;
+            );
+            strcpy_from(#umd_dw, #umd_dLine, umd_dOff);
+            umd_dCur = min(strlen(#umd_dLine), umd_dOff + uix_control_closest_substring_width(#umd_dw, ui_mouse_x() - ui_padding_x()));
+            uix_control_cursortimeoffset = time_precise();
+        );
+        (foc && ui_mouse_down_outside(1)) ? ( umd_dFoc = 0; foc = 0; GM_ktext = 0; );
+        foc ? (
+            GM_ktext = 2; // (the keys : for this frame and the next one ; see GM_key_frame)
+            c = uix_latestchar;
+            (c > 0) ? (
+                uix_latestchar = 0; // (one key per frame, as GM_key_take)
+                umd_DiffKey(b, p, c);
+                uix_control_cursortimeoffset = time_precise();
+            );
+            ui_GFXdoNow |= 4; // (the cursor blinks)
+        );
+        foc = (umd_dFoc === id);
+        ui_push();
+            ui_pad(-1, 0);
+            ui_font_refresh();
+            xr = ui_left_retina() + ui_width_retina(); yb = ui_top_retina() + ui_height_retina();
+            gfx_x = ui_left_retina(); gfx_y = ui_top_retina() + floor((ui_height_retina() - gfx_texth) / 2);
+            foc ? (
+                n = strlen(#umd_dLine); umd_dCur = max(0, min(n, umd_dCur));
+                umd_dOff = max(0, min(umd_dOff, umd_dCur));
+                strcpy_substr(#umd_dw, #umd_dLine, umd_dOff, umd_dCur - umd_dOff);
+                while ((umd_dOff < umd_dCur) && (ui_text_width(#umd_dw) > ui_width() - 4)) (
+                    umd_dOff += 1;
+                    strcpy_substr(#umd_dw, #umd_dLine, umd_dOff, umd_dCur - umd_dOff);
+                );
+                ui_pcolor((umd_dBad !== 0) ? Col_Error : rgb, 1);
+                gfx_drawstr(#umd_dw, 0, xr, yb);
+                t = time_precise() - uix_control_cursortimeoffset;
+                ((t - floor(t)) < 0.5) ? gfx_line(gfx_x, gfx_y, gfx_x, gfx_y + gfx_texth);
+                strcpy_from(#umd_dw, #umd_dLine, umd_dCur);
+                gfx_drawstr(#umd_dw, 0, xr, yb);
+            ) : (
+                ui_pcolor(rgb, 1);
+                gfx_drawstr(#umd_dShow, 0, xr, yb);
+            );
+        ui_pop();
+        control_finish_inset();
+    ui_pop();
+);
+
+// the number s centred in the cell at x, y (c pixels), when it fits
+function umd_DiffNb(s, x, y, c) local(w, h)
+(
+    gfx_measurestr(s, w, h);
+    (w <= c - 2) ? ( gfx_x = x + floor((c - w) / 2); gfx_y = y + floor((c - h) / 2); gfx_drawstr(s); );
+);
+// the matrix (read only) : the inputs 1 ... umd_dni (the rows), the outputs 1 ... umd_dno (the columns), the weights of
+// the configuration as they were typed (umd_mxS) ; cs : the size of a cell (ui units)
+function umd_DiffMatrix(cs) local(rs, c, x0, y0, i, j, v, tc, ac, x1, y1)
+(
+    rs = uix_drawconfig_current[9]; c = max(2, floor(cs * rs));
+    x0 = ui_left_retina(); y0 = ui_top_retina();
+    x1 = x0 + (umd_dno + 1) * c; y1 = y0 + (umd_dni + 1) * c;
+    tc = (ui_jcolor_text >= 0) ? ui_jcolor_text : 0xD0D0D0; ac = uix_theme_accent();
+    ui_font_refresh();
+    // the cells with a weight : tinted
+    ui_pcolor(ac, 0.35);
+    i = 0;
+    loop(umd_dni,
+        j = 0;
+        loop(umd_dno, (umd_mxS[i * UMD_DMX + j] > 0) ? gfx_rect(x0 + (j + 1) * c + 1, y0 + (i + 1) * c + 1, c - 1, c - 1); j += 1;);
+        i += 1;
+    );
+    // the grid
+    ui_pcolor(tc, 0.2);
+    i = 0; loop(umd_dni + 1, gfx_line(x0 + c, y0 + (i + 1) * c, x1, y0 + (i + 1) * c); i += 1;);
+    j = 0; loop(umd_dno + 1, gfx_line(x0 + (j + 1) * c, y0 + c, x0 + (j + 1) * c, y1); j += 1;);
+    // the numbers of the inputs and of the outputs
+    ui_pcolor(tc, 0.55);
+    j = 0; loop(umd_dno, sprintf(#umd_dt, "%d", j + 1); umd_DiffNb(#umd_dt, x0 + (j + 1) * c, y0, c); j += 1;);
+    i = 0; loop(umd_dni, sprintf(#umd_dt, "%d", i + 1); umd_DiffNb(#umd_dt, x0, y0 + (i + 1) * c, c); i += 1;);
+    // the weights
+    ui_pcolor(tc, 1);
+    i = 0;
+    loop(umd_dni,
+        j = 0;
+        loop(umd_dno,
+            ((v = umd_mxS[i * UMD_DMX + j]) > 0) ? ( sprintf(#umd_dt, "%g", v); umd_DiffNb(#umd_dt, x0 + (j + 1) * c, y0 + (i + 1) * c, c); );
+            j += 1;
+        );
+        i += 1;
+    );
+);
+
+// the diffusion p, the element e of the module igb (b) : its line, its matrix (its height : umd_ElH)
+function umd_DiffEl(igb, b, e, p) local(id, cs)
+(
+    id = (igb - UMD_M0) * 256 + e + 1;
+    umd_HostDiffIO();
+    umd_DiffShow(id, b, p);
+    ui_split_top(ui_texth() + 8);
+        ui_pad(0, 2, 0, 2);
+        umd_DiffLine(id, b, p);
+    ui_pop();
+    umd_DiffShow(id, b, p); // (the line changed it : this frame)
+    cs = umd_DiffCell(ui_width() - 4);
+    ui_split_top((umd_dni + 1) * cs + 6);
+        ui_pad(2, 4, 2, 2);
+        umd_DiffMatrix(cs);
+    ui_pop();
+);
+
+// The module igb (UMD_M0 + its id) in a pane (the host's show_Module) : its elements from top to bottom (step 2 : live
+// through bind ; the diffusion : its description, until step 3)
+function umd_Show(igb) local(k, b, ne, e, p, th, hneed, h, zzmi, np, nd, dpar)
+(
+    k = igb - UMD_M0; b = umd_Blk(k);
+    ne = (b > 0) ? b[3] : 0;
+    th = ui_texth();
+    keepBlockInfos(igb); // (uix_jsl_mod : the width of the labels of its sliders)
+    hneed = ui_jd_ctgr + 8;
+    // (the width of the elements : that of the pane, less the margins ui_pad(4, 2, 4, 2) below)
+    (b > 0) ? ( e = 0; loop(ne, hneed += umd_ElH(b, e, igb, ui_width() - 8); e += 1;); ) : (hneed += th);
+    (ui_height() >= min(hneed, ui_jd_ctgr + 8 + th)) ? (
+        ui_split_top(min(hneed, ui_height()));
+            zzmi = ui_hover();
+            keepBlockInfos(igb);
+            zzmi ? ( ui_push(); ui_color(Col_Frame); ui_border(); ui_pop(); );
+            (b > 0) ? umd_Name(b, #umd_st) : sprintf(#umd_st, "User module %d (not defined)", k);
+            control_group(#umd_st);
+            ui_pad(0, ui_cg_pad_top, 0, ui_cg_pad_bottom);
+            ui_pad(4, 2, 4, 2);
+            ui_pcolor(ui_jcolor_text);
+            ui_align(0, 0.5);
+            (b <= 0) ? (
+                ui_split_top(th);
+                    ui_pcolor(Col_Inactive);
+                    ui_text("(defined by settings(data( UserModule ... End )) ; Remove unused modules takes it out)");
+                ui_pop();
+            );
+            e = 0; np = 0; dpar = -1;
+            while ((e < ne) && (ui_height() > 0)) (
+                p = b + UMD_HS + e * UMD_ES; k = p[0];
+                h = umd_ElH(b, e, igb, ui_width());
+                (h <= ui_height()) ? (
+                    (k === UMD_TY_PAD) ? (
+                        ui_split_top(h);
+                            ui_pad(1, 2, 2, 2);
+                            umd_PadEl(b, p, umd_pads[min(np, UMD_PADN - 1)]);
+                        ui_pop();
+                        np += 1;
+                    ) :
+                    (k === UMD_TY_SLIDER) ? umd_SliderEl(b, p) :
+                    (k === UMD_TY_DIAL) ? (
+                        nd = umd_DialRun(b, e);
+                        umd_DialsEl(b, e, nd, igb, h);
+                        e += nd - 1;
+                    ) :
+                    (k === UMD_TY_VALUE) ? umd_ValueEl(b, p) :
+                    (k === UMD_TY_SEP) ? (
+                        ui_split_top(h);
+                            ui_push(); ui_pad(0, 4, 0, 4); ui_color(Col_Frame); ui_fill(); ui_pop();
+                        ui_pop();
+                    ) :
+                    (k === UMD_TY_TEXT) ? (
+                        ui_split_top(h); ui_text(umd_Chars(b, p[2], p[3], #umd_sl)); ui_pop();
+                    ) : (
+                        umd_DiffEl(igb, b, e, p);
+                        (dpar < 0) ? (dpar = e);
+                    );
+                ) : (
+                    // (no room : the rest is not shown)
+                    e = ne;
+                );
+                e += 1;
+            );
+            // (step 3) Cmd+V over the module : the text of the clipboard replaces the line of its first diffusion
+            ((dpar >= 0) && zzmi && (umd_dFoc === 0) && (umd_dPst === 0) && GM_key_take(22)) ? (
+                umd_dPst = (igb - UMD_M0) * 256 + dpar + 1; umd_dPrep = 1;
+                mcon_PasteOther();
+            );
+        ui_pop();
+    );
+);
+
+// @serialize : the record 'umd1' [count, version 1, 0], then for each module [id, size] and its block (the last record of
+// the host : older projects end before it, and have no user module) ; read into umd_stg, installed by umd_Frame
+function umd_Serialize() local(n, k, s, b, c)
+(
+    (file_avail(0) >= 0) ? (
+        // ===LOAD===
+        umd_stgN = 0; umd_lost = 0;
+        (file_avail(0) > 0) ? (
+            memset(umd_hdr, 0, 4);
+            load_mem(0, umd_hdr, 4);
+            (umd_hdr[0] === 'umd1') ? (
+                n = max(0, min(UMD_IDMX, umd_hdr[1]|0));
+                loop(n,
+                    memset(umd_hdr, 0, 2);
+                    load_mem(0, umd_hdr, 2);
+                    k = umd_hdr[0]|0; s = max(0, min(10^7, umd_hdr[1]|0));
+                    (umd_stgN + 2 + s <= UMD_STGMX) ? (
+                        umd_stg[umd_stgN] = k; umd_stg[umd_stgN + 1] = s;
+                        (s > 0) ? load_mem(0, umd_stg + umd_stgN + 2, s);
+                        umd_stgN += 2 + s;
+                    ) : (
+                        // (too large for the staging area : skipped)
+                        while (s > 0) ( c = min(s, UMD_EMX * UMD_ES); load_mem(0, umd_el, c); s -= c; );
+                        umd_lost += 1;
+                    );
+                );
+            );
+        );
+        umd_ldRdy = 1;
+    ) : (
+        // ===SAVE===
+        n = 0; k = 1; loop(UMD_IDMX, (umd_Blk(k) > 0) ? (n += 1); k += 1;);
+        umd_hdr[0] = 'umd1'; umd_hdr[1] = n; umd_hdr[2] = 1; umd_hdr[3] = 0;
+        save_mem(0, umd_hdr, 4);
+        k = 1;
+        loop(UMD_IDMX,
+            ((b = umd_Blk(k)) > 0) ? (
+                umd_hdr[0] = k; umd_hdr[1] = s = b[2];
+                save_mem(0, umd_hdr, 2);
+                save_mem(0, b, s);
+            );
+            k += 1;
+        );
+    );
+);
+
+<? _suppress = 0; ?>

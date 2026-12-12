@@ -87,7 +87,8 @@ local (i, p)
     );
 
     // The Studio menu
-    dcbNamesCnt = 240; // up to 240 strings in the dcb Menu (63 entries, 34 for the tabs (2026-11-23), the modules of the host, 32 user modules)
+    // (2026-12-12 : 320, the sub-menu "User", 64 more entries)
+    dcbNamesCnt = 320; // up to 320 strings in the dcb Menu (63 entries, 34 for the tabs (2026-11-23), the modules of the host, 32 + 64 user modules)
     GUI_Main_Menu_Block = mSL_StM_Alloc(ui_jmenu_items+dcbNamesCnt, 'Menu', mSL_StM_FlClear);
     blockDispNames = make_array(dcbNamesCnt);
     blockDispIdts = make_array(dcbNamesCnt);
@@ -116,6 +117,14 @@ local (i, p)
     dcbUXRefsSiz = 64;
     blockUsrCode = make_array(dcbUXRefsSiz);
     blockUsrDesc = make_array(dcbUXRefsSiz);
+    // (2026-12-12) The user modules, version 2 (mSL_UserModules : described by the settings, kept with the project) : their
+    // module numbers PNS_U0 + id (id 1 ... PNS_UIDS ; UMD_M0 in mSL_UserModules : the same base), stable, beyond those of
+    // the host (always < PNS_U0) ; the sub-menu "User" of the Studio menu : pns_UCnt entries (pns_UMx at most), set by the
+    // library (pns_USet : the module number, its name) before mkModuleMenu ; pns_UItem[id] : its menu item (0 : none)
+    PNS_U0 = 256; PNS_UIDS = 255; pns_UMx = 64; pns_UCnt = 0; pns_ULst = -1;
+    pns_UNum = make_array(pns_UMx);
+    pns_UNam = make_array(pns_UMx); // (strings, taken at their first use)
+    pns_UItem = make_array(PNS_UIDS + 1);
 
     // Global variables
     blockDesc = 0;  // description of the current block
@@ -129,6 +138,31 @@ local (i, p)
 
 
 //====== PANES : THE STUDIO MENU ======
+// (2026-12-12) The module numbers of the user modules (version 2, mSL_UserModules) : PNS_U0 + 1 ... PNS_U0 + PNS_UIDS
+function pns_IsUser(k) ( (k > PNS_U0) && (k <= PNS_U0 + PNS_UIDS); );
+// a module number that a pane may keep : a module of the host (or of the old user modules), or a user module (defined
+// or not : it is shown as "not defined", never taken out of the pane silently)
+function pns_ModOk(k) ( ((k > 0) && (k < blockDispITC)) || pns_IsUser(k); );
+// the menu item of the module k (0 : none)
+function pns_Inv(k)
+(
+    pns_IsUser(k) ? pns_UItem[(k - PNS_U0)|0] : ((k > 0) && (k < dcbNamesCnt)) ? blockDispInverts[k|0] : 0;
+);
+// the name of the module k
+function pns_ModName(k) local(j)
+(
+    ((j = pns_Inv(k)) > 0) ? blockDispNames[j] : pns_IsUser(k) ? sprintf(#pns_unm, "User module %d", k - PNS_U0) : "?";
+);
+// the entry i of the sub-menu "User" : the module number m, its name s (copied)
+function pns_USet(i, m, s)
+(
+    ((i >= 0) && (i < pns_UMx)) ? (
+        (pns_UNam[i] === 0) ? (pns_UNam[i] = mSL_Str_Perm());
+        strcpy(pns_UNam[i], s);
+        pns_UNum[i] = m;
+    );
+);
+
 // 1 if the module m belongs to a sub-menu declared by the host (pns_GrpCnt)
 function pns_InGroup(m)
 local (g, r)
@@ -194,6 +228,18 @@ local (i, j, g, it, othFirst, tmp, itdsp, blockStrSpace, blockThemeBlack, blockT
         pns_GrpLst[g] = it - 1;
         g += 1;
     );
+    // (2026-12-12) the sub-menu "User" : the user modules (version 2, mSL_UserModules), after the sub-menus of the host
+    memset(pns_UItem, 0, PNS_UIDS + 1); pns_ULst = -1;
+    (pns_UCnt > 0) ? (
+        blockDispNames[it] = ">User"; blockDispIdts[it] = 0; it += 1;
+        i = 0;
+        loop(pns_UCnt,
+            blockDispNames[it] = pns_UNam[i]; blockDispIdts[it] = pns_UNum[i];
+            pns_IsUser(pns_UNum[i]) ? pns_UItem[(pns_UNum[i] - PNS_U0)|0] = it;
+            it += 1; i += 1;
+        );
+        pns_ULst = it - 1;
+    );
     othFirst = it;
     i = blockFirst; while (i <= blockUsrLast) (
         !pns_InGroup(i) ? (blockDispNames[it] = blockModNames[i]; blockDispIdts[it] = i; it += 1;);
@@ -223,14 +269,17 @@ local (i, j, g, it, othFirst, tmp, itdsp, blockStrSpace, blockThemeBlack, blockT
     blockPasteModule = (itdsp += 1);
     // (2026-12-08, the user) a host with views of objects (pns_RmU = 1 before part 1) : the item "Remove unused modules", a
     // request (pns_RmUReq) that the host takes (its views without object taken out of all the tabs)
+    blockDispNames[blockPasteModule] = "&/Paste module";
     pns_RmU ? (
-        blockDispNames[blockPasteModule] = "&/Paste module";
         blockRmUnused = (itdsp += 1);
-        blockDispNames[blockRmUnused] = "&/<Remove unused modules (all the tabs)";
+        blockDispNames[blockRmUnused] = "&/Remove unused modules (all the tabs)";
     ) : (
-        blockDispNames[blockPasteModule] = "&/<Paste module";
         blockRmUnused = -1000;
     );
+    // (2026-12-12, the user) the item "Remove all modules" : the modules of all the tabs taken out, but the module pns_Keep
+    // of the host ("Global" ; 0 : none), set by pns_Host_Modules (pns_RmAll)
+    blockRmAll = (itdsp += 1);
+    blockDispNames[blockRmAll] = (pns_Keep > 0) ? "&/<Remove all modules (all the tabs, but Global)" : "&/<Remove all modules (all the tabs)";
     //
     (itdsp += 1); // separator
     blockDispNames[(itdsp += 1)] = ">Panes Arrangement";
@@ -325,6 +374,11 @@ local (i, j, g, it, othFirst, tmp, itdsp, blockStrSpace, blockThemeBlack, blockT
     blockDispNames[(itdsp += 1)] = "&V Faded";
     blockDispNames[(itdsp += 1)] = "&V Text";
     blockDispNames[(itdsp += 1)] = "&V< Outline"; // (2026-11-22 : 3, Text and a selected cell framed)
+    // (2026-12-12, the user) the item "Clear All" : a request (pns_ClrReq) that the host takes in @gfx (nothing left that
+    // acts on the sound or takes CPU, see the host) ; its text : pns_ClrTxt, set by pns_Host_Modules (0 : the generic one)
+    (itdsp += 1); // separator
+    blockClrAll = (itdsp += 1);
+    blockDispNames[blockClrAll] = (pns_ClrTxt !== 0) ? pns_ClrTxt : "&/Clear All (stop what plays, the scripts)";
     //
     //
     blockMenuITC = itdsp + 1 ;
@@ -333,7 +387,8 @@ local (i, j, g, it, othFirst, tmp, itdsp, blockStrSpace, blockThemeBlack, blockT
     mSL_Sort_Strings(blockDispITC, othFirst, blockDispNames, blockDispIdts, 0, 0);
     // build invert table (module number -> menu item)
     i = blockFirst; while(i<blockDispITC) (
-        (blockDispIdts[i] > 0) ? blockDispInverts[blockDispIdts[i]] = i;
+        // (2026-12-12 : the user modules, beyond dcbNamesCnt : pns_UItem)
+        ((blockDispIdts[i] > 0) && (blockDispIdts[i] < min(PNS_U0, dcbNamesCnt))) ? blockDispInverts[blockDispIdts[i]] = i;
         i += 1;
     );
 
@@ -347,8 +402,34 @@ local (i, j, g, it, othFirst, tmp, itdsp, blockStrSpace, blockThemeBlack, blockT
     str_setchar(tmp, 5, '<');
     // and in the last item of each sub-menu
     g = 0; loop(pns_GrpCnt, str_setchar(menu_Stud_Mod[ui_jmenu_items + pns_GrpLst[g]], 5, '<'); g += 1;);
+    (pns_ULst > 0) ? str_setchar(menu_Stud_Mod[ui_jmenu_items + pns_ULst], 5, '<'); // (the sub-menu "User")
 );
 
+
+// (2026-12-12, the user) Remove all modules : the modules of the panes of all the tabs taken out, but the module pns_Keep
+// of the host ("Global" ; 0 : none) ; they stay in the Studio menu. Asked by the Studio menu (pns_RmAllReq, done by
+// pns_RmAllPoll in @gfx, called by the host at each run before the panes are drawn) or by the host
+function pns_RmAll() local(p, d, i, j, n)
+(
+    n = 0;
+    p = 0;
+    loop(dcbMCount,
+        d = dcbBlocksAll + p * dcbWSize;
+        i = j = 0;
+        loop(dcbMax,
+            (d[i] > 0) ? (((pns_Keep <= 0) || (d[i] !== pns_Keep)) ? (n += 1) : (d[j] = d[i]; j += 1;););
+            i += 1;
+        );
+        while (j < dcbMax) (d[j] = 0; j += 1;);
+        p += 1;
+    );
+    sprintf(#pns_RmAM, "Remove all modules : %d module%s taken out of the tabs", n, (n > 1) ? "s" : "");
+    mSL_log(SysLogBox, #pns_RmAM);
+    pns_RmAllReq = 0;
+    ui_GFXdoNow |= 4;
+    n;
+);
+function pns_RmAllPoll() ( pns_RmAllReq ? pns_RmAll(); );
 
 /*
      Perform a GUI operation
@@ -378,7 +459,8 @@ local (i, j, u, v, flg, tbN, pnN, mblk, a, k, p)
     );
     pnN = bNumb - tbN * 4; // pane number in the tab (0 to 3)
 
-    ((module < blockFirst) || (module >= blockDispITC)) ? (module = 0; );
+    // (2026-12-12 : or a user module, pns_IsUser)
+    (((module < blockFirst) || (module >= blockDispITC)) && !pns_IsUser(module)) ? (module = 0; );
 
 
     flg ? (
@@ -501,6 +583,8 @@ local (i, j, u, v, flg, tbN, pnN, mblk, a, k, p)
                 );
             ) :
             (kit === blockRmUnused) ? (pns_RmUReq = 1) : // (2026-12-08 : taken by the host)
+            (kit === blockRmAll) ? (pns_RmAllReq = 1) : // (2026-12-12 : pns_RmAll, at the next run of @gfx : pns_Frame)
+            (kit === blockClrAll) ? (pns_ClrReq = 1) : // (2026-12-12 : taken by the host)
             (kit === blockPaneClear) ? (
                 memset(mblk, 0, dcbWSize);
             ) :
@@ -757,9 +841,9 @@ local(xx, igb, u, v, i, j, k, p, s, wst, kit, x, d, e, pn_in)
             );
             i=0; loop(dcbMSize,
                 (k = blockDesc[i]) ? (
-                    ((k > 0) && (k < blockDispITC)) ? (
-                        j = blockDispInverts[k];
-                        s = p[j]; str_setchar(s, 1, '!');
+                    pns_ModOk(k) ? (
+                        // (2026-12-12 : pns_Inv, the user modules too)
+                        ((j = pns_Inv(k)) > 0) ? ( s = p[j]; str_setchar(s, 1, '!'); );
                     ) : (
                         blockDesc[i] = 0;
                     );
@@ -781,7 +865,7 @@ local(xx, igb, u, v, i, j, k, p, s, wst, kit, x, d, e, pn_in)
             cModule = A99CBlock = k = blockDesc[dcbWSize - 1];
             strncpy(#Aws3, p[0], 6);
             (k != 0) ? (
-                strcat(#Aws3, blockDispNames[blockDispInverts[k]]);
+                strcat(#Aws3, pns_ModName(k));
                 str_setchar(#Aws3, 1, '!');
             ) : (
                 strcat(#Aws3, "-");
@@ -858,7 +942,7 @@ local(xx, igb, u, v, i, j, k, p, s, wst, kit, x, d, e, pn_in)
                 (kit === blockThemeUser) ? (
                     jg_DefTheme(); // (2026-11-28 : the default of the user, all of it, mSL_GUI)
                 ) :
-                (kit >= blockThemeDefault) ? (
+                ((kit >= blockThemeDefault) && (kit < blockThemeDefault + 12)) ? ( // (2026-12-12 : bounded, Clear All follows the themes)
                     uix_jtheme = kit - blockThemeDefault;
                 ) :
                 (
@@ -898,7 +982,7 @@ local(xx, igb, u, v, i, j, k, p, s, wst, kit, x, d, e, pn_in)
         uix_stk_rq ? (
             uix_stk_rq = 0;
             sprintf(#pns_tmp, "Module %s : %+d ui_push / ui_pop (a bug : the modules after it were drawn in a wrong place ; repaired)",
-                blockDispNames[blockDispInverts[uix_stk_bad]], uix_stk_n);
+                pns_ModName(uix_stk_bad), uix_stk_n);
             mSL_log(SysLogBox, #pns_tmp);
         );
         ui_jmh_lines(blockDesc, dcbMSize, bNumb, 1); // (the cursor zones of these lines, over those of the modules)
@@ -991,7 +1075,7 @@ local (p, i, j, k, xx, kit, live, s)
         // the modules of the pane : checked
         i = 0; loop(dcbMSize,
             k = blockDesc[i];
-            ((k > 0) && (k < blockDispITC)) ? (s = p[blockDispInverts[k]]; str_setchar(s, 1, '!'););
+            (pns_ModOk(k) && ((j = pns_Inv(k)) > 0)) ? (s = p[j]; str_setchar(s, 1, '!');); // (2026-12-12 : the user modules too)
             i += 1;
         );
     );
@@ -1039,7 +1123,7 @@ local (p, i, j, k, xx, kit, live, s)
         (kit === blockThemeUser) ? (
             jg_DefTheme(); // (2026-11-28 : the default of the user, all of it, mSL_GUI)
         ) :
-        (kit >= blockThemeDefault) ? (
+        ((kit >= blockThemeDefault) && (kit < blockThemeDefault + 12)) ? ( // (2026-12-12 : bounded, Clear All follows the themes)
             uix_jtheme = kit - blockThemeDefault;
         ) :
         ((kit >= blockFirst) && (kit < blockDispITC)) ? (
