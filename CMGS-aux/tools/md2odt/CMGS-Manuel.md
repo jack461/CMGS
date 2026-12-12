@@ -184,6 +184,8 @@ octophonie, désactivez le plug-in `channels-folder` de la piste MASTER.
 Le dossier `CMGS-scripts` contient des scripts mSL dont les plug-ins n'ont pas besoin pour fonctionner, mais qui
 servent d'exemples, de recettes ou d'outils de vérification. Pour lancer un script, il suffit de déposer le fichier
 `.mSL` dans la fenêtre d'un plug-in ; ses messages apparaissent dans le journal de celui-ci.
+Installé par ReaPack (§ 4.3), ce dossier se trouve dans `Data/CMGS-scripts`, sans le dossier `Tests`, qui ne sert
+qu'aux développeurs.
 
 | Dossier | Contenu |
 |---|---|
@@ -197,7 +199,8 @@ servent d'exemples, de recettes ou d'outils de vérification. Pour lancer un scr
 ## REAPER
 
 Installez **REAPER 7.25 ou plus récent** (<https://www.reaper.fm/download.php>). CMGS n'a besoin d'aucune extension
-de REAPER. Au premier lancement, vérifiez que votre carte son est reconnue (*Options ▷ Preferences… ▷ Audio ▷
+de REAPER ; l'extension ReaPack, facultative, permet toutefois de l'installer et de le mettre à jour plus
+simplement (§ 4.2). Au premier lancement, vérifiez que votre carte son est reconnue (*Options ▷ Preferences… ▷ Audio ▷
 Device*) et choisissez la fréquence d'échantillonnage et la taille des blocs.
 
 Certains réglages de REAPER sont indispensables au bon fonctionnement de CMGS :
@@ -209,30 +212,86 @@ Certains réglages de REAPER sont indispensables au bon fonctionnement de CMGS :
 | *General* ▷ *Maximum undo memory use* | 0 | l'état du Game Master est volumineux : REAPER perdrait beaucoup de temps à le sauvegarder pour ses « undo » |
 | *MIDI Devices* | *Enable input* et *Enable input for control messages* pour chaque contrôleur utilisé | pour piloter les plug-ins depuis des contrôleurs MIDI |
 
-## Récupérer CMGS
+## Deux façons d'installer CMGS
 
-CMGS est distribué sur <https://github.com/jack461/CMGS>. Cliquez sur le bouton vert **Code**, puis sur
-**Download ZIP**, et décompressez `CMGS-main.zip` où vous voulez (on peut aussi faire un `git clone` du dépôt). Ne
-placez pas ce dossier lui-même dans le dossier des ressources de REAPER : on n'en copie que trois éléments.
+CMGS s'installe de deux façons, qui donnent exactement le même résultat : les mêmes fichiers, aux mêmes endroits du dossier des ressources de REAPER.
 
-## Mettre CMGS en place
+| Méthode | Ce qu'il faut faire | Mises à jour |
+|---|---|---|
+| avec ReaPack (§ 4.3), recommandée | installer l'extension ReaPack, indiquer une fois l'adresse du dépôt de CMGS, choisir les paquets | une commande de menu : ReaPack télécharge ce qui a changé |
+| à la main (§ 4.4) | télécharger CMGS, copier trois éléments dans le dossier des ressources de REAPER, déclarer le script auxiliaire | télécharger la nouvelle version et refaire la copie |
 
-Ouvrez le dossier des ressources de REAPER (*Options ▷ Show REAPER resource path in explorer/finder*) et copiez-y :
+Dans les deux cas, les plug-ins se trouvent dans `Effects/CMGS-effects/`, les données dans `Data/CMGS-data/`, et le script auxiliaire doit être lancé à chaque session (§ 4.5). Vos propres fichiers (profils, exports) sont dans `Data/CMGS/` : ni ReaPack ni une mise à jour manuelle n'y touchent. Les mises à jour conservent aussi vos projets, qui désignent les plug-ins par leur nom, et les préréglages enregistrés dans REAPER (dossier `presets`, fichiers `js-CMGS-effects_…_jsfx.ini`). Un projet fait sur une machine s'ouvre donc sur une autre, quelle que soit la méthode employée sur chacune.
+
+**N'employez qu'une méthode à la fois.** ReaPack remplace sans avertissement les fichiers copiés à la main (une modification que vous y auriez faite serait perdue), et la liste des actions contiendrait alors deux actions « Script: CMGS-auxiliary.eel ». Pour passer de l'installation manuelle à ReaPack : dans la liste des actions, sélectionnez « Script: CMGS-auxiliary.eel » et cliquez sur *Delete* ; supprimez `Scripts/CMGS-auxiliary.eel`, `Effects/CMGS-effects/`, `Data/CMGS-data/` et, si vous l'aviez copié, `Data/CMGS-scripts/` ; puis suivez le § 4.3. Pour passer de ReaPack à l'installation manuelle : désinstallez d'abord CMGS de ReaPack (§ 4.3.5), puis suivez le § 4.4.
+
+## Installer avec ReaPack
+
+ReaPack () est une extension gratuite de REAPER qui installe et met à jour des plug-ins et des scripts à partir de « dépôts » publiés sur Internet. CMGS est l'un de ces dépôts : il s'appelle `CMGS-effects`, du nom du dossier où ReaPack place les plug-ins.
+
+### Installer ReaPack
+
+Une fois pour toutes, si ReaPack n'est pas déjà installé (sinon, passez à l'étape suivante) :
+
+1. sur , téléchargez le fichier qui correspond à votre système : pour macOS, la version ARM64 sur un Mac à puce Apple, x86_64 sur un Mac à processeur Intel ; pour Windows, x64 en général ;
+2. ouvrez le dossier des ressources de REAPER (*Options ▷ Show REAPER resource path in explorer/finder*) et placez ce fichier dans son sous-dossier `UserPlugins` (créez-le s'il n'existe pas) ;
+3. quittez REAPER et relancez-le : le menu *Extensions* contient désormais *ReaPack*.
+
+### Ajouter le dépôt de CMGS
+
+Une fois pour toutes :
+
+1. choisissez *Extensions ▷ ReaPack ▷ Import repositories…* ;
+2. dans la fenêtre qui s'ouvre, collez l'adresse `https://github.com/jack461/CMGS/raw/main/index.xml`, puis cliquez sur *OK*.
+
+Le dépôt `CMGS-effects` figure alors dans la liste de la fenêtre *Manage repositories* (*Extensions ▷ ReaPack ▷ Manage repositories…*). Cette étape n'installe encore rien.
+
+### Installer les paquets
+
+1. choisissez *Extensions ▷ ReaPack ▷ Browse packages…* et écrivez `CMGS` dans la case *Filter* : la liste montre les quatre paquets du tableau ci-dessous ;
+2. cliquez sur *Select all*, en bas de la fenêtre : les quatre paquets sont sélectionnés ; pour ne pas installer le paquet facultatif `CMGS scripts`, retirez-le de la sélection (Cmd+clic sous macOS, Ctrl+clic sous Windows) ;
+3. faites un clic droit sur la sélection et choisissez *Install/update selection* ;
+4. cliquez sur *OK* : ReaPack télécharge les fichiers, puis affiche son rapport (*Transaction report*) ;
+5. lancez le script auxiliaire (§ 4.5).
+
+| Paquet (colonne Package) | Installé dans le dossier des ressources de REAPER | Contenu |
+|---|---|---|
+| `GamePlayer`, indispensable | `Effects/CMGS-effects/` | tous les plug-ins de CMGS (le Game Master, Espaces, Interstys, FilePlayer, ScriptMaster et les outils) et leurs bibliothèques : ce paquet porte le nom du premier d'entre eux |
+| `CMGS data (…)`, indispensable | `Data/CMGS-data/` | les données lues par les plug-ins : thèmes de l'interface, configurations d'Espaces, listes des erreurs, tutoriels |
+| `CMGS auxiliary script (…)`, indispensable | `Scripts/CMGS-effects/CMGS-auxiliary.eel` | le script auxiliaire ; ReaPack l'ajoute lui-même à la liste des actions, sous le nom « Script: CMGS-auxiliary.eel » |
+| `CMGS scripts (…)`, facultatif | `Data/CMGS-scripts/` | les scripts mSL dont les plug-ins n'ont pas besoin : algorithmes, presets, exemples (§ 3.2) |
+
+Avec ReaPack, il n'y a donc rien à copier ni à déclarer à la main. Les plug-ins apparaissent dans le navigateur d'effets de REAPER, sous *JS*, dans le dossier `CMGS-effects`, exactement comme après une installation manuelle.
+
+### Mettre à jour
+
+Choisissez *Extensions ▷ ReaPack ▷ Synchronize packages* : ReaPack compare les versions installées à celles du dépôt et télécharge les nouvelles. Quittez ensuite REAPER et relancez-le : le script auxiliaire et les plug-ins déjà ouverts garderaient sinon leur ancienne version. Si une nouvelle version de CMGS ajoute un paquet, il apparaît dans *Browse packages*, où on l'installe comme les autres.
+
+### Désinstaller
+
+Choisissez *Extensions ▷ ReaPack ▷ Manage repositories…*, faites un clic droit sur `CMGS-effects`, choisissez *Uninstall*, puis cliquez sur *OK* et confirmez : ReaPack supprime tous les fichiers qu'il avait installés pour CMGS, l'action du script auxiliaire et le dépôt lui-même. Vos fichiers de `Data/CMGS/`, vos projets et vos préréglages restent en place. Pour retirer un seul paquet (par exemple `CMGS scripts`), sélectionnez-le dans *Browse packages*, faites un clic droit et choisissez *Uninstall selection*, puis *OK*.
+
+## Installer à la main
+
+### Récupérer CMGS
+
+CMGS est distribué sur . Cliquez sur le bouton vert **Code**, puis sur **Download ZIP**, et décompressez `CMGS-main.zip` où vous voulez (on peut aussi faire un `git clone` du dépôt). Ne placez pas ce dossier lui-même dans le dossier des ressources de REAPER : on n'en copie que trois éléments.
+
+### Mettre CMGS en place
+
+Ouvrez le dossier des ressources de REAPER (*Options ▷ Show REAPER resource path in explorer/finder*) et copiez-y (ou déplacez-y) les dossiers tout entiers :
 
 | Depuis le dossier de CMGS | Vers le dossier des ressources de REAPER | Contenu |
 |---|---|---|
 | `CMGS-effects/` | `Effects/CMGS-effects/` | les plug-ins, et leurs bibliothèques dans `CMGS-libs/` |
-| `CMGS-data/` | `Data/CMGS-data/` | les données lues par les plug-ins : thèmes de l'interface, configurations d'Espaces |
+| `CMGS-data/` | `Data/CMGS-data/` | les données lues par les plug-ins : thèmes de l'interface, configurations d'Espaces, listes des erreurs, tutoriels |
 | `CMGS-auxiliary.eel` | `Scripts/CMGS-auxiliary.eel` | le script auxiliaire |
 
-**Gardez ces noms** : les plug-ins cherchent ces dossiers sous ces noms, et les projets de REAPER désignent les
-plug-ins sous la forme `CMGS-effects/GamePlayer.jsfx`. Les plug-ins apparaissent alors dans le navigateur d'effets de
-REAPER, sous *JS*, dans le dossier `CMGS-effects`.
+**Ne modifiez pas ces noms** : les plug-ins cherchent ces dossiers sous ces noms, et les projets de REAPER désignent les plug-ins sous la forme `CMGS-effects/GamePlayer.jsfx`. Les plug-ins apparaissent alors dans le navigateur d'effets de REAPER, sous *JS*, dans le dossier `CMGS-effects`.
 
-Facultativement, copiez aussi `CMGS-scripts/` dans `Data/`, à côté de `CMGS-data` : les plug-ins pourront alors ouvrir
-un script par un nom tel que `CMGS-scripts/Algorithms/Matrix-Metal.mSL`.
+Facultativement, copiez aussi `CMGS-scripts/` dans `Data/`, à côté de `CMGS-data` : les plug-ins pourront alors ouvrir un script par un nom tel que `CMGS-scripts/Algorithms/Matrix-Metal.mSL`. Les autres éléments du dossier de CMGS (`CMGS-docs`, `CMGS-aux`, `ReaPack`, `README.md`…) ne servent pas à l'exécution.
 
-## Charger le script auxiliaire
+### Déclarer le script auxiliaire
 
 Une fois pour toutes :
 
@@ -240,15 +299,17 @@ Une fois pour toutes :
 2. cliquez sur *New action…* ▷ *Load ReaScript…* et choisissez `Scripts/CMGS-auxiliary.eel` ;
 3. l'action « Script: CMGS-auxiliary.eel » apparaît dans la liste.
 
-À chaque session de REAPER, lancez cette action (sélectionnez-la, puis *Run*). Le script écrit dans la console de
-REAPER un premier message, « GMA … started », suivi de la date, et reste actif jusqu'à la fermeture de REAPER. Pour
-l'arrêter avant, choisissez *Actions ▷ Running script: CMGS-auxiliary.eel*, puis *Terminate instances*.
+### Mettre à jour à la main
 
-## Mettre à jour CMGS
+Téléchargez la nouvelle version (§ 4.4.1), supprimez `Effects/CMGS-effects/` et `Data/CMGS-data/` (et `Data/CMGS-scripts/` si vous l'aviez copié), puis copiez les nouveaux dossiers et remplacez `Scripts/CMGS-auxiliary.eel`. Supprimer d'abord les anciens dossiers évite de garder des fichiers que la nouvelle version n'a plus. L'action « Script: CMGS-auxiliary.eel » reste valable : il n'y a pas à la déclarer de nouveau. Quittez ensuite REAPER et relancez-le.
 
-Remplacez `Effects/CMGS-effects`, `Data/CMGS-data` et `Scripts/CMGS-auxiliary.eel` par les nouvelles versions. Vos
-projets continuent de fonctionner : ils désignent les plug-ins par leur nom. Les préréglages enregistrés dans REAPER
-(dossier `presets`, fichiers `js-CMGS-effects_…_jsfx.ini`) sont conservés.
+Pour désinstaller CMGS, supprimez ces mêmes dossiers et ce fichier, puis l'action « Script: CMGS-auxiliary.eel » (sélectionnez-la dans la liste des actions et cliquez sur *Delete*).
+
+## Lancer le script auxiliaire
+
+Les plug-ins de CMGS passent par le script auxiliaire pour ce que JSFX ne permet pas : écrire des fichiers (l'export du journal par la touche `p`, les patchs et sessions exportés par Interstys…), connaître le dossier du projet, utiliser le presse-papiers, piloter le transport de REAPER depuis les scripts. Quelle que soit la méthode d'installation, lancez-le **à chaque session de REAPER** : ouvrez la liste des actions (*Actions ▷ Show action list…*), écrivez « aux » dans la case de recherche, sélectionnez l'action « Script: CMGS-auxiliary.eel », puis cliquez sur *Run*.
+
+Le script écrit dans la console de REAPER un premier message, « GMA … started », suivi de la date, et reste actif jusqu'à la fermeture de REAPER. Pour l'arrêter avant, choisissez *Actions ▷ Running script: CMGS-auxiliary.eel*, puis *Terminate instances*.
 
 ## Organisation d'un projet
 
@@ -273,7 +334,8 @@ Au lieu de copier les dossiers, on peut créer, dans le dossier des ressources d
 un clone du dépôt (`ln -s` sous macOS et Linux, `mklink /D` sous Windows) : REAPER voit alors directement chaque
 modification des sources. Les alias du Finder de macOS ne fonctionnent pas. Le script `CMGS-auxiliary.eel` est
 généré : on modifie `CMGS-effects/CMGS-libs/CMGS-auxiliary-src.eel`, puis on lance
-`python3 -I CMGS-aux/tools/make_auxiliary.py`.
+`python3 -I CMGS-aux/tools/make_auxiliary.py`. N'installez pas CMGS par ReaPack sur une machine où ces liens sont en
+place : ReaPack écrirait dans le clone à travers eux.
 
 Le dépôt est organisé ainsi :
 
@@ -283,6 +345,7 @@ Le dépôt est organisé ainsi :
 | `CMGS-data/` | les données lues à l'exécution : thèmes, configurations d'Espaces |
 | `CMGS-auxiliary.eel` | le script auxiliaire (généré) |
 | `CMGS-scripts/` | les scripts mSL : algorithmes, presets, exemples, tests |
+| `index.xml`, `ReaPack/`, `.reapack-index.conf` | l'index de ReaPack (généré) et la description des paquets ; une version se prépare avec `python3 -I CMGS-aux/tools/reapack_release.py` (voir CMGS-Internals) |
 | `CMGS-docs/` | les manuels |
 | `CMGS-aux/` | outils de développement (Python) et archives |
 

@@ -115,12 +115,49 @@ Fait sur un clone du dépôt (le vrai dépôt n'est pas modifié), avec les en-t
   `Scripts/CMGS-effects/CMGS-scripts/ReaScript/CMGS-auxiliary.eel` ; les plug-ins chargés par leur chemin
   `CMGS-effects/Espaces.jsfx` et `CMGS-effects/FilePlayer.jsfx`, comme dans les projets.
 
+## Le dépôt prêt pour ReaPack (12 décembre 2026, soir)
+
+- Quatre paquets, une même version pour tout CMGS (0.9.0 au départ) :
+
+  | Fichier d'en-tête | Paquet (nom affiché) | Installé dans |
+  |---|---|---|
+  | `CMGS-effects/GamePlayer.jsfx` (`version:`, `changelog:`, `provides:`) | `GamePlayer` (catégorie `CMGS-effects`), tous les plug-ins | `Effects/CMGS-effects/` (cibles `../`) |
+  | `CMGS-data/CMGS-data.data` | `CMGS data (…)` | `Data/CMGS-data/` |
+  | `ReaPack/CMGS-auxiliary.data` (`[script main] ../CMGS-auxiliary.eel > ../CMGS-auxiliary.eel`) | `CMGS auxiliary script (…)` | `Scripts/CMGS-effects/CMGS-auxiliary.eel`, déclaré comme action |
+  | `CMGS-scripts/CMGS-scripts.data` | `CMGS scripts (…)`, facultatif | `Data/CMGS-scripts/` (sans `Tests`) |
+
+  Les autres `.jsfx` portent `noindex: true`. `CMGS-auxiliary.eel` reste à la racine : un paquet `.data` du dossier
+  `ReaPack/` le désigne par `../` (accepté par `reapack-index`), ce qui évite de toucher à `make_auxiliary.py`, à
+  `cmgs_test.sh` et aux liens de l'auteur. Le paquet des plug-ins s'affiche sous le nom de `desc:` (« GamePlayer ») :
+  une ligne `description:` ne le remplace pas, et changer `desc:` changerait le nom du plug-in dans REAPER ; le
+  manuel l'explique. `.reapack-index.conf` ignore aussi `Backups` (privé, hors git, mais présent dans le dossier de
+  l'auteur, où `reapack-index --check` le lirait).
+- `CMGS-aux/tools/reapack_release.py` : sans argument, il vérifie (versions égales, liste `provides` refaite d'après
+  les `.jsfx` du dossier, `noindex` ajouté aux nouveaux plug-ins, fichiers de `CMGS-data` et `CMGS-scripts` connus de
+  git qu'aucune ligne `@provides` ne couvre) ; avec `VERSION "changelog"`, il écrit cette version dans les quatre
+  en-têtes. Publier une version : `reapack_release.py 0.9.1 "…"`, commit, `reapack-index --commit` (il lit
+  `.reapack-index.conf`, écrit `index.xml` et le met dans un commit à lui), push.
+- Les essais, dans un REAPER séparé (dossier de ressources neuf, licence copiée pour l'essai puis effacée), avec un
+  index `file://` construit sur un clone :
+  - installation par ReaPack : les quatre paquets ; `Effects/CMGS-effects/` identique au dépôt (sauf la source
+    `CMGS-auxiliary-src.eel`, inutile à l'exécution) ; `Data/CMGS-data/`, `Data/CMGS-scripts/` complets ;
+    l'action « Script: CMGS-auxiliary.eel » (id 53010) présente, lancée : le script répond dans `gmem` (version
+    1.11) ; GamePlayer, Espaces, Diffusion-3, Interstys, FilePlayer, ScriptMaster, MIDI_In, MCBM-128 et
+    SmoothMultiLimiter chargés par `JS:CMGS-effects/<nom>.jsfx` ;
+  - mise à jour : une version 0.9.1 dans le clone, l'index refait, `_REAPACK_SYNC` : les fichiers changés remplacés,
+    `version: 0.9.1` installé. ReaPack n'écrit sa configuration (`reapack.ini`, les dépôts) qu'en quittant REAPER :
+    un REAPER tué perd le dépôt ajouté ; quitté normalement, il le garde ;
+  - installation à la main, d'après le manuel, depuis une archive identique au ZIP de GitHub (`git archive`) :
+    tout fonctionne de même, l'action déclarée par `AddRemoveReaScript` (comme *Load ReaScript…*) ;
+  - ReaPack par-dessus une installation à la main : les fichiers copiés à la main sont remplacés sans avertissement
+    (une modification locale perdue) et la liste des actions contient deux « Script: CMGS-auxiliary.eel » ; d'où la
+    règle du manuel : une seule méthode, et la marche à suivre pour passer de l'une à l'autre ;
+  - la désinstallation (*Manage repositories ▷ Uninstall*) n'a pas d'API : d'après le code de ReaPack, elle demande
+    confirmation, retire tous les fichiers installés par le dépôt, puis le dépôt.
+- Le manuel général (chapitre 4, FR et EN) et le `README.md` décrivent les deux méthodes.
+
 ## Ce qui reste pour publier
 
-1. Les en-têtes dans le vrai dépôt : `GamePlayer.jsfx` (le paquet des plug-ins, sa liste `provides` à tenir à jour à
-   chaque plug-in ajouté), `noindex: true` dans les autres `.jsfx`, `CMGS-data/CMGS-data.data`, le
-   `.reapack-index.conf` ; `CMGS-auxiliary.eel` déplacé (`make_auxiliary.py`, `cmgs_test.sh` et le manuel à adapter).
-2. À chaque publication : la version augmentée dans les en-têtes (`version:`), le `changelog`, puis `reapack-index`
-   (il ajoute la version à `index.xml`), le commit et le push.
-3. Une mise à jour et une désinstallation à essayer de la même façon ; le manuel (installation par ReaPack, sans
-   mélanger avec une copie à la main).
+1. Le commit des en-têtes, puis `reapack-index --commit` dans le vrai dépôt (`index.xml` à la racine) et le push.
+2. Un essai d'installation depuis `https://github.com/jack461/CMGS/raw/main/index.xml`, dans un REAPER séparé.
+3. À chaque version ensuite : `reapack_release.py`, commit, `reapack-index --commit`, push.
