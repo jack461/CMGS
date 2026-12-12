@@ -253,8 +253,8 @@ Les pads, les potentiomètres et les valeurs restent dans le langage, pour d'aut
 
 Avec cette étape, le module « Global » d'Espaces a deux actions de plus dans sa case Action :
 
-- **Clear All** : chaque projecteur revient à son état de départ, comme dans une nouvelle instance. Le projecteur 1 est
-  actif et courant, les autres arrêtés. Le mode est Manuel. Le morphing, le flou, le délai aléatoire et l'Hyper Slider
+- **Clear All** : chaque projecteur revient à son état de départ, comme dans une nouvelle instance, mais tous sont
+  arrêtés, le projecteur 1 aussi (décision de l'auteur, 12 décembre 2026) ; le projecteur 1 reste le projecteur courant. Le morphing, le flou, le délai aléatoire et l'Hyper Slider
   reprennent leurs valeurs par défaut. Le volume revient à 0 dB, sans diffusion d'entrée ni de sortie, sans source. La
   scène, le groupe et l'item reviennent à 1. Avant cela, tout ce qui agit d'autre sur le son est débranché et remis à
   zéro : les threads mSL sont tués ; les MetaSurfaces et les Sound Brushes rendent leurs projecteurs, leur bibliothèque
@@ -266,8 +266,8 @@ Avec cette étape, le module « Global » d'Espaces a deux actions de plus dans 
 - **Remove all modules** : les modules des panneaux de tous les onglets sont retirés, sauf « Global » ; ils restent dans
   le menu Studio.
 
-Après ces deux commandes, dans un ordre quelconque, plus rien ne consomme de CPU ni ne modifie le son : il ne reste que
-le projecteur 1, sa configuration, et le volume global.
+Après ces deux commandes, dans un ordre quelconque, plus rien ne consomme de CPU ni ne produit de son : tous les
+projecteurs sont arrêtés. La première interaction avec le module « Projecteur 1 » rend le son (voir ci-dessous).
 
 Les deux commandes sont aussi dans le menu Studio des cinq applications : « Remove all modules » après « Remove unused
 modules » (sous-menu Modules Disposition), « Clear All » en dernière ligne. Espaces et Interstys gardent « Global » ;
@@ -284,3 +284,51 @@ Interstys les a aussi dans la case Action de son module « Global ». Ce que fai
 
 Au lancement, les cinq applications ont le look de `Std-Clear-GUI.mSL` comme réglage d'usine, ajustements des rôles
 compris, et 4 onglets d'un panneau chacun. Les anciens projets ne sont pas migrés.
+
+### La matrice cliquable (décision de l'auteur, 12 décembre 2026)
+
+La matrice en lecture seule tente trop l'utilisateur : il veut cliquer dans ses cases. Elle devient donc un second moyen
+d'écrire la diffusion, qui montre le lien entre la description, la matrice et le son perçu :
+
+- un clic gauche dans une case vide y dépose un poids 1 ; dans une case non vide, il la vide (poids 0) ; les autres poids
+  restent tels qu'ils étaient tapés ;
+- la nouvelle matrice est appliquée aussitôt, comme une ligne tapée : la même configuration, un morphing d'une seconde,
+  le mode Manuel, le projecteur actif ;
+- la ligne est réécrite à chaque clic pour refléter exactement la matrice (« 1 > 1, 3 ; 2 > 2 ») ; si elle était en
+  cours d'édition, le clic dans la matrice la quitte ;
+- une matrice vidée de toutes ses cases donne une ligne vide : le projecteur ne diffuse plus rien (le silence).
+
+Réalisation : `umd_DiffToggle(b, p, i, j)` (lit les poids par `umd_HostDiffGet`, bascule la case, applique par
+`umd_HostDiffSet`), appelée par `umd_DiffMatrix` sur un clic gauche ; rien de nouveau à fournir par l'application.
+
+### Clear All arrête aussi le projecteur 1 (décision de l'auteur, 12 décembre 2026)
+
+- Clear All met tous les projecteurs à l'arrêt (Off), le projecteur 1 compris ; il reste le projecteur courant ;
+- toute interaction avec un module utilisateur rend le projecteur de sa diffusion actif : un curseur, un potentiomètre, un
+  pad, un clic dans la ligne, un clic dans la matrice. Le projecteur repasse Active (ni Mute ni Solo) et en mode
+  Manuel, avec un morphing d'une seconde, sur la configuration que montre la matrice ;
+- réalisation : `umd_Touch(b)` (`mSL_UserModules`), appelée par chaque élément avant `umd_HostSet` (`umd_Set`) et par
+  le clic dans la ligne ; une neuvième fonction de l'application, `umd_HostDiffOn(o, n, c)`, que `umd_HostDiffSet`
+  appelle aussi après avoir défini la configuration.
+- correction après l'essai de l'auteur : la première interaction donnait l'ancienne configuration du projecteur (sa
+  scène, son groupe et son item 1) ; Clear All laisse au projecteur le numéro de la configuration du module, mais le fait
+  choisir de nouveau. Un projecteur qui n'est pas actif reçoit donc toujours la configuration, même si son numéro n'a pas
+  changé, et son état est demandé en dernier. Le menu dit maintenant « Clear All (all the projectors off, nothing else
+  acts on the sound) ».
+- seconde correction : la cause réelle. Un projecteur qui quitte Off perd son choix (`updpstatus` : `prx_newchoice` à -1) ;
+  dans le même `@block`, la boucle des projecteurs prenait alors sa scène, son groupe et son item, et oubliait la
+  configuration demandée par `prv_rConf`. Une configuration chargée telle quelle (hors des groupes) marque maintenant le
+  choix comme fait (`prv_Apply`, `Espaces-Projectors`). Vérifié par un essai automatique avec un crochet temporaire : avant
+  la correction, la configuration 121 (item 1) après l'interaction ; après, celle du module.
+- troisième décision (essai de l'auteur) : le module ne rend pas le projecteur actif à sa compilation. Sa définition
+  définit seulement la configuration (`init`, sinon l'identité). Le projecteur devient actif sur un geste explicite :
+  un clic dans la ligne, un clic dans la matrice, une ligne tapée ou collée. Les curseurs, potentiomètres et pads ne le
+  rendent plus actif. `umd_HostDiffSet` ne fait que définir la configuration ; `umd_DiffApply` (hors définition,
+  `umd_dInit`) et `umd_DiffToggle` appellent `umd_HostDiffOn`.
+- précision de l'auteur : toute interaction avec le module le rend actif, le curseur de volume compris (les curseurs,
+  potentiomètres et pads passent par `umd_Set`, qui appelle `umd_Touch` avant `umd_HostSet`) ; seule la compilation (la
+  définition) ne le rend pas actif. Un pad lié à l'état du projecteur qui choisit Muet ou Solo l'emporte (demandé après).
+- un Espaces vierge commence avec tous les projecteurs arrêtés (décision de l'auteur) : sans changer le code, par le
+  fichier de démarrage `CMGS-data/Diffusions/Diffusion-1.mSL` : `prop 9 (Off); pload 1 9;` (les projecteurs 2 à 16 le
+  sont déjà ; le projecteur 1 reste le projecteur courant). Un projet sauvé ne relit pas ce fichier : il garde ses états.
+  Vérifié par un essai automatique (crochet temporaire, retiré) : le projecteur 1 Off au départ, et encore 3 s après.

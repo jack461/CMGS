@@ -45,8 +45,12 @@
     2 > 2, 3 0.5" : each input, its outputs, their weights, 1 by default ; umd_DiffParse) ; a clic edits it in place, each
     key applied when the text is a diffusion of the inputs on the outputs of the track (red otherwise : the configuration
     keeps the last one), Enter or a clic elsewhere leaves it, Esc gives back the text it had ; Cmd+V pastes the clipboard
-    (CMGS-auxiliary.eel, mSL_Console : mcon_PasteOther) at the cursor, or over the module in place of the line. The matrix,
-    read only : N inputs x M outputs (the channels of the track), the weights as typed (not normalized). Its configuration :
+    (CMGS-auxiliary.eel, mSL_Console : mcon_PasteOther) at the cursor, or over the module in place of the line. The matrix :
+    N inputs x M outputs (the channels of the track), the weights as typed (not normalized) ; a left clic in a cell puts 1
+    there if it is empty, else empties it, applied at once, the line rewritten (umd_DiffToggle). Any interaction with the
+    module (a slider, a dial, a pad, a clic in the line or in the matrix, a line typed or pasted) makes its projector active
+    on the configuration shown (umd_Touch, umd_HostDiffOn ; Clear All puts it Off) ; not the definition of the module (its
+    configuration defined only). Its configuration :
     conf n, or conf "name" (found by its name, else a new number), else the name of the module ; at the definition of the
     module : init "text", else the identity (error 0890 : not a diffusion). Applied : the host defines the configuration
     and gives it to the projector (Espaces : the morphing 1 s, the mode Manual, Active).
@@ -88,6 +92,8 @@
             umd_HostDiffKey(c)              what changes with the weights of c (the text shown is made again)
             umd_HostDiffGet(c, mx)          its weights into mx (UMD_DMX x UMD_DMX)
             umd_HostDiffSet(o, n, c, nm, mx)  c (named nm ; 0 : its name) defined by mx, given to the object n
+            umd_HostDiffOn(o, n, c)         c given to the object n, active (any interaction with the module : umd_Touch ;
+                                            umd_HostDiffSet only defines c)
     The host keeps a slot of mm_usr_prot : umd_prot = its index (umd_list is written in it).
 
     Errors 0882 ... 0890 (in the log, "ERR: 0882    Espaces settings (word n) : UserModule : ...", and the notes of "? n").
@@ -158,6 +164,7 @@ umd_dni = umd_dno = 2;                          // the inputs and the outputs sh
 umd_dFoc = 0; umd_dCur = umd_dOff = 0; umd_dBad = 0;
 strcpy(#umd_dLine, ""); strcpy(#umd_dSave, "");
 umd_dPst = 0; umd_dPrep = 0;                    // a paste asked (mcon_PasteOther) : its element, 1 : it replaces the line
+umd_dInit = 0;                                  // 1 : the diffusions of a module defined (their projector not made active)
 umd_dGen = 0; umd_sId = umd_sC = umd_sK = umd_sG = -1; // (the text shown : made again after a change, umd_DiffShow)
 strcpy(#umd_dShow, "");
 
@@ -670,13 +677,30 @@ function umd_DiffApply(b, p, s) local(c)
     umd_DiffParse(s, umd_dni, umd_dno) ? (
         c = umd_DiffNum(b, p, 1);
         umd_dBad = ((c > 0) && umd_HostDiffSet(p[4] - 1, p[5], c, (p[14] > 0) ? 0 : #umd_dnm, umd_mx)) ? 0 : 2;
+        // (2026-12-12, the user) the projector active on it : typed, pasted ; not at the definition (umd_dInit)
+        ((umd_dBad === 0) && !umd_dInit) ? umd_HostDiffOn(p[4] - 1, p[5], c);
         umd_dGen += 1;
     ) : (umd_dBad = 1);
     umd_dBad;
 );
 
+// (2026-12-12, the user) an interaction with the module b (a slider, a dial, a pad, a clic in its line ; its matrix, a line
+// typed or pasted : the same, through umd_HostDiffOn) : the projector of each of its diffusions Active (neither Mute nor
+// Solo : Clear All has put it Off) on the configuration that its matrix shows ; not at the definition of the module
+function umd_Touch(b) local(e, p, c)
+(
+    e = 0;
+    loop((b > 0) ? b[3] : 0,
+        p = b + UMD_HS + e * UMD_ES;
+        ((p[0] === UMD_TY_DIFF) && ((c = umd_DiffNum(b, p, 0)) > 0)) ? umd_HostDiffOn(p[4] - 1, p[5], c);
+        e += 1;
+    );
+);
+// the value v of the setting s of the object n (o) bound to an element of the module b : given by the user (umd_Touch)
+function umd_Set(b, o, n, s, v) ( umd_Touch(b); umd_HostSet(o, n, s, v); );
+
 // The diffusions of the module k, at its definition : their configurations defined by init, else the identity (1 > 1 ;
-// 2 > 2 ... as many as the inputs and the outputs of the track), given to their projectors
+// 2 > 2 ... as many as the inputs and the outputs of the track) ; (2026-12-12, the user) their projectors not made active
 function umd_DiffInits(k) local(b, e, p, i, n)
 (
     b = umd_Blk(k);
@@ -690,7 +714,8 @@ function umd_DiffInits(k) local(b, e, p, i, n)
                 strcpy(#umd_dl2, ""); n = min(umd_dni, umd_dno); i = 1;
                 loop(n, (i > 1) ? strcat(#umd_dl2, " ; "); sprintf(#umd_dt, "%d > %d", i, i); strcat(#umd_dl2, #umd_dt); i += 1;);
             );
-            umd_DiffApply(b, p, #umd_dl2) ? (
+            umd_dInit = 1; umd_DiffApply(b, p, #umd_dl2); umd_dInit = 0;
+            umd_dBad ? (
                 (umd_dBad === 1) ? sprintf(#umd_t, "not a diffusion of %d input%s on %d output%s", umd_dni, (umd_dni > 1) ? "s" : "",
                     umd_dno, (umd_dno > 1) ? "s" : "") : strcpy(#umd_t, "no configuration (no number free, or no memory)");
                 sprintf(#umd_dm, "ERR: 0890    User module \"%s\" : diffusion \"%s\" : %s", umd_Name(b, #umd_dn), #umd_dl2, #umd_t);
@@ -711,6 +736,23 @@ function umd_DiffShow(id, b, p) local(c, key)
         umd_HostDiffGet(c, umd_mxS);
         umd_DiffText(umd_mxS, #umd_dShow);
         umd_sId = id; umd_sC = c; umd_sK = key; umd_sG = umd_dGen;
+    );
+);
+
+// (2026-12-12, the user : the matrix teaches the projection) a left clic on the cell of the input i, the output j (from 0)
+// of the diffusion p of the module b : a weight 1 if it was empty, else the cell emptied ; the other weights kept as they
+// are ; applied as a line typed (umd_HostDiffSet : morphing 1 s), the line shows the text of the new matrix (an empty
+// matrix : an empty line, silence)
+function umd_DiffToggle(b, p, i, j) local(c, q)
+(
+    umd_HostDiffIO();
+    ((i >= 0) && (i < umd_dni) && (j >= 0) && (j < umd_dno) && ((c = umd_DiffNum(b, p, 1)) > 0)) ? (
+        umd_HostDiffGet(c, umd_mx);
+        q = umd_mx + i * UMD_DMX + j;
+        q[0] = (q[0] > 0) ? 0 : 1;
+        umd_dBad = umd_HostDiffSet(p[4] - 1, p[5], c, (p[14] > 0) ? 0 : #umd_dnm, umd_mx) ? 0 : 2;
+        (umd_dBad === 0) ? umd_HostDiffOn(p[4] - 1, p[5], c);
+        umd_dGen += 1;
     );
 );
 
@@ -996,7 +1038,7 @@ function umd_PadEl(b, p, pad) local(labs, colrs, o, n, s, cur, i, j, c, zz, q, k
         ((zz & ui_jpad_ev_lmc) && (s >= 0)) ? (
             i = pad[ui_jpad_last] - 1;
             c = umd_HostChoice(o, s, i);
-            (c >= 0) ? umd_HostSet(o, n, s, c);
+            (c >= 0) ? umd_Set(b, o, n, s, c);
         );
     );
 );
@@ -1009,7 +1051,7 @@ function umd_SliderEl(b, p) local(o, n, s, v, r)
         umd_CtlRange(p) ? (
             v = umd_HostGet(o, n, s);
             r = uix_slider_ctl0(umd_CtlLab(b, p), v, umd_lo, umd_hi, umd_slope, umd_def, umd_rnd);
-            (r & 8) ? umd_HostSet(o, n, s, umd_def) : (r != 0) ? umd_HostSet(o, n, s, max(umd_lo, min(umd_hi, uix_jsl_val)));
+            (r & 8) ? umd_Set(b, o, n, s, umd_def) : (r != 0) ? umd_Set(b, o, n, s, max(umd_lo, min(umd_hi, uix_jsl_val)));
         );
     ui_pop();
 );
@@ -1033,7 +1075,7 @@ function umd_DialsEl(b, e, nd, igb, h) local(p, j, nc, cw, x0, y0, o, n, s, v, r
                     v = umd_HostGet(o, n, s);
                     r = ui_jdial_ctl(umd_CtlLab(b, p), v, umd_lo, umd_hi, umd_slope, umd_def, umd_rnd);
                     uix_jdl_man = 0;
-                    (r & 8) ? umd_HostSet(o, n, s, umd_def) : (r & 1) ? umd_HostSet(o, n, s, max(umd_lo, min(umd_hi, uix_jsl_val)));
+                    (r & 8) ? umd_Set(b, o, n, s, umd_def) : (r & 1) ? umd_Set(b, o, n, s, max(umd_lo, min(umd_hi, uix_jsl_val)));
                 ui_pop();
             );
             j += 1;
@@ -1109,6 +1151,7 @@ function umd_DiffLine(id, b, p) local(foc, n, c, t, rgb, xr, yb)
         rgb = (uix_drawconfig_current[0] << 16) | (uix_drawconfig_current[1] << 8) | uix_drawconfig_current[2];
         ui_align(0, 0.5);
         ui_mouse_down(1) ? (
+            umd_Touch(b);
             !foc ? (
                 umd_DiffShow(id, b, p);
                 strcpy(#umd_dLine, #umd_dShow); strcpy(#umd_dSave, #umd_dShow);
@@ -1164,11 +1207,16 @@ function umd_DiffNb(s, x, y, c) local(w, h)
     gfx_measurestr(s, w, h);
     (w <= c - 2) ? ( gfx_x = x + floor((c - w) / 2); gfx_y = y + floor((c - h) / 2); gfx_drawstr(s); );
 );
-// the matrix (read only) : the inputs 1 ... umd_dni (the rows), the outputs 1 ... umd_dno (the columns), the weights of
-// the configuration as they were typed (umd_mxS) ; cs : the size of a cell (ui units)
-function umd_DiffMatrix(cs) local(rs, c, x0, y0, i, j, v, tc, ac, x1, y1)
+// the matrix : the inputs 1 ... umd_dni (the rows), the outputs 1 ... umd_dno (the columns), the weights of the
+// configuration as they were typed (umd_mxS) ; cs : the size of a cell (ui units) ; a left clic in a cell : 1 if it was
+// empty, else emptied (umd_DiffToggle ; the line of the diffusion p of the module b, its element id, follows)
+function umd_DiffMatrix(cs, id, b, p) local(rs, c, x0, y0, i, j, v, tc, ac, x1, y1)
 (
     rs = uix_drawconfig_current[9]; c = max(2, floor(cs * rs));
+    ui_mouse_down(1) ? (
+        umd_DiffToggle(b, p, floor(ui_mouse_y() * rs / c) - 1, floor(ui_mouse_x() * rs / c) - 1);
+        umd_DiffShow(id, b, p); // (umd_mxS : the new weights, this frame)
+    );
     x0 = ui_left_retina(); y0 = ui_top_retina();
     x1 = x0 + (umd_dno + 1) * c; y1 = y0 + (umd_dni + 1) * c;
     tc = (ui_jcolor_text >= 0) ? ui_jcolor_text : 0xD0D0D0; ac = uix_theme_accent();
@@ -1216,7 +1264,7 @@ function umd_DiffEl(igb, b, e, p) local(id, cs)
     cs = umd_DiffCell(ui_width() - 4);
     ui_split_top((umd_dni + 1) * cs + 6);
         ui_pad(2, 4, 2, 2);
-        umd_DiffMatrix(cs);
+        umd_DiffMatrix(cs, id, b, p);
     ui_pop();
 );
 
