@@ -156,8 +156,22 @@ Fait sur un clone du dépôt (le vrai dépôt n'est pas modifié), avec les en-t
     confirmation, retire tous les fichiers installés par le dépôt, puis le dépôt.
 - Le manuel général (chapitre 4, FR et EN) et le `README.md` décrivent les deux méthodes.
 
-## Ce qui reste pour publier
+## Publié (12 décembre 2026)
 
-1. Le commit des en-têtes, puis `reapack-index --commit` dans le vrai dépôt (`index.xml` à la racine) et le push.
-2. Un essai d'installation depuis `https://github.com/jack461/CMGS/raw/main/index.xml`, dans un REAPER séparé.
-3. À chaque version ensuite : `reapack_release.py`, commit, `reapack-index --commit`, push.
+Les en-têtes commités (4b91847), `index.xml` généré par `reapack-index --no-commit` et commité à part (6ed1247),
+poussés. Essai depuis `https://github.com/jack461/CMGS/raw/main/index.xml` dans un REAPER séparé et neuf : les quatre
+paquets installés, `Effects/CMGS-effects/` et `Data/CMGS-data/` identiques au dépôt, les neuf plug-ins chargés,
+l'action du script auxiliaire créée et le script actif. À chaque version ensuite : `reapack_release.py VERSION
+"changelog"`, commit, `reapack-index --commit` (ou `--no-commit` puis un commit), push.
+
+## Le lancement automatique du script auxiliaire (version 0.9.1)
+
+`CMGS-data/CMGS-startup.lua`, livré par le paquet de données (donc présent après l'une ou l'autre méthode, et ignoré
+par `reapack-index` comme paquet de script), cherche `CMGS-auxiliary.eel` dans `Scripts/CMGS-effects/` (ReaPack) puis
+dans `Scripts/` (installation à la main), avec le séparateur du système (`package.config`), déclare son action par
+`AddRemoveReaScript` (sans effet si elle l'est déjà) et lance le premier trouvé, un seul. L'utilisateur ajoute à son
+`Scripts/__startup.lua` trois lignes courtes (une ligne unique se coupait dans le PDF au milieu du chemin, et une copie
+depuis le PDF l'aurait cassée) ; sans CMGS, elles ne font rien. Essais dans des REAPER séparés : installation ReaPack,
+installation à la main sans action déclarée (déclarée puis lancée), les deux à la fois, CMGS absent (aucune erreur,
+le reste du `__startup.lua` exécuté), et la mise à jour 0.9.0 → 0.9.1 par ReaPack, qui installe le nouveau fichier.
+Manuel général § 4.5.1 (FR, EN), README.
