@@ -3,6 +3,8 @@
 
     python3 -I CMGS-aux/tools/reapack_release.py                    # check only: report what is out of step
     python3 -I CMGS-aux/tools/reapack_release.py 0.9.1 "What changed."  # set this version everywhere
+(the versions are made by CMGS-aux/tools/release/release.py: X.Y stable, X.Y-dev.YYYY.MM.DD[.N] and X.Y-rcN
+pre-releases)
 
 All CMGS has one version, written in the four packages of the index:
   CMGS-effects/GamePlayer.jsfx       version: / changelog:   (the package of all the plug-ins)
@@ -25,7 +27,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 GP = "CMGS-effects/GamePlayer.jsfx"
 DATAS = ["CMGS-data/CMGS-data.data", "CMGS-scripts/CMGS-scripts.data", "ReaPack/CMGS-auxiliary.data"]
-VERS_RE = re.compile(r"^\d+\.\d+(\.\d+)?$")
+VERS_RE = re.compile(r"^\d+\.\d+(\.\d+)?(-(dev\.\d{4}\.\d{2}\.\d{2}(\.\d+)?|rc\d+))?$")  # X.Y[.Z], X.Y-dev.YYYY.MM.DD[.N], X.Y-rcN
 
 
 def rd(p):
