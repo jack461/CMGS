@@ -39,6 +39,11 @@ Fait pour la version : (rien encore)
 - [ ] Une recette de `CMGS-scripts/Algorithms` et un preset de `Presets` : on entend le résultat.
 - [ ] Le graphe Patch ; export d'un patch et d'une session, puis réimport.
 
+## Les documents, à la première version stable (1.0)
+
+- [ ] Retirer la phrase « La première version stable, la 1.0, est en préparation… » du manuel général (§ 4.2.1, FR
+      et EN), du README (FR et EN) et de la page jack461.github.io ; la page Releases contient bien l'archive.
+
 ## ScriptMaster, FilePlayer
 
 - [ ] ScriptMaster : éditer et lancer un script, le débogueur.

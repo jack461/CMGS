@@ -43,8 +43,9 @@ Vérifié dans un REAPER séparé (12-13 décembre 2026), sur un clone avec `0.9
 Chaque stable est une *release* GitHub (`https://github.com/jack461/CMGS/releases/latest`) : l'archive
 `CMGS-X.Y.zip` (les fichiers d'une installation à la main : `CMGS-effects`, `CMGS-data`, `CMGS-scripts`,
 `CMGS-auxiliary.eel`, le README, le CHANGELOG, les PDF des manuels), les PDF à part, et les notes de la version. Le
-*Download ZIP* de `main` donne la version expérimentale. Le chapitre 4 du manuel général et le README le diront à la
-publication de la 1.0 (ils renvoient aujourd'hui au ZIP de `main`).
+*Download ZIP* de `main` donne la version expérimentale. Le chapitre 4 du manuel général (§ 4.2.1 et 4.4.1), le
+README et la page jack461.github.io le disent depuis le 13 décembre 2026 ; tant qu'aucune stable n'est publiée,
+l'installation à la main prend la version expérimentale.
 
 ## Les conditions d'une stable
 
@@ -74,9 +75,19 @@ publication de la 1.0 (ils renvoient aujourd'hui au ZIP de `main`).
 Essais des trois commandes sur un clone jetable (13 décembre 2026) : deux versions du jour, une candidate refusée tant
 que la section du CHANGELOG n'est pas rédigée, puis `1.0-rc1`, `1.0` (étiquette, archive), et `1.1-dev…` ensuite.
 
+## Mis en place (13 décembre 2026)
+
+- Première version du jour publiée : `1.0-dev.2026.12.13` (commits `47e152a` et `37837c9`) ; l'index contient `0.9.0`,
+  `0.9.1` et `1.0-dev.2026.12.13` : sans pré-versions, ReaPack reste en `0.9.1`.
+- Première passe des suites automatiques complètes : ScriptMaster 32/32, Interstys 73/73, GamePlayer 3/3,
+  FilePlayer 3/3, Espaces 25/26. L'échec (Ex-3018) venait de l'ordre des essais : il écrit le profil d'Espaces dans le
+  journal, un anneau d'environ 800 lignes, que les courbes échantillonnées créées par les essais précédents rendent
+  trop long ; Ex-3018 tourne désormais seul (`autotests.txt`), et `release.py` montre les lignes en échec.
+- Le README de CMGS et la page jack461.github.io ont le même texte dans leurs parties communes (installation, versions
+  stables et versions d'essai, tutoriels) ; le chapitre 4 du manuel général décrit les versions (§ 4.2.1) et la page
+  des *releases* (§ 4.4.1).
+
 ## Avant la 1.0
 
-- Le chapitre 4 du manuel général (FR, EN) et le README : la page des *releases* pour l'installation à la main, la
-  version expérimentale par le ZIP de `main` ou par les pré-versions de ReaPack.
 - La section `## 1.0` du `CHANGELOG.md`.
-- Une première passe des suites automatiques complètes (`release.py check --tests`), pour régler `autotests.txt`.
+- Les essais à la main (`hand-tests.md`), sur une candidate `1.0-rc1`.

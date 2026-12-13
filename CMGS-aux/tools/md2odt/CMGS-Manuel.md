@@ -225,6 +225,14 @@ Dans les deux cas, les plug-ins se trouvent dans `Effects/CMGS-effects/`, les do
 
 **N'employez qu'une méthode à la fois.** ReaPack remplace sans avertissement les fichiers copiés à la main (une modification que vous y auriez faite serait perdue), et la liste des actions contiendrait alors deux actions « Script: CMGS-auxiliary.eel ». Pour passer de l'installation manuelle à ReaPack : dans la liste des actions, sélectionnez « Script: CMGS-auxiliary.eel » et cliquez sur *Delete* ; supprimez `Scripts/CMGS-auxiliary.eel`, `Effects/CMGS-effects/`, `Data/CMGS-data/` et, si vous l'aviez copié, `Data/CMGS-scripts/` ; puis suivez le § 4.3. Pour passer de ReaPack à l'installation manuelle : désinstallez d'abord CMGS de ReaPack (§ 4.3.5), puis suivez le § 4.4.
 
+### Versions stables et versions d'essai
+
+CMGS existe en deux versions. La **version stable** (1.0, 1.1…) est publiée quand une étape stable est atteinte : testée, documentée, avec la liste de ses changements (le fichier `CHANGELOG.md`). Chacune a sa page sur <https://github.com/jack461/CMGS/releases>, avec son archive pour l'installation à la main et ses notes. C'est celle qu'installe ReaPack par défaut, et celle à employer en studio et en concert.
+
+La **version d'essai** (expérimentale) est la branche principale du dépôt, mise à jour presque chaque jour : elle apporte les nouveautés au fur et à mesure, mais peut contenir des erreurs. Ses numéros indiquent la prochaine version stable et le jour, par exemple `1.1-dev.2026.12.20` ; les candidates à une version stable s'appellent `1.1-rc1`, `1.1-rc2`… Pour la recevoir avec ReaPack : dans *Browse packages*, faites un clic droit sur chacun des paquets de CMGS et choisissez *Enable pre-releases (bleeding-edge)*, puis *Synchronize packages* (§ 4.3.4). Pour revenir à la version stable, décochez cette option, puis, par un clic droit sur chaque paquet, choisissez dans *Versions* la dernière version stable. À la main, la version d'essai s'obtient par le bouton **Code** du dépôt (§ 4.4.1).
+
+La première version stable, la 1.0, est en préparation : d'ici là, ReaPack installe par défaut la version 0.9.1, et l'installation à la main prend la version d'essai.
+
 ## Installer avec ReaPack
 
 ReaPack () est une extension gratuite de REAPER qui installe et met à jour des plug-ins et des scripts à partir de « dépôts » publiés sur Internet. CMGS est l'un de ces dépôts : il s'appelle `CMGS-effects`, du nom du dossier où ReaPack place les plug-ins.
@@ -265,7 +273,7 @@ Avec ReaPack, il n'y a donc rien à copier ni à déclarer à la main. Les plug-
 
 ### Mettre à jour
 
-Choisissez *Extensions ▷ ReaPack ▷ Synchronize packages* : ReaPack compare les versions installées à celles du dépôt et télécharge les nouvelles. Quittez ensuite REAPER et relancez-le : le script auxiliaire et les plug-ins déjà ouverts garderaient sinon leur ancienne version. Si une nouvelle version de CMGS ajoute un paquet, il apparaît dans *Browse packages*, où on l'installe comme les autres.
+Choisissez *Extensions ▷ ReaPack ▷ Synchronize packages* : ReaPack compare les versions installées à celles du dépôt et télécharge les nouvelles. Quittez ensuite REAPER et relancez-le : le script auxiliaire et les plug-ins déjà ouverts garderaient sinon leur ancienne version. Si une nouvelle version de CMGS ajoute un paquet, il apparaît dans *Browse packages*, où on l'installe comme les autres. Par défaut, ReaPack installe la dernière version stable ; pour recevoir les versions d'essai, voyez le § 4.2.1.
 
 ### Désinstaller
 
@@ -275,7 +283,7 @@ Choisissez *Extensions ▷ ReaPack ▷ Manage repositories…*, faites un clic d
 
 ### Récupérer CMGS
 
-CMGS est distribué sur . Cliquez sur le bouton vert **Code**, puis sur **Download ZIP**, et décompressez `CMGS-main.zip` où vous voulez (on peut aussi faire un `git clone` du dépôt). Ne placez pas ce dossier lui-même dans le dossier des ressources de REAPER : on n'en copie que trois éléments.
+Chaque version stable de CMGS a sa page sur <https://github.com/jack461/CMGS/releases> (la dernière : <https://github.com/jack461/CMGS/releases/latest>) : téléchargez son archive `CMGS-X.Y.zip` (par exemple `CMGS-1.0.zip`) et décompressez-la où vous voulez ; elle contient un dossier `CMGS-X.Y`. Pour la version d'essai (§ 4.2.1), cliquez sur le bouton vert **Code** de <https://github.com/jack461/CMGS>, puis sur **Download ZIP**, et décompressez `CMGS-main.zip` (on peut aussi faire un `git clone` du dépôt) ; tant qu'aucune version stable n'est publiée, seule cette voie existe. Ne placez pas ce dossier lui-même dans le dossier des ressources de REAPER : on n'en copie que trois éléments.
 
 ### Mettre CMGS en place
 
@@ -365,7 +373,7 @@ Le dépôt est organisé ainsi :
 | `CMGS-data/` | les données lues à l'exécution : thèmes, configurations d'Espaces |
 | `CMGS-auxiliary.eel` | le script auxiliaire (généré) |
 | `CMGS-scripts/` | les scripts mSL : algorithmes, presets, exemples, tests |
-| `index.xml`, `ReaPack/`, `.reapack-index.conf` | l'index de ReaPack (généré) et la description des paquets ; une version se prépare avec `python3 -I CMGS-aux/tools/reapack_release.py` (voir CMGS-Internals) |
+| `index.xml`, `ReaPack/`, `.reapack-index.conf` | l'index de ReaPack (généré) et la description des paquets ; les versions (celle du jour, les stables) se préparent avec `python3 -I CMGS-aux/tools/release/release.py` (voir CMGS-Internals) |
 | `CMGS-docs/` | les manuels |
 | `CMGS-aux/` | outils de développement (Python) et archives |
 
