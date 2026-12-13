@@ -38,8 +38,9 @@ d'une boucle sur les canaux : elle consomme nettement moins de temps de calcul.
 ## Installation
 
 Le plug-in fonctionne avec **REAPER 7.25 ou plus récent**. Le fichier `Multichannel_VU_meter_U.jsfx`
-doit se trouver dans le dossier `Effects/` de REAPER (dans la distribution CMGS, sous
-`Effects/CMGS/GameMaster/`). Il n'utilise aucune bibliothèque.
+doit se trouver dans le dossier `Effects/` de REAPER (avec CMGS, sous
+`Effects/CMGS-effects/`, installé par ReaPack ou à la main : voir le chapitre 4 du manuel général
+de CMGS). Il n'utilise aucune bibliothèque.
 
 Placez-le sur la piste à surveiller, à l'endroit de la chaîne d'effets où vous voulez mesurer le
 niveau (en général en fin de chaîne). Il laisse passer le son sans le modifier.

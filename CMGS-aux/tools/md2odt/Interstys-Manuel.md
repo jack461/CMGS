@@ -44,14 +44,16 @@ Ces nombres sont fixés au début du fichier `Interstys.jsfx` (`RD_CNT`, `WR_CNT
 
 ## Installation
 
-Interstys fonctionne avec **REAPER 7.25 ou plus récent**. Les fichiers `Interstys.jsfx` et le dossier
-`GM-Libs/` doivent se trouver dans le dossier `Effects/` de REAPER (dans la distribution CMGS, sous
-`Effects/CMGS/GameMaster/`). Le plug-in apparaît dans la liste des effets sous le nom
-**Interstys modular fractional delay**.
+Interstys fonctionne avec **REAPER 7.25 ou plus récent**. Il s'installe avec CMGS, par ReaPack (la
+méthode conseillée) ou à la main : le dossier `CMGS-effects` (les plug-ins, et leurs bibliothèques dans
+`CMGS-effects/CMGS-libs`) se copie dans le dossier `Effects` de REAPER, le dossier `CMGS-data` dans son
+dossier `Data` (voir le chapitre 4 du manuel général de CMGS, `CMGS-docs/CMGS-Manuel.pdf`). Le plug-in
+apparaît dans la liste des effets sous le nom **Interstys modular fractional delay**.
 
-Le script ReaScript `CMGS-auxiliary.eel`, s'il est lancé, rend deux services : il écrit le journal dans
-un fichier texte (touche `p`) et il donne à Interstys le dossier du projet, qui sert aux noms de
-fichiers relatifs des scripts.
+Le script ReaScript `CMGS-auxiliary.eel` (installé avec CMGS comme une action de REAPER), s'il est
+lancé, rend deux services : il écrit le journal dans un fichier texte (touche `p`) et il donne à
+Interstys le dossier du projet, qui sert aux noms de fichiers relatifs des scripts ; le § 4.5.1 du manuel général explique comment le faire démarrer
+automatiquement à chaque ouverture de REAPER.
 
 ## Sauvegarde
 

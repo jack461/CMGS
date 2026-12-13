@@ -39,9 +39,16 @@ prévoient jusqu'à 24.
 
 ## Installation
 
-Espaces fonctionne avec REAPER 7.25 ou plus récent. Le fichier Espaces.jsfx et le dossier GM-Libs/ doivent se
-trouver dans le dossier Effects/ de REAPER (dans la distribution CMGS, sous Effects/CMGS/GameMaster/). Le plug-in
-apparaît dans la liste des effets sous le nom *Espaces - 128 Channels - v4.0 - 2026*.
+Espaces fonctionne avec REAPER 7.25 ou plus récent. Il s'installe avec CMGS, soit par ReaPack (la méthode
+conseillée, qui apporte aussi les mises à jour), soit à la main en copiant les dossiers « `CMGS-effects` » et
+« `CMGS-data` » dans les répertoires « Effects/ » et « Data/ » de REAPER : voir le chapitre 4 du manuel général
+de CMGS (`CMGS-docs/CMGS-Manuel.pdf`).
+
+Le script « `CMGS-auxiliary.eel` », installé avec CMGS comme une action de REAPER, rend plusieurs services (il
+écrit le journal dans un fichier texte, il donne au plug-in le dossier du projet) ; le § 4.5.1 du manuel général explique comment le faire démarrer
+automatiquement à chaque ouverture de REAPER.
+
+Le plug-in apparaît dans la liste des effets sous le nom *Espaces - 128 Channels - v4.0 - 2026*.
 
 Le nombre de canaux utilisés en entrée et en sortie est, par défaut, celui de la piste sur laquelle le plug-in est
 installé (jusqu'à 128).

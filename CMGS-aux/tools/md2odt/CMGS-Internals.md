@@ -71,7 +71,7 @@ avec la même apparence et le même comportement que les autres.
 
 ## Les grandes familles de fonctions
 
-Les fonctions communes se trouvent dans le répertoire `GM-Libs`. Elles se regroupent en sept
+Les fonctions communes se trouvent dans le répertoire `CMGS-effects/CMGS-libs`. Elles se regroupent en sept
 familles.
 
 | Famille | Fichiers principaux | Rôle |
@@ -118,7 +118,7 @@ les cinq grands plug-ins ; ScriptMaster y ajoute ses outils d'édition des scrip
 
 **Une seule base de code.** Chaque plug-in est une coquille (`.jsfx`) qui déclare ses
 curseurs et ses options, puis inclut les bibliothèques communes et son propre corps
-(`GM-Libs/<Nom>.jsfx-inc`). L'ordre des inclusions compte, puisqu'une fonction doit être
+(`CMGS-libs/<Nom>.jsfx-inc`). L'ordre des inclusions compte, puisqu'une fonction doit être
 définie avant d'être utilisée. Le préprocesseur de JSFX permet d'adapter une bibliothèque à
 chaque plug-in (capacités, parties à inclure, variantes).
 

@@ -52,9 +52,9 @@ ne sont pas interchangeables.
 
 ## Installation
 
-Les deux fichiers `MCBM-64.jsfx` et `MCBM-128.jsfx` se trouvent dans le répertoire `GameMaster`
-de la distribution CMGS, placé dans le répertoire `Effects` des ressources de REAPER (ou dans
-celui d'un projet). Ils apparaissent dans la liste des effets sous les noms « MCBM-64 » et
+Les deux fichiers `MCBM-64.jsfx` et `MCBM-128.jsfx` se trouvent dans le répertoire `CMGS-effects`,
+installé avec CMGS dans le répertoire `Effects` des ressources de REAPER, par ReaPack ou à la
+main (voir le chapitre 4 du manuel général de CMGS). Ils apparaissent dans la liste des effets sous les noms « MCBM-64 » et
 « MCBM-128 ».
 
 ## Nombre de canaux
