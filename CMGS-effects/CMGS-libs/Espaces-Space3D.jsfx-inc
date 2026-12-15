@@ -248,6 +248,7 @@ sx_bc = make_array((SP_NT + 1) * S3D_BCW); s3d_bc = sx_bc; // (A ... H, the cent
 // s3d_draw), a press taken there (the view does not see it until the button is released)
 sx_vib = make_array(SV_NV * 4);
 sx_viDown = 0;
+sx_pwOff = 0; // (2026-12-13) the projector of the view drawn is Off (its button On/Off, sx_PwOff)
 function sx_MFix()
 (
     (sx_plc >= 0) ? ( s3d_mtarget = 2; sx_plcL = sx_plc; ) : (s3d_mtarget === 2) ? (s3d_mtarget = 0);
@@ -1284,6 +1285,19 @@ function sx_GlideTo(pk, t)
     trajectory too ; Move, Trajectory without source : the source Mono
 */
 function sx_OpMode(pk) ( sp_st[pk * SP_SS + sp_fOpM]; );
+// (2026-12-13, the user) The button On/Off of the views Space A ... D, the projector pk : Off (the mode Direct, its mode
+// before kept in sp_fPw ; a mode chosen since, by the settings : On), no interaction with the view but the button and the
+// cell Projector ; On, its mode before given back, the diffusion through all the settings of the view again
+function sx_PwOff(pk) ( (sp_st[pk * SP_SS + sp_fPw] > 0) && (sp_st[pk * SP_SS + sp_fOpM] === 1); );
+function sx_PwToggle(pk) local(st)
+(
+    st = sp_st + pk * SP_SS;
+    sx_PwOff(pk) ? ( st[sp_fOpM] = max(0, min(2, st[sp_fPw] - 1)); st[sp_fPw] = 0; ) :
+        ( st[sp_fPw] = st[sp_fOpM] + 1; st[sp_fOpM] = 1; );
+    sp_stSeq[pk] += 1;
+    prv_dirty = 1; prv_dirtyT = time_precise(); // (saved : an undo point, see gl_Gfx)
+    ui_GFXdoNow |= 4;
+);
 function sx_OpSet(pk, m)
 local(b, o)
 (
@@ -1564,7 +1578,7 @@ local(x, y, w, h, n, r, rs, x0, x1, ym, k, xk, u, ws, tw, th, ia)
         k += 1;
     );
     x0 = sx_mlM[0]; x1 = sx_mlM[n - 1];
-    ((uix_mcap & 1) && uix_clickwasinside(1) && (x1 > x0)) ? (
+    ((uix_mcap & 1) && !sx_pwOff && uix_clickwasinside(1) && (x1 > x0)) ? ( // (2026-12-13 : Off, no interaction)
         xk = x + ui_mouse_x() * w / max(1, ui_width());
         k = 0; u = 0;
         (xk >= x1) ? (u = n - 1) : (xk > x0) ? (
@@ -2556,7 +2570,12 @@ local(om, os, sc, h1, h2, hm, hp, hv, hneed, zz, zzmi, x, y, w, h, dr, p, pk, s,
             pp = projectors + pk * projsize;
             sp = (pp[prx_spv] > 0); // (spatial : else direct)
             sprintf(#sx_title, "Space %c", 'A' + v);
+            // (2026-12-13, the user) its button On/Off : that of the projector shown (sx_PwToggle) ; Off, sx_pwOff : no
+            // interaction but the button and the cell Projector
+            ui_jpow = sx_PwOff(pk) ? 2 : 1;
             control_group(#sx_title);
+            ui_jpow_hit ? sx_PwToggle(pk);
+            sx_pwOff = sx_PwOff(pk);
             ui_pad(0,ui_cg_pad_top,0,ui_cg_pad_bottom);
             sv_Swap(v);         // the camera, the mouse and the display options of the view
             s3d_camId = v + 1;  // (its levelling, s3d_LevelStep : 1 ... 4 ; the HP box of the live screen : 5)
@@ -2572,7 +2591,9 @@ local(om, os, sc, h1, h2, hm, hp, hv, hneed, zz, zzmi, x, y, w, h, dr, p, pk, s,
                 sprintf(pad_S3D_Labs[sxc_Prj], "Projector %d", p);
                 // (2026-12-10, the user) the mode of the projector, its status when not Active
                 om = sx_OpMode(pk); os = sx_PStat(pk);
-                sprintf(pad_S3D_Labs[sxc_Opt], "%s%s", (om === 1) ? "Direct" : (om === 2) ? "Move" :
+                sprintf(pad_S3D_Labs[sxc_Opt], "%s%s", sx_pwOff ? ((sp_st[pk * SP_SS + sp_fPw] === 3) ? "Off : Move" :
+                    (sp_st[pk * SP_SS + sp_fPw] === 2) ? "Off : Direct" : "Off : Traj.") : // (2026-12-13 : its mode kept)
+                    (om === 1) ? "Direct" : (om === 2) ? "Move" :
                     sp_st[pk * SP_SS + sp_fAtt] ? "Trajectory" : "Traj. free", // (2026-12-10, step 7 : detached)
                     (os === prx__statsolo) ? " : Solo" : (os === prx__statmute) ? " : Mute" : (os === prx__statoff) ? " : Off" : "");
                 (sp_fitP === pk) ? sprintf(pad_S3D_Labs[sxc_Set], "Adapting %d %%", sp_fitPct) : strcpy(pad_S3D_Labs[sxc_Set], "Settings");
@@ -2658,7 +2679,7 @@ local(om, os, sc, h1, h2, hm, hp, hv, hneed, zz, zzmi, x, y, w, h, dr, p, pk, s,
                 // colors
                 pad_S3D_Colrs[sxc_Prj] = sp ? Color_Limegreen : Col_P1;
                 pad_S3D_Colrs[sxc_Opt] = (os !== prx__statactive) ? ((os === 2) ? Col_P6 : (os === 3) ? Col_P7 : Col_Inactive) : // (as prv_StatCol)
-                     (om === 1) ? Col_P1 : Col_P2; // (2026-12-10)
+                     sx_pwOff ? Col_Inactive : (om === 1) ? Col_P1 : Col_P2; // (2026-12-10 ; 2026-12-13 : Off)
                 pad_S3D_Colrs[sxc_Set] = (sp_fitP === pk) ? Color_Limegreen : Col_InfoA; // (2026-12-10 : an adaptation running)
                 pad_S3D_Colrs[sxc_Reach] = Col_P1;
                 pad_S3D_Colrs[sxc_Level] = (sx_level <= -120) ? Col_P6 : (sx_level != 0) ? Col_P2 : Col_P1;
@@ -2745,10 +2766,11 @@ local(om, os, sc, h1, h2, hm, hp, hv, hneed, zz, zzmi, x, y, w, h, dr, p, pk, s,
                     cy0 = ui_jpad_cy;
                     i += 1;
                 );
-                dr = sx_Drag(blockId); // the cells of values : a drag (see sx_Drag)
+                dr = sx_pwOff ? 0 : sx_Drag(blockId); // the cells of values : a drag (see sx_Drag ; 2026-12-13 : Off, none)
                 (zz > 0) ? (
                     ui_GFXdoNow |= 4;
-                    ((zz & (ui_jpad_ev_lmc | ui_jpad_ev_rmc)) && !((zz & ui_jpad_ev_lmc) && (dr & 2))) ? (
+                    ((zz & (ui_jpad_ev_lmc | ui_jpad_ev_rmc)) && !((zz & ui_jpad_ev_lmc) && (dr & 2)) &&
+                        (!sx_pwOff || (pad_S3D[ui_jpad_last] - 1 === sxc_Prj))) ? (
                         sx_Cell(pad_S3D[ui_jpad_last] - 1, zz);
                     );
                 );
@@ -2773,6 +2795,7 @@ local(om, os, sc, h1, h2, hm, hp, hv, hneed, zz, zzmi, x, y, w, h, dr, p, pk, s,
             // presentation of the room, v the next view (V : the previous one), l the levelling (until 2026-12-09 : a), < the mode of the mouse ; here also x the
             // trajectory shown, w the limit to the room, h the balls or the crosses and halos ; 2026-12-04, the user : b, f the
             // previous, the next speaker or source, as in the editors Edit A ... D the points, s3d_SelStep)
+            sx_pwOff ? 0 : // (2026-12-13 : Off, no key)
             GM_key_take_in('h') ? (s3d_style = !s3d_style; ui_GFXdoNow |= 4;) :
             // (2026-12-10, the user : also the barycentres of the path ; after sx_BcFill, sx_selD)
             GM_key_take_in('b') ? (sx_selD = -1; ui_GFXdoNow |= 4;) :
@@ -2837,22 +2860,23 @@ local(om, os, sc, h1, h2, hm, hp, hv, hneed, zz, zzmi, x, y, w, h, dr, p, pk, s,
             // (2026-12-09, the user) A ... D (2026-12-10 : A ... H) : the mode Trajectory X, from any mode (that trajectory placed) ; P : the mode
             // Path, from any mode (from Trajectory X : Path T-X, its barycentre chosen ; in the mode Path : the whole path
             // again, as T)
-            i = GM_key_take_in('A') ? 0 : GM_key_take_in('B') ? 1 : GM_key_take_in('C') ? 2 : GM_key_take_in('D') ? 3 :
+            i = sx_pwOff ? -1 : GM_key_take_in('A') ? 0 : GM_key_take_in('B') ? 1 : GM_key_take_in('C') ? 2 : GM_key_take_in('D') ? 3 :
                 GM_key_take_in('E') ? 4 : GM_key_take_in('F') ? 5 : GM_key_take_in('G') ? 6 : GM_key_take_in('H') ? 7 : -1;
             (i >= 0) ? (
                 sx_plcL = i; (s3d_mtarget !== 2) ? sx_MSet(2) : (sx_plc = i;);
                 ui_GFXdoNow |= 4;
-            ) : GM_key_take_in('P') ? (
+            ) : (!sx_pwOff && GM_key_take_in('P')) ? (
                 (s3d_mtarget === 2) ? (i = sx_plc; sx_MSet(0); sx_pFoc = max(0, min(SP_NT - 1, i));) :
                 (s3d_mtarget === 0) ? (sx_pFoc = -1;) : sx_MSet(0);
                 ui_GFXdoNow |= 4;
-            ) : ((s3d_mtarget === 0) && GM_key_take_in('T')) ? (
+            ) : (!sx_pwOff && (s3d_mtarget === 0) && GM_key_take_in('T')) ? (
                 sx_pFoc = -1; ui_GFXdoNow |= 4;
             );
             s3d_panx = max(-w, min(w, s3d_panx)); s3d_pany = max(-h, min(h, s3d_pany));
             // the room moved aside of the help (its width at the previous run)
             s3d_hshift = (sx_hlpSide === 1) ? - 0.5 * sx_hlpBw : (sx_hlpSide === 2) ? 0.5 * sx_hlpBw : 0;
             s3d_hostcap = 1; s3d_mcap = uix_mouse_cap(); // (the buttons without the "ghost" ones, see ui-lib)
+            sx_pwOff ? (s3d_mcap = 0); // (2026-12-13 : Off, the view does not see the mouse, nor the wheel below)
             // (2026-12-10, the user) a clic in the box of the name of the view : v, Shift : V (sx_vib) ; the press hidden
             // from the view until the button is released
             (s3d_mcap & 1) ? (
@@ -2882,7 +2906,7 @@ local(om, os, sc, h1, h2, hm, hp, hv, hneed, zz, zzmi, x, y, w, h, dr, p, pk, s,
             sx_optR = s3d_opt; s3d_opt = sx_optE = sx_OptEff(s3d_opt);
             s3d_gest5 = 1; // (2026-12-09, the user : the same four gestures in every mode, the mode Room ; see mSL_ui_Space3D)
             s3d_hShow = 1; // (2026-12-09, the user : Display Path, Display Head in the menu)
-            s3d_mouse(x, y, w, h, uix_scroll_y) ? (uix_scroll_y = 0; ui_GFXdoNow |= 4;);
+            s3d_mouse(x, y, w, h, sx_pwOff ? 0 : uix_scroll_y) ? (uix_scroll_y = 0; ui_GFXdoNow |= 4;);
             s3d_gest5 = 0; s3d_hShow = 0; s3d_lpOn = 0;
             // (its change by the menu : all the chain, or none)
             (((s3d_opt & s3d_oTrjAll) ? 1 : 0) != (sx_tmask ? 1 : 0)) ? (

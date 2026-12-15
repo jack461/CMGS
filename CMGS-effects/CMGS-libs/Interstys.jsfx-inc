@@ -7286,6 +7286,56 @@ local(writer, lcbl)
     );
 );
 
+// (2026-12-13, the user) the On/Off button of the modules Reader, Writer, Effect (before their titles : ui_jpow,
+// uix_jpow_icon in ui-lib). A reader or a writer turned Off : its status kept (its_Rdr_Flgs / its_Wrt_Flgs, bits 5-7) and
+// the flag its_PwOff set, reading (writing) paused ; turned On : the status kept given back. Started otherwise while Off
+// (its pad, a script) : On again. An effect : a generator (LFO, Random, Noise) On <-> Off, the others On <-> Bypass ; an
+// effect Off or in Bypass shows Off, its button turns it On
+its_PwOff = 0x4000; its_PwPrvM = 0xE0; its_PwPrvSh = 32; // (the flag, the mask of the status kept, its factor : 2^5)
+function its_Pw_Gen(ty) ( its_Fx_Ctl(ty) || (ty === its_Efx_TyNoise); );
+// the state of the button of the block b (a reader, a writer or an effect) : 1 On, 2 Off
+function its_Pw_State(b) local(k) (
+    (b[-2] === KW_read) ? (
+        k = its_Rdr_Flgs;
+        ((b[k] & its_PwOff) && (b[its_Rdr_Status] === its_RdrStat_Reading)) ? (b[k] &= -1 ~ (its_PwOff | its_PwPrvM));
+        (b[k] & its_PwOff) ? 2 : 1;
+    ) : (b[-2] === KW_writ) ? (
+        k = its_Wrt_Flgs;
+        ((b[k] & its_PwOff) && (b[its_Wrt_Status] === its_WrtStat_Writing)) ? (b[k] &= -1 ~ (its_PwOff | its_PwPrvM));
+        (b[k] & its_PwOff) ? 2 : 1;
+    ) : (
+        (b[its_Efx_Status] === its_EfxStat_On) ? 1 : 2;
+    );
+);
+// the button of the block b (number n : reader, writer) clicked
+function its_Pw_Toggle(b, n) local(k, st, pv) (
+    (b[-2] === KW_read) ? (
+        k = its_Rdr_Flgs; st = b[its_Rdr_Status];
+        (b[k] & its_PwOff) ? (
+            pv = (b[k] & its_PwPrvM) / its_PwPrvSh;
+            b[k] &= -1 ~ (its_PwOff | its_PwPrvM);
+            ((pv === its_RdrStat_Reading) && (st !== its_RdrStat_Reading)) ? Rd_Set_Status(n, its_RdrStat_Reading);
+        ) : (
+            b[k] = (b[k] & (-1 ~ its_PwPrvM)) | its_PwOff | (max(0, min(7, st)) * its_PwPrvSh);
+            (st === its_RdrStat_Reading) ? Rd_Set_Status(n, its_RdrStat_Paused);
+        );
+    ) : (b[-2] === KW_writ) ? (
+        k = its_Wrt_Flgs; st = b[its_Wrt_Status];
+        (b[k] & its_PwOff) ? (
+            pv = (b[k] & its_PwPrvM) / its_PwPrvSh;
+            b[k] &= -1 ~ (its_PwOff | its_PwPrvM);
+            ((pv === its_WrtStat_Writing) && (st !== its_WrtStat_Writing)) ? Wr_Set_Status(n, its_WrtStat_Writing);
+        ) : (
+            b[k] = (b[k] & (-1 ~ its_PwPrvM)) | its_PwOff | (max(0, min(7, st)) * its_PwPrvSh);
+            (st === its_WrtStat_Writing) ? Wr_Set_Status(n, its_WrtStat_Paused);
+        );
+    ) : (
+        b[its_Efx_Status] = (b[its_Efx_Status] !== its_EfxStat_On) ? its_EfxStat_On :
+            its_Pw_Gen(b[its_Efx_Type]) ? its_EfxStat_Off : its_EfxStat_Bypass;
+        its_Run_Check(b);
+    );
+);
+
 // the direction "d" of the writing of the writer block "w" (its_WrtDir_..., modes X-fade and Sum), and its current step
 function Wr_Set_Dir(w, d)
 (
@@ -19918,7 +19968,7 @@ while (g__efi) (
     scr_DropCheck(g__efs) ? (
         0; // (2026-12-08) dropped on the module Settings : a script of its cells (not compiled)
     ) :
-    (match ("*.mSL", g__efs)) ? (
+    (matchi ("*.mSL", g__efs)) ? (
         //sprintf(#s, "*  Compile: %s  (%d)  *", efs, strlen(#efs)); mSL_log(SysLogBox, #s);
         // (2026-11-24) dropped on a module "Curves" : the first block Curve of its settings goes into the curve it shows
         crv_mslTgt = crv_DropTarget(); its_CrvDropT = time_precise();
@@ -21806,7 +21856,9 @@ local (x, h1, h2, h3, h4, h5, uix_jneed, uix_jmini, rdr, rcbl, rok, lnb, lcbl, d
                     );
                 );
             );
+            ui_jpow = rok ? its_Pw_State(rcbl) : 0; // (2026-12-13 : the On/Off button before the title)
             control_group(its_Title(blockId, rdr, rok ? rcbl[its_Rdr_LineNb] : -1, 0)); // (2026-12-07 : the reader shown, its file)
+            (ui_jpow_hit && rok) ? (its_Pw_Toggle(rcbl, rdr); ui_GFXdoNow |= 4;);
             ui_pad(0,ui_cg_pad_top,0,ui_cg_pad_bottom);
 
             ui_split_top(h1);
@@ -24831,7 +24883,9 @@ local (h1, h2, h3, h3d, uix_jneed, zzmi, jmc, fxn, fx, fok, dfCol, CL1, i, k, r,
                     g__dpa = 0;
                 );
             );
+            ui_jpow = fok ? its_Pw_State(fx) : 0; // (2026-12-13 : the On/Off button before the title)
             control_group(its_Title(blockId, fxn, -1, fok ? fx[its_Efx_Type] : 0)); // (2026-12-07 : the effect shown, its type)
+            (ui_jpow_hit && fok) ? (its_Pw_Toggle(fx, fxn); ui_GFXdoNow |= 4;);
             ui_pad(0,ui_cg_pad_top,0,ui_cg_pad_bottom);
 
             ui_split_top(h1);
@@ -25171,7 +25225,9 @@ local (h1, h2, h3, h4, h5, uix_jneed, uix_jmini, zzmi, jmc, wrt, wcbl, wok, lcbl
                     ui_border(); // draws in purple
                 ui_pop();
             );
+            ui_jpow = wok ? its_Pw_State(wcbl) : 0; // (2026-12-13 : the On/Off button before the title)
             control_group(its_Title(blockId, wrt, wok ? wcbl[its_Wrt_LineNb] : -1, 0)); // (2026-12-07 : the writer shown, its file)
+            (ui_jpow_hit && wok) ? (its_Pw_Toggle(wcbl, wrt); ui_GFXdoNow |= 4;);
             ui_pad(0,ui_cg_pad_top,0,ui_cg_pad_bottom);
 
             ui_split_top(h1);

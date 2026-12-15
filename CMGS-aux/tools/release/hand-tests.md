@@ -32,7 +32,11 @@ Fait pour la version : (rien encore)
 - [ ] Une configuration de diffusion (Diffusion-1.mSL) ; projecteurs, matrice, Mute/Solo.
 - [ ] Vues Space A..D : les cinq modes de la souris, trajectoires, écoute (Listener) ; vues Edit A..D.
 - [ ] Le module utilisateur du tutoriel `Tuto-01-Projecteur-1.mSL`.
+- [ ] Le bouton On/Off d'un module utilisateur : `Tuto-02-Projecteur-1-OnOff.mSL` (Off arrête le projecteur 1, On rend son état ; le message de la fonction `power`).
+- [ ] Les boutons On/Off des modules Projector, Listener, Reverb, VU meter / Limiter, MetaSurface, Sound Brush (3e état Off), Space (Off : le projecteur en Direct, mouvement suspendu).
 - [ ] L'écran Live et sa sauvegarde ; un contrôleur AKAI APCmini si disponible.
+- [ ] Sound Brush : les gestes sur la matrice, la matrice tournée (menu de la vue : entrées en haut, sorties à droite), l'aide (?) en colonne, Drive (menu de la case Projector) ; la bande du bas (SB et MS) : clic, saisie de la croix, Cmd+clic glissé, glissé vertical et son menu.
+- [ ] Le zoom des vues SB et MS (Cmd + molette, + - =, case 47 Zoom, menu de la vue) ; la case 46 Couleur du SB ; après Clear du SB, plus aucun canal ne joue.
 
 ## Interstys
 

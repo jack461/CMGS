@@ -2411,6 +2411,17 @@ local (fhd, ent, thrd, s, con, mSL_baseAVars, mSL_baseOVars, mSL_basePVars, mSL_
         mSL_log(SysLogBox, #gfxu);
     );
     con ? mcon_LoadEnd(ent); // (a line of the console : its thread followed, its value, its context ; the copy stops)
+    // (2026-12-14, the user) the user modules (mSL_UserModules, its arrays : allocated in @init) : the file of the thread
+    // started (umd_tf* : a module that receives its functions from it takes it as its script) ; the result of the
+    // compilation (umd_ln* : the state of the scripts of the modules, umd_Frame)
+    ((con !== 1) && (umd_tfE > 0)) ? (
+        (ent > 0) ? (
+            umd_tfI = (umd_tfI + 1) % UMD_TFN; umd_tfE[umd_tfI] = ent; umd_tfP[umd_tfI] = SchedPid[ent];
+            (umd_tfS[umd_tfI] === 0) ? (umd_tfS[umd_tfI] = mSL_Str_Perm());
+            strcpy(umd_tfS[umd_tfI], fname);
+        );
+        umd_lnF = fname; umd_lnOk = (ent > 0); umd_lnN += 1;
+    );
     // (2026-11-19) the error is written : it must not stay, the dispatcher would stop with it the threads that run
     mSL_errX = mSL_errC = mSL_errM = 0;
     ent;
@@ -2980,6 +2991,16 @@ d3u_sMorph = umd_BindSet(i__o, "morph", i__m);
 d3u_sBlur = umd_BindSet(i__o, "blur", i__m);
 d3u_sDelay = umd_BindSet(i__o, "delay", i__m);
 d3u_sConf = umd_BindSet(i__o, "config", (1 << UMD_TY_VALUE) | (1 << UMD_TY_DIFF)); // ("conf" : a key of the diffusions)
+// (2026-12-13) the button On/Off of the user modules : the status asked for each projector (status + 1 ; 0 : none)
+d3u_pwQ = make_array(projucnt + 1); memset(d3u_pwQ, 0, projucnt + 1);
+// (2026-12-14, the user) a projector taken by a user module (umd_HostDiffOn) : the module (its id, 0 : none ; the last one
+// that took it), its state before the first one (configuration, mode, status, morphing), the configuration given last ;
+// a module deleted gives it back that state (umd_HostRelease : d3u_rlQ, posted one projector at a time by d3u_RlFlush),
+// unless it uses another configuration since (the user chose it) ; saved with the project (record 'utk1')
+D3U_TKF = 6;
+d3u_tk = make_array(D3U_TKF * (projucnt + 1)); // (n * D3U_TKF + 0 module, 1 conf, 2 mode, 3 status, 4 morph, 5 conf given)
+d3u_rlQ = make_array(projucnt + 1);
+d3u_tkh = make_array(4);
 <? include("CMGS-libs/Espaces-Set-Table.jsfx-inc"); ?>
 
 <? include("CMGS-libs/Espaces-XML.jsfx-inc"); ?>
@@ -3192,9 +3213,10 @@ function pns_Host_Modules(itdsp)
     blockDispNames[blockSettings] = "Settings";
     pns_GrpCnt = 10;
     pns_RmU = 1; // (2026-12-08) the item "Remove unused modules" of the Studio menu (mSL_Panes ; d3_RmUnused)
+    pns_UDel = 1; // (2026-12-14) the item "Delete a user module" (Action ; mSL_UserModules, umd_DelMenu)
     // (2026-12-12, the user) Remove all modules keeps "Global" ; the text of the item Clear All (mSL_Panes ; d3_ClearAll)
     pns_Keep = blockGlobal;
-    pns_ClrTxt = "&/Clear All (all the projectors off, nothing else acts on the sound)";
+    pns_ClrTxt = "&/<Clear All (all the projectors off, nothing else acts on the sound)";
     itdsp;
 );
 
@@ -3448,6 +3470,78 @@ function scr_HostAct(w, i) ( 0; );
 function scr_HostText(kind) ( 0; );
 <? scr_part = 1; include("CMGS-libs/mSL_Settings.jsfx-inc"); ?>
 <? scr_part = 2; include("CMGS-libs/mSL_Settings.jsfx-inc"); ?>
+// (2026-12-13, the user) The button On/Off of the user modules (power) : the status of the projectors asked one at a time
+// (prv_Request has one place per setting : two projectors asked in the same run of @gfx, the first one would be lost) ;
+// d3u_pwQ[n] : the status asked for the projector n + 1 (0 : none), posted when @block has read the last status and the
+// last configuration asked (prv_done)
+// the status of the projector n : the one asked last (waiting, or posted and not yet read by @block), else its own
+function d3u_PwStat(n)
+(
+    (d3u_pwQ[n] > 0) ? d3u_pwQ[n] - 1 :
+    ((prv_prj[prv_rStat] === n) && (atomic_get(prv_seq[prv_rStat]) != prv_done[prv_rStat])) ? prv_val[prv_rStat] :
+    prv_Get(n, prx_savprjst, slprjstat);
+);
+// (each run of @gfx : umd_HostFrame) the first status waiting posted ; a status that is not Off : its configuration
+// asked again in the mode Manual (as umd_HostDiffOn : the projector given back its configuration, not its scene)
+// (2026-12-14) the first projector to give back (d3u_rlQ), when @block has read the last requests and its status asked by
+// the button On/Off is posted : its configuration, its morphing, its mode, its status before the user modules
+function d3u_RlFlush() local(n, q, go)
+(
+    go = 1; n = 1;
+    while (go && (n <= projucnt)) (
+        (d3u_rlQ[n] && (d3u_pwQ[n] === 0)) ? (
+            go = 0;
+            ((atomic_get(prv_seq[prv_rStat]) == prv_done[prv_rStat]) && (atomic_get(prv_seq[prv_rConf]) == prv_done[prv_rConf]) &&
+             (atomic_get(prv_seq[prv_rMode]) == prv_done[prv_rMode]) && (atomic_get(prv_seq[prv_rMorph]) == prv_done[prv_rMorph])) ? (
+                q = d3u_tk + n * D3U_TKF;
+                (q[1] > 0) ? prv_Request(prv_rConf, n, q[1]);
+                prv_Request(prv_rMorph, n, q[4]);
+                prv_Request(prv_rMode, n, q[2]);
+                prv_Request(prv_rStat, n, ((q[3] >= prx__statoff) && (q[3] <= prx__statsolo)) ? q[3] : prx__statactive);
+                sprintf(#d3u_rlm, "Projector %d : given back its state before the user module (configuration %d)", n, q[1]);
+                mSL_log(SysLogBox, #d3u_rlm);
+                d3u_rlQ[n] = 0; q[0] = 0;
+            );
+        );
+        n += 1;
+    );
+);
+// the record 'utk1' of @serialize (after the user modules) : the projectors taken (d3u_tk)
+function d3u_TkSerialize() local(n)
+(
+    (file_avail(0) >= 0) ? (
+        (file_avail(0) > 0) ? (
+            memset(d3u_tkh, 0, 4);
+            load_mem(0, d3u_tkh, 4);
+            ((d3u_tkh[0] === 'utk1') && (d3u_tkh[2] === D3U_TKF)) ? (
+                n = max(0, min(projucnt, d3u_tkh[1]|0));
+                memset(d3u_tk, 0, D3U_TKF * (projucnt + 1));
+                load_mem(0, d3u_tk, D3U_TKF * (n + 1));
+            );
+        );
+    ) : (
+        d3u_tkh[0] = 'utk1'; d3u_tkh[1] = projucnt; d3u_tkh[2] = D3U_TKF; d3u_tkh[3] = 0;
+        save_mem(0, d3u_tkh, 4);
+        save_mem(0, d3u_tk, D3U_TKF * (projucnt + 1));
+    );
+);
+function d3u_PwFlush() local(n, v, c, go)
+(
+    go = 1; n = 1;
+    while (go && (n <= projucnt)) (
+        (d3u_pwQ[n] > 0) ? (
+            go = 0;
+            ((atomic_get(prv_seq[prv_rStat]) == prv_done[prv_rStat]) && (atomic_get(prv_seq[prv_rConf]) == prv_done[prv_rConf])) ? (
+                v = d3u_pwQ[n] - 1; d3u_pwQ[n] = 0;
+                ((v !== prx__statoff) && (prv_Get(n, prx_savopmod, sldopmod) === 1) && ((c = prv_ConfOf(n)) > 0)) ?
+                    prv_Request(prv_rConf, n, c);
+                prv_Request(prv_rStat, n, v);
+            );
+        );
+        n += 1;
+    );
+);
+
 // (2026-12-12) The user modules : the settings that their elements bind (step 2 ; mSL_UserModules part 2 calls these
 // functions) ; o : the object (0 : Projector), n : its number (the projector), s : the setting (d3u_sStat ...)
 function umd_HostReq(s)
@@ -3469,7 +3563,9 @@ function umd_HostSet(o, n, s, v) local(r)
 (
     ((n >= 1) && (n <= projucnt)) ? (
         r = umd_HostReq(s);
-        ((s === d3u_sStat) || (s === d3u_sMode)) ? ( (v !== umd_HostGet(o, n, s)) ? prv_Request(r, n, v); ) :
+        // (2026-12-13 : the status, a status waiting for the button On/Off replaced)
+        (s === d3u_sStat) ? ( d3u_pwQ[n] = 0; (v !== d3u_PwStat(n)) ? prv_Request(r, n, v); ) :
+        (s === d3u_sMode) ? ( (v !== umd_HostGet(o, n, s)) ? prv_Request(r, n, v); ) :
         (r > 0) ? prv_SetVal(r, n, v);
     );
 );
@@ -3509,6 +3605,34 @@ function umd_HostRole(s, c)
     (s === d3u_sStat) ? ( (c === 2) ? ui_jpad_rl_mute : (c === 3) ? ui_jpad_rl_solo : (c === 1) ? ui_jpad_rl_object :
         ui_jpad_rl_choice; ) : ui_jpad_rl_choice;
 );
+// (2026-12-13, the user) the button On/Off of a user module : on 0, the projector n Off (its status returned, kept by the
+// module) ; on 1, given back its status prev (unknown : Active) ; the requests : d3u_pwQ, d3u_PwFlush
+function umd_HostPower(o, n, on, prev) local(st)
+(
+    ((n >= 1) && (n <= projucnt)) ? (
+        st = d3u_PwStat(n);
+        d3u_pwQ[n] = 1 + (!on ? prx__statoff : ((prev >= prx__statoff) && (prev <= prx__statsolo)) ? prev : prx__statactive);
+        d3u_PwFlush();
+        st;
+    ) : -1;
+);
+// the power of a projector : its status
+function umd_HostPowerIs(o, s) ( s === d3u_sStat; );
+// at each run of umd_Frame : the requests waiting
+function umd_HostFrame() ( d3u_PwFlush(); d3u_RlFlush(); );
+// (2026-12-14, the user) the user module k deleted : the projectors it took last given back their state before the first
+// module (d3u_RlFlush), unless they use another configuration since, or a MetaSurface or a Sound Brush drives them
+function umd_HostRelease(k) local(n, q)
+(
+    n = 1;
+    loop(projucnt,
+        q = d3u_tk + n * D3U_TKF;
+        (q[0] === k) ? (
+            ((prv_ConfOf(n) === q[5]) && !((n <= MS_NPRJ) && (ms_own[n] > 0))) ? (d3u_rlQ[n] = 1) : (q[0] = 0);
+        );
+        n += 1;
+    );
+);
 // (step 3) the diffusion of a user module (bind Projector n) : a configuration of the library (cf_*), its weights as
 // typed ; the matrix : UMD_DMX x UMD_DMX (= CE_MAX : mx[(s - 1) * CE_MAX + d - 1], the input s on the output d)
 // the channels shown and allowed : the inputs and the outputs of the track used (umd_dni, umd_dno)
@@ -3546,14 +3670,24 @@ function umd_HostDiffGet(c, mx) local(wb)
 // keeps c but the projector chooses its scene / group / item again : the first interaction gave that configuration) ;
 // the status asked last (prv_Block applies prv_rStat first, prv_rConf in the same pass : the @block that sees it Active
 // sees c too)
-function umd_HostDiffOn(o, n, c) local(off)
+function umd_HostDiffOn(o, n, c) local(off, q)
 (
     ((n >= 1) && (n <= projucnt) && (c >= 1) && (c < conflsize - 1) && (conflist[c] > 0)) ? (
-        off = (prv_Get(n, prx_savprjst, slprjstat) !== prx__statactive);
+        // (2026-12-14, the user) its state before the first module that takes it, noted
+        (umd_hMod > 0) ? (
+            q = d3u_tk + n * D3U_TKF;
+            (q[0] <= 0) ? (
+                q[1] = prv_ConfOf(n); q[2] = prv_Get(n, prx_savopmod, sldopmod); q[3] = d3u_PwStat(n);
+                q[4] = prv_Value(prv_rMorph, n);
+            );
+            q[0] = umd_hMod; q[5] = c; d3u_rlQ[n] = 0;
+        );
+        off = (d3u_PwStat(n) !== prx__statactive);
         (off || (prv_ConfOf(n) !== c)) ? prv_Request(prv_rConf, n, c);
         (prv_Value(prv_rMorph, n) != 1) ? prv_Request(prv_rMorph, n, 1);
         (prv_Get(n, prx_savopmod, sldopmod) !== 1) ? prv_Request(prv_rMode, n, 1);
-        off ? prv_Request(prv_rStat, n, prx__statactive);
+        // (2026-12-13 : the user module Off, umd_pwOff : its configuration given, the projector not made active)
+        (off && !umd_pwOff) ? ( d3u_pwQ[n] = 0; prv_Request(prv_rStat, n, prx__statactive); );
     );
 );
 // the configuration c (its name nm ; 0 : the name it has) defined by the weights mx ; heard at once if a projector uses it
@@ -6265,8 +6399,10 @@ lsn_Serialize();
 // the module "Settings" : the Profile, the name of the exports, the parts checked (2026-12-05, see mSL_Settings ; the last
 // record : older projects end before it)
 scr_Serialize();
-// the user modules (2026-12-12, see mSL_UserModules : their descriptions ; the last record : older projects end before it)
+// the user modules (2026-12-12, see mSL_UserModules : their descriptions ; older projects end before it)
 umd_Serialize();
+// the projectors taken by the user modules (2026-12-14 : their state before them ; the last record : older projects end before it)
+d3u_TkSerialize();
 
 
 @gfx
@@ -7266,7 +7402,7 @@ while (g__efi) (
         rmt_PrjDrop(g__efs, 1) ? (
             0;
         ) :
-        (match ("*.txt", g__efs)) ? (
+        (matchi ("*.txt", g__efs)) ? (
             // Expect to be a preset ?
             // fname_ld = efs; // the file name
             // doreload = 1;
@@ -7276,7 +7412,7 @@ while (g__efi) (
         scr_DropCheck(g__efs) ? (
             0;
         ) :
-        (match ("*mSL", g__efs)) ? (
+        (matchi ("*mSL", g__efs)) ? (
             //sprintf(#s, "*  Compile: %s  (%d)  *", efs, strlen(#efs)); mSL_log(SysLogBox, #s);
             // dropped on a module "Edit" : the first block Edit of its "settings" goes there (Set_Table)
             ed_mslTgt = ed_DropTarget(); ed_mslT = time_precise();
@@ -7286,20 +7422,20 @@ while (g__efi) (
             mcon_DropCheck(g__efs); // (dropped on the mSL Console : it becomes its context, see mSL_Console)
             doMslCompile(g__efs); // add to compile list
         ) :
-        (match ("*ala", g__efs)) ? (
+        (matchi ("*ala", g__efs)) ? (
             // a library of GRM Spaces layouts : for the module "Space 3D" ; dropped on a module "Edit" : the layout
             // chosen goes to it (ed_Drop)
             g__ed = ed_DropTarget();
             (g__ed >= 0) ? ed_Drop(g__ed, sx_Drop(g__efs, 0)) : sx_Drop(g__efs, 1);
         ) :
-        ((match ("*xml", g__efs)) || (match ("*lay", g__efs))) ? (
+        ((matchi ("*xml", g__efs)) || (matchi ("*lay", g__efs))) ? (
             // also for the module "Space 3D" (or for a module "Edit")
-            (match ("*lay", g__efs)) ? (
+            (matchi ("*lay", g__efs)) ? (
                 g__ed = ed_DropTarget();
                 (g__ed >= 0) ? ed_Drop(g__ed, sx_Drop(g__efs, 0)) : sx_Drop(g__efs, 1);
             );
             // a trajectory exported by GRM Spaces : only for "Space 3D" (not parsed for mSL)
-            g__trj = (match ("*xml", g__efs)) ? sx_DropTraj(g__efs) : 0;
+            g__trj = (matchi ("*xml", g__efs)) ? sx_DropTraj(g__efs) : 0;
             // Do not accept empty strings
             ((strlen(g__efs) != 0) && (g__trj == 0)) ? (
                 sprintf(#s, "::xml file : \"%s\"", g__efs); mSL_log(SysLogBox, #s);
@@ -8107,6 +8243,8 @@ function d3_ClearAll() local(v, i, e)
     memset(ms_pz, 0, MS_NV); memset(ms_pzr, 0, MS_NV);
     memset(sb_down, 0, SB_NV); memset(sb_busy, 0, SB_NV);
     ms_Init(); sb_Init();
+    // (2026-12-14) the projectors taken by the user modules : forgotten (all of them start again from Off)
+    memset(d3u_tk, 0, D3U_TKF * (projucnt + 1)); memset(d3u_rlQ, 0, projucnt + 1);
     // the metas, the blocks of modulation, the modulation inputs
     memset(ma_lib, 0, MA_N * MA_S);
     i = 0; loop(MB_N, mb_Clear(i); i += 1;);

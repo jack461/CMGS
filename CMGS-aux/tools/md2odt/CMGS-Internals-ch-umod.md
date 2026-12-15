@@ -251,6 +251,25 @@ Le module est désormais une donnée de l'application, non d'un script :
 - un module dont le fil a disparu reste affiché ; seules ses réactions par événements sont grisées ;
 - `UserModule "nom" remove` retire un module ; `` umod(`list) `` les énumère.
 
+### Les projecteurs rendus, les modules « morts » (2026-12-14)
+
+Un module qui prend un projecteur (une interaction avec sa diffusion) note d'abord l'état de celui-ci : configuration,
+mode, statut, Morph (Espaces : `d3u_tk`, sauvé avec le projet dans l'enregistrement `utk1`). Supprimer le module
+(`remove`, ou Studio > Action > « Delete a user module… ») rend cet état au projecteur, sauf s'il a changé de
+configuration depuis ou qu'une MetaSurface ou une Sound Brush le pilote ; le module est retiré de tous les onglets.
+Le retirer d'un onglet ne change rien ; Clear All oublie ces états.
+
+La partie vivante d'un module (ses valeurs propres, ses fonctions données par `` umod(`on) `` et `` umod(`handler) ``)
+n'est pas sauvée : au chargement du projet, c'est son script (`script "fichier"`) qui la redonne. D'où la règle :
+**un module qui a des fonctions déclare son script**, et ce script est le code du module (il enregistre les fonctions,
+il peut aussi redéfinir le module : le même script n'est pas relancé). Pour ne pas l'oublier :
+
+- un module sans `script` qui reçoit une fonction d'un fil lancé depuis un fichier prend ce fichier comme script (son
+  nom seul s'il est dans le dossier Data du projet ou dans REAPER/Data/CMGS, sinon son chemin) ; une ligne du log le dit ;
+- un module « mort » le montre sous son titre, en rouge : son script introuvable (0899) ou non compilé (un clic le
+  relance), ou des éléments sans `bind` et aucune fonction (il lui faut un script) ;
+- une interaction avec un élément sans `bind` et sans fonction écrit une ligne dans le log (une fois par module).
+
 ### Le menu
 
 Le menu Studio reçoit un sous-menu « User » : les modules définis, par place ; puis « New user module… » (ouvre le

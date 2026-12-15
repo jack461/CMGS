@@ -57,6 +57,16 @@ prv_prj = make_array(PRV_NREQ);     // the projector (1 ... ; 0 : a global setti
 prv_val = make_array(PRV_NREQ);     // the value
 prv_seq = make_array(PRV_NREQ);     // incremented by @gfx when the request is posted
 prv_done = make_array(PRV_NREQ);    // the last sequence applied by @block
+// (2026-12-13, the user) the button On/Off of the modules "Projector A" ... : the status of each projector before its Off
+// (session only ; 0 : unknown, Active)
+prv_pwPrev = make_array(projucnt + 1);
+// (2026-12-14) the sub-menu "Modules of the projector" (see prv_ModMenu) : the source of each projector before None (session
+// only), the entries of the menu (MS_NV views + 2 : 16 places) ; allocated here, in the static memory : after the part 2 of this
+// file (since c5e05a9, 2026-12-11) make_array returned 0, the menu wrote 1, 5, 100, 101 at the start of the memory ("Low
+// memory damaged")
+prv_spMem = make_array(projucnt + 1);
+PRV_MMAPN = 16;
+prv_mmap = make_array(PRV_MMAPN);
 
 // the drag of a numeric cell (@gfx only, see prv_Drag) : its setting and projector
 prv_dreq = prv_dprj = 0;
@@ -170,6 +180,17 @@ local(v)
     (p === slprjcur) ? sv : (
         v = projectors[(p - 1) * projsize + fld];
         (v === Undef) ? defaultprojector[fld] : v;
+    );
+);
+
+// (2026-12-13, the user) The button On/Off of the module "Projector A" ... : the projector p Off (its status kept), or
+// given back its status (unknown : Active)
+function prv_PwToggle(p) local(s, v)
+(
+    s = prv_Get(p, prx_savprjst, slprjstat);
+    (s !== prx__statoff) ? ( prv_pwPrev[p] = s; prv_Request(prv_rStat, p, prx__statoff); ) : (
+        v = prv_pwPrev[p];
+        prv_Request(prv_rStat, p, ((v >= prx__statactive) && (v <= prx__statsolo)) ? v : prx__statactive);
     );
 );
 
@@ -460,9 +481,9 @@ local(rc, m, v, k)
         (m >= 0) ? serialBlock[Pr7_PrjView + n] = m + 1;
     ) :
     (c === 1) ? (
-        // status : left = Active <-> Mute
+        // status : left = Active <-> Mute ; (2026-12-14, the user) Shift + left = Solo <-> Active
         v = prv_Get(p, prx_savprjst, slprjstat);
-        m = rc ? prv_Menu(prv_StatNames, 4, v) : (v === 1) ? 2 : 1;
+        m = rc ? prv_Menu(prv_StatNames, 4, v) : (mouse_cap & 8) ? ((v === 3) ? 1 : 3) : (v === 1) ? 2 : 1;
         (m >= 0) ? prv_Request(prv_rStat, p, m);
     ) :
     (c === 2) ? (
@@ -611,7 +632,17 @@ local(h1, h2, h3, h4, hneed, zz, zzmi, p, v, cur, c, dr)
             p = prv_ProjOf(n);
             cur = (p === slprjcur);
             sprintf(#prv_title, "Projector %c", 'A' + n);
+            // (2026-12-13, the user) its button On/Off : Off the projector Off, On its status before (Active, Mute, Solo)
+            ui_jpow = (prv_Get(p, prx_savprjst, slprjstat) !== prx__statoff) ? 1 : 2;
             control_group(#prv_title);
+            ui_jpow_hit ? ( prv_PwToggle(p); ui_GFXdoNow |= 4; );
+            // (2026-12-14, the user) the keys (the mouse over the module) : m Mute, s Solo (or back to Active), o On / Off (as
+            // its button)
+            zzmi ? (
+                GM_key_take('m') ? ( sx_StatTog(p - 1, prx__statmute); ui_GFXdoNow |= 4; ) :
+                GM_key_take('s') ? ( sx_StatTog(p - 1, prx__statsolo); ui_GFXdoNow |= 4; ) :
+                GM_key_take('o') ? ( prv_PwToggle(p); ui_GFXdoNow |= 4; );
+            );
             ui_pad(0,ui_cg_pad_top,0,ui_cg_pad_bottom);
             (h2 || h3 || h4) ? ui_split_top(h1 + 4) : ui_push(); // (without the inputs : the whole rectangle, as before)
             ui_pad(1,2,2,2);
@@ -1417,8 +1448,7 @@ local(pp, i, v, solo, st)
     - its source (Space : the module after the matrix, the views do not stop it) : None and back (prv_spMem, the session) ;
     - its animation (Space X : the key a of the views Space, sp_fAnim).
 */
-prv_spMem = make_array(projucnt + 1);
-prv_mmap = make_array(MS_NV + 4);
+// (prv_spMem, prv_mmap : allocated in the part 1, in the static memory)
 function prv_ModOff(w) local(e)
 (
     e = ms_VGet(w, ms_vE);
@@ -1431,11 +1461,12 @@ function prv_ModOn(v, p) local(w, e, was)
 (
     w = 0;
     loop(MS_NV,
-        ((w !== v) && ms_VGet(w, ms_vMode) && ((ms_ownp[w] === p) || (ms_S(ms_VGet(w, ms_vE), ms_sProj) === p))) ? prv_ModOff(w);
+        ((w !== v) && ms_Pl(w) && ((ms_ownp[w] === p) || (ms_S(ms_VGet(w, ms_vE), ms_sProj) === p))) ? prv_ModOff(w);
         w += 1;
     );
-    e = ms_VGet(v, ms_vE); was = ms_VGet(v, ms_vMode);
-    ms_VSet(v, ms_vMode, 1); ms_alK[v] = 0;
+    // (2026-12-13 : a view Off put On ; as it was in Edit : its state taken again by ms_Bypass, else started)
+    e = ms_VGet(v, ms_vE); was = ms_Pl(v);
+    ms_VSet(v, ms_vMode, 1); ms_VSet(v, ms_vOff, 0); ms_alK[v] = 0;
     (v < MS_NVM) ? (
         // back in Play : ms_Bypass (ms_Frame) takes its sound again where it was left ; not sounding : started now (ms_OnOff,
         // from the start of its path)
@@ -1469,7 +1500,7 @@ function prv_ModMenu(p) local(k, n, w, e, v, st, m, ok)
         e = ms_VGet(w, ms_vE);
         (ms_S(e, ms_sProj) === p) ? (
             ms_VName(w, #prv_t3);
-            sprintf(#prv_t2, "|%s%s  (%s%s)", ms_VGet(w, ms_vMode) ? "!" : "", #prv_t3, ms_VGet(w, ms_vMode) ? "Play" : "Edit",
+            sprintf(#prv_t2, "|%s%s  (%s%s)", ms_Pl(w) ? "!" : "", #prv_t3, ms_VGet(w, ms_vOff) ? "Off" : ms_VGet(w, ms_vMode) ? "Play" : "Edit",
                 (ms_ownp[w] === p) ? ", drives it" : "");
             strcat(#prv_mnu, #prv_t2); prv_mmap[n] = w + 1; n += 1;
         );
@@ -1494,7 +1525,7 @@ function prv_ModMenu(p) local(k, n, w, e, v, st, m, ok)
         k = prv_mmap[m - 8];
         ((k >= 1) && (k <= MS_NV)) ? (
             w = k - 1;
-            ms_VGet(w, ms_vMode) ? prv_ModOff(w) : prv_ModOn(w, p);
+            ms_Pl(w) ? prv_ModOff(w) : prv_ModOn(w, p); // (2026-12-13 : a view Off, put On in Play)
         ) :
         (k === 100) ? (
             v = 0|serialBlock[Pr7_PrjSpace + p - 1];
@@ -1516,10 +1547,18 @@ function prv_ModMenu(p) local(k, n, w, e, v, st, m, ok)
 // does) once the requests posted stopped for 1 s (a drag : one mark ; until then the native sliders did it) ; after
 // the read of an older project (prv_glOld, gl_Serialize), the generic sliders set to 0 (REAPER gave them the values of
 // the old native sliders 1 ... 23 : gsl_Zero)
-function gl_Gfx() local(p)
+function gl_Gfx() local(p, v)
 (
     // (2026-12-11) the menu of the cell Mode of a projector (asked by prv_Cell1)
     (prv_mmP > 0) ? (p = prv_mmP; prv_mmP = 0; prv_ModMenu(p););
+    // (2026-12-14, the user) "Drive" in the menu of the projector of a MetaSurface (its cell 5) or of a Sound Brush (its cell
+    // 6) : ms_drvQ, the view + 1 ; as the view chosen in the sub-menu "Modules of the projector" (driving it : to Edit, released)
+    (ms_drvQ > 0) ? (
+        v = ms_drvQ - 1; ms_drvQ = 0;
+        p = ms_S(ms_VGet(v, ms_vE), ms_sProj);
+        (ms_Pl(v) && (ms_ownp[v] > 0)) ? prv_ModOff(v) : ((p >= 1) && (p <= MS_NPRJ)) ? prv_ModOn(v, p);
+        ui_GFXdoNow |= 4;
+    );
     prv_glOld ? (
         prv_glOld = 0;
         gsl_Zero();

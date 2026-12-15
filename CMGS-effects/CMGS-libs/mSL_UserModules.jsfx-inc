@@ -18,9 +18,21 @@
     UserModule "name" (or a name without quotes), then, in any order, up to End or the first word that is neither one of its
     keys nor an element (that word starts the next block of the settings) :
         short "text"            the short name (the pads, 8 characters)
-        script "file"           the script associated (step 4)
+        script "file"           the script associated (step 4) ; (2026-12-14, the user) the rule : a module that has
+                                functions (umod(`on), umod(`handler)) names its script, run again with the project ; a
+                                module without it takes the file of the thread that gives it a function (umd_AutoScript) ;
+                                "dead" (script not found, not compiled, or elements without bind and no function) : a
+                                line under its title (umd_Dead)
         columns n               the columns of its pads (1 ... 16, 8 by default)
         remove                  the module is removed (the rest of the block is read, then ignored)
+        power [On|Off]          (2026-12-13, the user) the button On/Off before its title (ui_jpow of ui-lib), On at the
+                                start (Off : power Off) ; a left clic toggles it : Off, the objects bound by its elements
+                                made Off (umd_HostPower : Espaces, the projectors Off, their status kept by the module) ;
+                                On, given back their status ; the event `power (ev[`val] 1 On, 0 Off) to its functions ;
+                                its state saved with the module, kept when the module is defined again ; Off : its frame
+                                dimmed, its elements still live, but an interaction no more makes its projectors active
+                                (umd_pwOff for umd_HostDiffOn) ; a cell of a pad bound to the power setting of the host
+                                (umd_HostPowerIs : the status) puts it On first ; `power names no element
     and its elements, from top to bottom ; each one : its kind, a name (optional ; 8 characters at most, unique in the
     module : the scripts designate an element by its name), a "text" (optional : its main text), then its keys :
         text [name] "text"                      a line of text
@@ -58,11 +70,13 @@
     The compiled form : a block of the dynamic memory (mSL_Dyn_Alloc, type 'umod'), the module (its header, UMD_HS words),
     then its elements (UMD_ES words each), then its characters (one byte per word ; the offsets are relative to the block) :
         header   0 'umd1'   1 its id (1 ... UMD_IDMX)   2 its size (words)   3 the count of its elements
-                 4, 5 its name (offset, length)   6, 7 short   8, 9 script   10 columns   11 ... 15 0
+                 4, 5 its name (offset, length)   6, 7 short   8, 9 script   10 columns   11 power (0 : no button, 1
+                 On at the start, 2 Off)   12 its state (1 On, 2 Off)   13 ... 15 0
         element  0 kind (UMD_TY_TEXT ... UMD_TY_DIFF)   1 its name (a symbol, 0 : none)   2, 3 its main text (text, cells,
                  label, init)   4 bind : the object + 1 (0 : none)   5 its number   6 the setting + 1 (0 : none)
                  7 0   8 lines   9 min   10 max   11 default   12, 13 its second text (fmt, roles, the name of the conf)
-                 14 the number of the conf   15 flags (1 min, 2 max, 4 default given)
+                 14 the number of the conf   15 flags (1 min, 2 max, 4 default given ; 16 x (1 + the value given by
+                 umd_HostPower when the module was put Off : the first element bound to each object, 0 : none)
     The module number of the id k is UMD_M0 + k (257 ... 511 : stable, saved in the panes ; PNS_U0 in mSL_Panes is the
     same base). The modules : umd_list (a block of UMD_IDMX + 1 words, its word k the module k), kept from the GC by the
     host's slot umd_prot in mm_usr_prot ; no static space for them (the user, 2026-12-12) but the work areas.
@@ -84,6 +98,14 @@
             umd_HostText(o, n, s, v, str)   the text of the value v of a setting that is not numeric, into str
             umd_HostChoice(o, s, i)         a pad : the value of its cell i (-1 : none)
             umd_HostRole(s, c)              the role of the cell lit, of value c (ui_jpad_rl_...)
+            (2026-12-13, the button On/Off : power)
+            umd_HostPower(o, n, on, prev)   on 0 : the object n Off, returns what to give back (>= 0 ; -1 : nothing done) ;
+                                            on 1 : given back prev (-1 : unknown)
+            umd_HostPowerIs(o, s)           1 : the setting s is the power of the object (a pad on it puts the module On)
+            umd_HostFrame()                 at each run of umd_Frame (the host's requests waiting)
+            (2026-12-14, the user) umd_HostRelease(k)   the module k deleted (remove, the Studio menu : Action > Delete a
+                                            user module) : the objects it took given back their state before it ; umd_hMod :
+                                            the module that calls umd_HostDiffOn (the host notes the objects it takes)
             (step 3, a host with diffusions)
             umd_HostDiffIO()                the inputs and outputs of the matrix : umd_dni, umd_dno (1 ... UMD_DMX)
             umd_HostConfNorm(s)             the name s as the host keeps the names of its configurations (in place)
@@ -94,7 +116,8 @@
             umd_HostDiffGet(c, mx)          its weights into mx (UMD_DMX x UMD_DMX)
             umd_HostDiffSet(o, n, c, nm, mx)  c (named nm ; 0 : its name) defined by mx, given to the object n
             umd_HostDiffOn(o, n, c)         c given to the object n, active (any interaction with the module : umd_Touch ;
-                                            umd_HostDiffSet only defines c)
+                                            umd_HostDiffSet only defines c) ; umd_pwOff 1 : the module is Off, c given,
+                                            the object not made active
     The host keeps a slot of mm_usr_prot : umd_prot = its index (umd_list is written in it).
 
     Errors 0882 ... 0890 (in the log, "ERR: 0882    Espaces settings (word n) : UserModule : ...", and the notes of "? n").
@@ -122,6 +145,18 @@ umd_el = make_array(UMD_EMX * UMD_ES); umd_ne = 0;     // the elements of the mo
 umd_ch = make_array(UMD_CMX); umd_cn = 0;               // its characters
 umd_hd = make_array(UMD_HS);                            // its header
 umd_hdr = make_array(4);                                // (@serialize)
+umd_dmap = make_array(UMD_IDMX + 1);                    // (2026-12-14 : the menu Delete a user module, umd_DelMenu)
+umd_hMod = 0;                                           // (2026-12-14 : the module calling umd_HostDiffOn)
+// (2026-12-14, the user : no "dead" module after a reload) the files of the last threads started by the host
+// (mSL_load_file_inGFX : the entry, its process id, the file) ; the state of the script of each module (umd_sSt : 0 none
+// yet, 1 launched, 2 compiled and started, 3 not found, 4 not compiled ; umd_sFp : the path launched) ; the last
+// compilation (umd_lnF its path, umd_lnOk, umd_lnN counted, umd_lnSeen) ; a script given to a module (umd_aQ, umd_aS) ;
+// an interaction without function noted once (umd_noFn)
+UMD_TFN = 8; umd_tfI = 0;
+umd_tfE = make_array(UMD_TFN); umd_tfP = make_array(UMD_TFN); umd_tfS = make_array(UMD_TFN);
+umd_sSt = make_array(UMD_IDMX + 1); umd_sFp = make_array(UMD_IDMX + 1);
+umd_aQ = make_array(UMD_IDMX + 1); umd_aS = make_array(UMD_IDMX + 1); umd_noFn = make_array(UMD_IDMX + 1);
+umd_lnF = 0; umd_lnOk = 0; umd_lnN = 0; umd_lnSeen = 0;
 umd_boSym = make_array(UMD_BOMX); umd_boNam = make_array(UMD_BOMX); umd_boMax = make_array(UMD_BOMX);
 umd_boMask0 = make_array(UMD_BOMX); umd_boN = 0;
 umd_bsSym = make_array(UMD_BSMX); umd_bsNam = make_array(UMD_BSMX); umd_bsObj = make_array(UMD_BSMX);
@@ -143,6 +178,8 @@ umd_kCells = mSL_symbol("cells"); umd_kRoles = mSL_symbol("roles"); umd_kLines =
 umd_kLabel = mSL_symbol("label"); umd_kFmt = mSL_symbol("fmt"); umd_kMin = mSL_symbol("min"); umd_kMax = mSL_symbol("max");
 umd_kDefault = mSL_symbol("default"); umd_kBind = mSL_symbol("bind"); umd_kConf = mSL_symbol("conf");
 umd_kInit = mSL_symbol("init");
+umd_kPower = mSL_symbol("power"); umd_kPwOn = mSL_symbol("On"); umd_kPwOff = mSL_symbol("Off"); umd_kPwOff2 = mSL_symbol("off");
+umd_pwOff = 0;          // (umd_HostDiffOn) 1 : the module is Off
 // (step 2) the pads of the elements : a few, shared by the modules shown (the views of the projectors share one pad) ; a pad
 // element draws with the pad of its rank among the pads of its module (the last one beyond UMD_PADN) ; UMD_PADC cells each
 UMD_PADN = 8; UMD_PADC = 64;
@@ -296,7 +333,7 @@ function umd_IsElKey(w)
 function umd_IsKey(w)
 (
     (umd_Kind(w) > 0) || umd_IsElKey(w) || (w === umd_kShort) || (w === umd_kScript) || (w === umd_kColumns) ||
-    (w === umd_kRemove) || (w === umd_kEnd) || (w === umd_kEnd2) || (w === umd_kUM);
+    (w === umd_kRemove) || (w === umd_kPower) || (w === umd_kEnd) || (w === umd_kEnd2) || (w === umd_kUM);
 );
 
 // a number in [lo, hi] (a "-" word before it changes its sign) ; 0 and an error otherwise
@@ -533,6 +570,12 @@ function umd_Tb() local(w, go, e, k, rm)
         (w === umd_kScript) ? ( umd_Next(); umd_Text("script"); umd_hd[8] = umd_to; umd_hd[9] = umd_tl; ) :
         (w === umd_kColumns) ? ( umd_Next(); umd_hd[10] = floor(umd_Num("columns", 1, 16)); ) :
         (w === umd_kRemove) ? ( umd_Next(); rm = 1; ) :
+        (w === umd_kPower) ? (
+            umd_Next(); w = umd_Peek();
+            ((w === umd_kPwOff) || (w === umd_kPwOff2)) ? ( umd_Next(); umd_hd[11] = 2; ) :
+            ((w === umd_kPwOn) || (w === umd_kOn)) ? ( umd_Next(); umd_hd[11] = 1; ) : (umd_hd[11] = 1);
+            umd_hd[12] = umd_hd[11];
+        ) :
         ((e >= 0) && umd_ElKey(e, w)) ? 0 :
         umd_IsElKey(w) ? (
             sprintf(#umd_m, "%s : a key of an element, before any element", umd_Word(w));
@@ -637,6 +680,37 @@ function umd_DiffNum(b, p, create) local(c)
     );
 );
 
+// (2026-12-13, the user) The button On/Off of a module (power [On|Off] : b[11] ; its state b[12] : 1 On, 2 Off)
+// the module b is Off
+function umd_PwOff(b) ( (b > 0) && (b[11] > 0) && (b[12] === 2); );
+// the configuration c given to the projector of the diffusion p of the module b (umd_HostDiffOn) : not made active when
+// the module is Off
+function umd_DiffOn(b, p, c) ( umd_pwOff = umd_PwOff(b); umd_hMod = b[1]; umd_HostDiffOn(p[4] - 1, p[5], c); umd_pwOff = 0; umd_hMod = 0; );
+// the objects bound by the elements of the module b put Off (on 0 : what umd_HostPower gives back, kept in the flags of
+// the first element bound to each one), or On (on 1 : given back what was kept)
+function umd_PwApply(b, on) local(e, p, i, q, d, r)
+(
+    e = 0;
+    loop((b > 0) ? b[3] : 0,
+        p = b + UMD_HS + e * UMD_ES;
+        (p[4] > 0) ? (
+            d = 0; i = 0;
+            loop(e, q = b + UMD_HS + i * UMD_ES; ((q[4] === p[4]) && (q[5] === p[5])) ? (d = 1); i += 1;);
+            !d ? (
+                r = umd_HostPower(p[4] - 1, p[5], on, floor(p[15] / 16) - 1);
+                (!on && (r >= 0)) ? (p[15] = (p[15] & 15) + 16 * (floor(r) + 1));
+            );
+        );
+        e += 1;
+    );
+);
+// the state of the module b : On (on non zero) or Off ; 1 if it changed (its objects then put On or Off)
+function umd_PwState(b, on)
+(
+    on = on ? 1 : 2;
+    ((b > 0) && (b[11] > 0) && (b[12] !== on)) ? ( b[12] = on; umd_PwApply(b, on === 1); 1; ) : 0;
+);
+
 // The matrix umd_mx (a valid diffusion) applied to the diffusion p of the module b : its configuration defined by it
 // (umd_HostDiffSet), its projector active on it (umd_HostDiffOn : typed, pasted ; not at the definition, umd_dInit) ;
 // umd_dBad : 0, 2 not kept
@@ -644,7 +718,7 @@ function umd_DiffApplyMx(b, p) local(c)
 (
     c = umd_DiffNum(b, p, 1);
     umd_dBad = ((c > 0) && umd_HostDiffSet(p[4] - 1, p[5], c, (p[14] > 0) ? 0 : #umd_dnm, umd_mx)) ? 0 : 2;
-    ((umd_dBad === 0) && !umd_dInit) ? umd_HostDiffOn(p[4] - 1, p[5], c);
+    ((umd_dBad === 0) && !umd_dInit) ? umd_DiffOn(b, p, c);
     umd_dGen += 1;
     umd_dBad;
 );
@@ -665,7 +739,7 @@ function umd_Touch(b) local(e, p, c)
     e = 0;
     loop((b > 0) ? b[3] : 0,
         p = b + UMD_HS + e * UMD_ES;
-        ((p[0] === UMD_TY_DIFF) && ((c = umd_DiffNum(b, p, 0)) > 0)) ? umd_HostDiffOn(p[4] - 1, p[5], c);
+        ((p[0] === UMD_TY_DIFF) && ((c = umd_DiffNum(b, p, 0)) > 0)) ? umd_DiffOn(b, p, c);
         e += 1;
     );
 );
@@ -721,7 +795,7 @@ function umd_DiffToggle(b, p, i, j) local(c)
         umd_HostDiffGet(c, umd_mx);
         mxw_Toggle(umd_mx, i, j);
         umd_dBad = umd_HostDiffSet(p[4] - 1, p[5], c, (p[14] > 0) ? 0 : #umd_dnm, umd_mx) ? 0 : 2;
-        (umd_dBad === 0) ? umd_HostDiffOn(p[4] - 1, p[5], c);
+        (umd_dBad === 0) ? umd_DiffOn(b, p, c);
         umd_dGen += 1;
     );
 );
@@ -795,7 +869,11 @@ function umd_EGet(b, e) local(p, q)
 function umd_ESetV(b, e, v) local(p, q)
 (
     p = b + UMD_HS + e * UMD_ES;
-    (p[6] > 0) ? umd_HostSet(p[4] - 1, p[5], p[6] - 1, v) : ( ((q = umd_Own(b, e, 1)) > 0) ? ( q[1] = v; q[2] |= 1; ); );
+    (p[6] > 0) ? (
+        // (the power setting of the host, the module Off : the module On first ; no event)
+        (umd_PwOff(b) && umd_HostPowerIs(p[4] - 1, p[6] - 1)) ? umd_PwState(b, 1);
+        umd_HostSet(p[4] - 1, p[5], p[6] - 1, v);
+    ) : ( ((q = umd_Own(b, e, 1)) > 0) ? ( q[1] = v; q[2] |= 1; ); );
 );
 
 // f is a function of mSL (a code block : named, or a lambda) ; g is a gesture
@@ -832,14 +910,13 @@ function umd_Call(f, k, a0, a1, a2, a3, a4) local(n, ev)
         );
     );
 );
-// An interaction with the element e of the module b : the cell (-1 : none), the gesture, the value, the error ; its
-// function : the one of the element given with its cell and its gesture, else its gesture, else its cell, else the element
-// (umod(`on)), else the generic one (umod(`handler)) ; none : nothing
-function umd_Event(b, e, cell, gest, val, err) local(rt, p, sym, f, i, q, c, best)
+// An interaction with the element named sym (a symbol ; `power : the button On/Off) of the module b : the cell (-1 : none),
+// the gesture, the value, the error ; its function : the one of the element given with its cell and its gesture, else its
+// gesture, else its cell, else the element (umod(`on)), else the generic one (umod(`handler)) ; none : nothing
+function umd_EvSym(b, sym, cell, gest, val, err) local(rt, f, i, q, c, best)
 (
     rt = umd_Rt(b[1], 0); f = 0;
     (rt > 0) ? (
-        p = b + UMD_HS + e * UMD_ES; sym = p[1];
         best = -1;
         (sym !== 0) ? (
             i = 0;
@@ -855,6 +932,20 @@ function umd_Event(b, e, cell, gest, val, err) local(rt, p, sym, f, i, q, c, bes
         (f === 0) ? (f = rt[0]);
         (f !== 0) ? umd_Call(f, b[1], sym, cell, gest, val, err);
     );
+    // (2026-12-14, the user) an element without bind and no function : said once (its script not run ?)
+    ((f === 0) && (sym !== 0) && (sym !== umd_kPower) && !umd_noFn[b[1]] && ((i = umd_ElFind(b, sym)) >= 0) &&
+        ((b + UMD_HS + i * UMD_ES)[4] <= 0)) ? (
+        umd_noFn[b[1]] = 1; umd_Name(b, #umd_dn);
+        sprintf(#umd_dm, "User module \"%s\" : no function for this interaction (none given by umod(`on ...) : its script not run ? see the line under its title)", #umd_dn);
+        mSL_log(SysLogBox, #umd_dm);
+    );
+);
+// an interaction with the element e of the module b
+function umd_Event(b, e, cell, gest, val, err) ( umd_EvSym(b, (b + UMD_HS + e * UMD_ES)[1], cell, gest, val, err); );
+// (2026-12-13) the module b put On or Off by the user (gest : the gesture of the clic ; 0 : no event) : its event `power
+function umd_PwSet(b, on, gest)
+(
+    (umd_PwState(b, on) && (gest !== 0)) ? umd_EvSym(b, umd_kPower, -1, gest, on ? 1 : 0, 0);
 );
 // the user moved the slider or the dial e of the module b (v ; right : its default by a right clic) : the projector made
 // active (umd_Touch), the value given ; its event now, or within UMD_EVDT s (umd_EvFlush)
@@ -907,6 +998,67 @@ function umd_ScriptFind(s, f) local(i, n, sl, r)
     );
     r;
 );
+// (2026-12-14, the user) a function given to the module k (umod(`on), umod(`handler)) by a thread started from a file
+// (umd_tf*, noted by the host's mSL_load_file_inGFX ; SchX : the entry of the thread running), the module without script :
+// that file becomes its script (umd_aQ, umd_aS : applied by umd_Frame, umd_SetScript), run again with the project
+// ("<Project>/x", "<CMGS>/x" : its name only, found in both folders ; elsewhere : its path)
+function umd_AutoScript(k) local(b, i, r, n0)
+(
+    b = umd_Blk(k); umd_noFn[k] = 0;
+    ((b > 0) && (b[9] <= 0) && !umd_aQ[k] && (SchX > 0)) ? (
+        r = -1; i = 0;
+        loop(UMD_TFN, ((umd_tfE[i] === SchX) && (umd_tfP[i] === SchedPid[SchX]) && (umd_tfS[i] !== 0)) ? (r = i); i += 1;);
+        (r >= 0) ? (
+            (umd_aS[k] === 0) ? (umd_aS[k] = mSL_Str_Perm());
+            scr_Abbrev(umd_aS[k], umd_tfS[r]);
+            n0 = (strncmp(umd_aS[k], "<Project>/", 10) === 0) ? 10 : (strncmp(umd_aS[k], "<CMGS>/", 7) === 0) ? 7 : 0;
+            (n0 > 0) ? (
+                strcpy_substr(#umd_t2, umd_aS[k], n0, strlen(umd_aS[k]) - n0);
+                i = 0; r = 0; loop(strlen(#umd_t2), (str_getchar(#umd_t2, i, 'cu') === '/') ? (r = 1); i += 1;);
+                !r ? strcpy(umd_aS[k], #umd_t2);
+            );
+            umd_aQ[k] = 1;
+        );
+    );
+);
+// the script s (a name or a path) given to the module k that has none : its block made again with the characters of s
+function umd_SetScript(k, s) local(b, n, sz, b2, i)
+(
+    b = umd_Blk(k); n = strlen(s);
+    ((b > 0) && (b[9] <= 0) && (n > 0)) ? (
+        sz = b[2];
+        b2 = mSL_Dyn_Alloc(sz + n, 'umod', 0);
+        (b2 > 0) ? (
+            memcpy(b2, b, sz);
+            i = 0; loop(n, b2[sz + i] = str_getchar(s, i, 'cu'); i += 1;);
+            b2[8] = sz; b2[9] = n; b2[2] = sz + n; b2[1] = k;
+            umd_list[k] = b2; umd_sSt[k] = 2;
+            umd_Name(b2, #umd_dn);
+            sprintf(#umd_dm, "User module \"%s\" : its script \"%s\" (the file that gave it its functions : run again with the project)", #umd_dn, s);
+            mSL_log(SysLogBox, #umd_dm);
+        );
+    );
+);
+// (umd_Frame) the last compilation of the host : the state of the scripts of the modules launched with that path
+function umd_LnPoll() local(k)
+(
+    (umd_lnN !== umd_lnSeen) ? (
+        umd_lnSeen = umd_lnN;
+        k = 1; loop(UMD_IDMX, ((umd_sSt[k] === 1) && (umd_sFp[k] === umd_lnF)) ? (umd_sSt[k] = umd_lnOk ? 2 : 4); k += 1;);
+    );
+);
+// the module k (block b) "dead" : 1 its script not found or not compiled ; 2 no script, elements without bind and no
+// function given (umod(`on), umod(`handler)) ; 0 : alive
+function umd_Dead(k, b) local(e, p, nb, rt, i, h)
+(
+    (b[9] > 0) ? ( ((umd_sSt[k] === 3) || (umd_sSt[k] === 4)) ? 1 : 0; ) : (
+        nb = 0; e = 0;
+        loop(b[3], p = b + UMD_HS + e * UMD_ES; ((p[0] !== UMD_TY_TEXT) && (p[0] !== UMD_TY_SEP) && (p[4] <= 0)) ? (nb = 1); e += 1;);
+        h = 0; rt = umd_Rt(k, 0);
+        (rt > 0) ? ( h = (rt[0] !== 0); i = 0; loop(UMD_RNON, (rt[UMD_RON + 4 * i + 3] !== 0) ? (h = 1); i += 1;); );
+        (nb && !h) ? 2 : 0;
+    );
+);
 // (umd_Frame) the scripts asked, launched when the folder of the project is known (or after UMD_SWAIT s : <CMGS> only) ;
 // not found : error 0899
 function umd_ScriptPoll() local(k, b, f, t)
@@ -920,10 +1072,12 @@ function umd_ScriptPoll() local(k, b, f, t)
                 umd_Chars(b, b[8], b[9], #umd_sn); umd_Name(b, #umd_dn);
                 f = umd_sf[umd_sfi]; umd_sfi = (umd_sfi + 1) % UMD_SFN;
                 umd_ScriptFind(#umd_sn, f) ? (
+                    umd_sSt[k] = 1; umd_sFp[k] = f; // (2026-12-14 : its state, see umd_LnPoll)
                     scr_HostRun(f);
                     sprintf(#umd_dm, "User module \"%s\" : its script %s run", #umd_dn, f);
                     mSL_log(SysLogBox, #umd_dm);
                 ) : (
+                    umd_sSt[k] = 3;
                     sprintf(#umd_dm, "ERR: 0899    User module \"%s\" : its script \"%s\" not found (the folder Data of the project, then REAPER/Data/CMGS)", #umd_dn, #umd_sn);
                     mSL_log(SysLogBox, #umd_dm);
                     mSL_ErrNote(0899, #umd_dm);
@@ -951,7 +1105,7 @@ function umd_Install(src, s, k) local(b)
 // a definition staged (src, s words) : the module of the same name replaced (its id kept), or a new id
 // (step 4) its script launched when the module is new or when its script changed ; a module replaced : its own values
 // cleared (its functions kept : they name its elements)
-function umd_Define(src, s) local(k, ok, old, go)
+function umd_Define(src, s) local(k, ok, old, go, b)
 (
     umd_Chars(src, src[4], src[5], #umd_dn);
     k = umd_ListOk() ? umd_Find(src + src[4], src[5]) : -1;
@@ -961,12 +1115,21 @@ function umd_Define(src, s) local(k, ok, old, go)
     ok = (k > 0) ? umd_Install(src, s, k) : 0;
     ok ? (
         (old > 0) ? umd_RtClear(k, 0);
+        umd_noFn[k] = 0; // (2026-12-14)
         go ? umd_ScriptGo(k);
         sprintf(#umd_dm, "User module \"%s\" : %d element%s (module %d)", #umd_dn, src[3], (src[3] > 1) ? "s" : "", UMD_M0 + k);
         mSL_log(SysLogBox, #umd_dm);
         (umd_WMod(mxw_foc) === k) ? mxw_Drop(0);
         umd_sId = -1;
         umd_DiffInits(k); // (step 3 : its diffusions applied)
+        // (2026-12-13) the button On/Off : the state of the module replaced kept ; the objects of the old one Off given
+        // back, those of the new one Off put Off (its first definition with power Off, or kept Off)
+        umd_PwOff(old) ? umd_PwApply(old, 1);
+        b = umd_list[k];
+        (b[11] > 0) ? (
+            b[12] = ((old > 0) && (old[11] > 0)) ? old[12] : b[11];
+            (b[12] === 2) ? umd_PwApply(b, 0);
+        );
     ) : (
         sprintf(#umd_dm, "ERR: 0888    User module \"%s\" : %s", #umd_dn,
             (k === -2) ? "255 user modules already" : "no memory for it");
@@ -975,20 +1138,25 @@ function umd_Define(src, s) local(k, ok, old, go)
     );
 );
 
+// (2026-12-14, the user) the module k deleted (its name in #umd_dn) : its objects given back their state before it (the
+// host : umd_HostRelease), taken out of all the tabs, its block freed (by the GC)
+function umd_RemoveK(k)
+(
+    umd_PwOff(umd_list[k]) ? umd_PwApply(umd_list[k], 1); // (2026-12-13 : a module Off, its objects given back)
+    umd_HostRelease(k);
+    umd_RtClear(k, 1); umd_sPend[k] = 0; umd_sSt[k] = 0; umd_aQ[k] = 0; umd_noFn[k] = 0;
+    umd_list[k] = 0;
+    (umd_WMod(mxw_foc) === k) ? mxw_Drop(0);
+    umd_sId = -1;
+    pns_RmMod(UMD_M0 + k);
+    sprintf(#umd_dm, "User module \"%s\" removed (module %d)", #umd_dn, UMD_M0 + k);
+);
 // a removal staged (the n characters of its name at q)
 function umd_Remove(q, n) local(k)
 (
     umd_Chars(q, 0, n, #umd_dn);
     k = umd_Find(q, n);
-    (k > 0) ? (
-        umd_RtClear(k, 1); umd_sPend[k] = 0;
-        umd_list[k] = 0; // (its block : freed by the GC)
-        (umd_WMod(mxw_foc) === k) ? mxw_Drop(0);
-        umd_sId = -1;
-        sprintf(#umd_dm, "User module \"%s\" removed (module %d)", #umd_dn, UMD_M0 + k);
-    ) : (
-        sprintf(#umd_dm, "User module \"%s\" : remove : no such module", #umd_dn);
-    );
+    (k > 0) ? umd_RemoveK(k) : sprintf(#umd_dm, "User module \"%s\" : remove : no such module", #umd_dn);
     mSL_log(SysLogBox, #umd_dm);
 );
 
@@ -996,6 +1164,7 @@ function umd_Remove(q, n) local(k)
 function umd_LoadApply() local(p, k, s, n)
 (
     k = 1; loop(UMD_IDMX, umd_RtClear(k, 1); umd_sPend[k] = 0; k += 1;);
+    memset(umd_sSt, 0, UMD_IDMX + 1); memset(umd_aQ, 0, UMD_IDMX + 1); memset(umd_noFn, 0, UMD_IDMX + 1); // (2026-12-14)
     (umd_list > 0) ? memset(umd_list, 0, UMD_IDMX + 1);
     n = 0; p = 0;
     (umd_stgN > 0) ? (
@@ -1029,16 +1198,43 @@ function umd_Menu() local(k, b)
     ui_GFXdoNow |= 4;
 );
 
+// (2026-12-14, the user) the item "Delete a user module" of the Studio menu (Action ; pns_UDelReq) : the menu of the user
+// modules, the one chosen deleted (umd_RemoveK)
+function umd_DelMenu() local(k, n, m, b)
+(
+    pns_UDelReq = 0;
+    strcpy(#umd_dmn, "#Delete a user module (the projectors it took given back their state before it)|");
+    n = 0; k = 1;
+    loop(UMD_IDMX,
+        ((b = umd_Blk(k)) > 0) ? ( umd_dmap[n] = k; n += 1; strcat(#umd_dmn, "|"); strcat(#umd_dmn, umd_Name(b, #umd_t)); );
+        k += 1;
+    );
+    (n === 0) ? strcat(#umd_dmn, "|#(no user module)");
+    gfx_x = mouse_x; gfx_y = mouse_y;
+    m = gfx_showmenu(#umd_dmn); uix_menu_end(m > 0);
+    ((m >= 2) && (m - 2 < n)) ? (
+        umd_Name(umd_Blk(umd_dmap[m - 2]), #umd_dn);
+        umd_RemoveK(umd_dmap[m - 2]);
+        mSL_log(SysLogBox, #umd_dm);
+        umd_Menu();
+    );
+);
+
 // At each run of @gfx (even when the window is closed) : the modules loaded by @serialize, then those staged by the
 // settings ; the Studio menu rebuilt after a change
-function umd_Frame() local(p, op, s, chg)
+function umd_Frame() local(p, op, s, chg, k)
 (
     chg = 0;
+    umd_HostFrame(); // (2026-12-13 : the requests of the host waiting, umd_HostPower)
     // (step 3) the lines of the diffusions : a paste answered, the focus of a line no more drawn (mSL_ui_Matrix)
     mxw_Frame();
     // (step 4) the events of the sliders pending, the scripts asked
     umd_EvFlush();
     umd_ScriptPoll();
+    pns_UDelReq ? umd_DelMenu(); // (2026-12-14 : the Studio menu, Action > Delete a user module)
+    // (2026-12-14) the state of the scripts ; the scripts given to the modules by the files of their functions
+    umd_LnPoll();
+    k = 1; loop(UMD_IDMX, umd_aQ[k] ? ( umd_aQ[k] = 0; umd_SetScript(k, umd_aS[k]); chg = 1; ); k += 1;);
     umd_ldRdy ? ( umd_ldRdy = 0; umd_LoadApply(); chg = 1; );
     umd_rdy ? (
         umd_rdy = 0; p = 0;
@@ -1197,7 +1393,15 @@ function umd_PadEl(b, p, pad) local(labs, colrs, o, n, s, cur, i, j, c, zz, q, k
             umd_Touch(b);
             rb = (zz & ui_jpad_ev_rmc) !== 0;
             v = i;
-            (s >= 0) ? ( c = umd_HostChoice(o, s, i); (!rb && (c >= 0)) ? umd_HostSet(o, n, s, c); v = c; ) :
+            (s >= 0) ? (
+                c = umd_HostChoice(o, s, i);
+                (!rb && (c >= 0)) ? (
+                    // (2026-12-13) the power setting of the host (Espaces : the status), the module Off : the module On first
+                    (umd_PwOff(b) && umd_HostPowerIs(o, s)) ? umd_PwSet(b, 1, umd_Gest(0));
+                    umd_HostSet(o, n, s, c);
+                );
+                v = c;
+            ) :
                 !rb ? umd_ESetV(b, e, i);    // without bind : the cell clicked lit (its own value)
             umd_Event(b, e, i, umd_Gest(rb), v, 0);
         );
@@ -1298,7 +1502,7 @@ function umd_DiffEl(igb, b, e, p) local(key, cs, ev)
 
 // The module igb (UMD_M0 + its id) in a pane (the host's show_Module) : its elements from top to bottom (step 2 : live
 // through bind ; the diffusion : its description, until step 3)
-function umd_Show(igb) local(k, b, ne, e, p, th, hneed, h, zzmi, np, nd, dpar, q, hv)
+function umd_Show(igb) local(k, b, ne, e, p, th, hneed, h, zzmi, np, nd, dpar, q, hv, dd)
 (
     k = igb - UMD_M0; b = umd_Blk(k);
     ne = (b > 0) ? b[3] : 0;
@@ -1310,6 +1514,7 @@ function umd_Show(igb) local(k, b, ne, e, p, th, hneed, h, zzmi, np, nd, dpar, q
     (b > 0) ? (
         e = 0; loop(ne, hneed += umd_ElH(b, e, igb, ui_width() - 8); ((b + UMD_HS + e * UMD_ES)[0] === UMD_TY_DIFF) ? (nd += 1); e += 1;);
     ) : (hneed += th);
+    dd = (b > 0) ? umd_Dead(k, b) : 0; dd ? (hneed += th + 4); // (2026-12-14 : the line of a module "dead")
     // (2026-12-12, the user) a module with a diffusion : its height chosen by the user (the line under it dragged, ui_jheight
     // in ui-lib-JJ-GUI ; saved with the project ; a double clic : the automatic height, its least), the room added shared
     // between its matrices (larger cells : the weights such as 0.25 shown)
@@ -1324,7 +1529,10 @@ function umd_Show(igb) local(k, b, ne, e, p, th, hneed, h, zzmi, np, nd, dpar, q
             keepBlockInfos(igb);
             zzmi ? ( ui_push(); ui_color(Col_Frame); ui_border(); ui_pop(); );
             (b > 0) ? umd_Name(b, #umd_st) : sprintf(#umd_st, "User module %d (not defined)", k);
+            // (2026-12-13, the user) its button On/Off (power ; ui_jpow of ui-lib : 1 On, 2 Off)
+            ui_jpow = ((b > 0) && (b[11] > 0)) ? b[12] : 0;
             control_group(#umd_st);
+            (ui_jpow_hit && (b > 0) && (b[11] > 0)) ? ( umd_PwSet(b, b[12] === 2, umd_Gest(0)); ui_GFXdoNow |= 4; );
             ui_pad(0, ui_cg_pad_top, 0, ui_cg_pad_bottom);
             ui_pad(4, 2, 4, 2);
             ui_pcolor(ui_jcolor_text);
@@ -1333,6 +1541,21 @@ function umd_Show(igb) local(k, b, ne, e, p, th, hneed, h, zzmi, np, nd, dpar, q
                 ui_split_top(th);
                     ui_pcolor(Col_Inactive);
                     ui_text("(defined by settings(data( UserModule ... End )) ; Remove unused modules takes it out)");
+                ui_pop();
+            );
+            // (2026-12-14, the user) a module "dead" : its script not found or not compiled (a clic : run again), or elements
+            // without bind and no function (its description needs a script)
+            dd ? (
+                ui_split_top(th + 4);
+                    ui_pcolor(Col_P6);
+                    (dd === 1) ? (
+                        umd_Chars(b, b[8], b[9], #umd_sn);
+                        sprintf(#umd_sl, "Its script \"%s\" %s : clic, run it again", #umd_sn, (umd_sSt[k] === 3) ? "not found" : "not compiled");
+                        ui_click(1) ? ( umd_ScriptGo(k); ui_GFXdoNow |= 4; );
+                    ) : (
+                        strcpy(#umd_sl, "No function for its elements without bind : give them in a script (script \"file\" in its description)");
+                    );
+                    ui_text(#umd_sl);
                 ui_pop();
             );
             e = 0; np = 0; dpar = -1;
@@ -1442,10 +1665,14 @@ function umd_Serialize() local(n, k, s, b, c)
     umod(`handler, module, function)        the generic function : the interactions without a function of their own ; 0 :
                                             none
     umod(`run, module)                      its script launched again (script "file") ; 1, 0 : it has none
+    umod(`power, module [, on])             (2026-12-13) its button On/Off (power) : its state, 1 On, 0 Off ; on given
+                                            (non zero : On) : the state changed as by a clic, without event ; error 0900 :
+                                            the module has no button
+    umod(`on, module, `power, function)     the function of its button (ev[`elem] `power, ev[`val] 1 On, 0 Off)
     The module : its name (a string), its id (1 ... 255) or its number (257 ... 511) ; the element : its name (`diff).
     A function receives the event ev (one parameter) : ev[`mod] (the id of the module), ev[`elem], ev[`cell], ev[`gest], ev[`val],
     ev[`err] ; it runs in a thread of its own.
-    Errors 0891 ... 0897 (the thread stopped).
+    Errors 0891 ... 0897, 0900 (the thread stopped).
 */
 function umd_OpErr(code, msg) ( mSL_errX = code; mSL_ErrNote(code, msg); 0; );
 // the module of the argument a : its name (a string), its id, or its number ; 0 : none
@@ -1520,17 +1747,27 @@ function umd_Op(argc, argv) local(cmd, k, b, e, p, r, rt, f, cell, gest, q, i, f
     k = (argc >= 2) ? umd_OpMod(argv[1]) : 0;
     b = umd_Blk(k);
     ((cmd !== umd_kSet) && (cmd !== umd_kGet) && (cmd !== umd_kApply) && (cmd !== umd_kOn) && (cmd !== umd_kHandler) &&
-        (cmd !== umd_kRun)) ? umd_OpErr(0891, "umod(`set|`get|`apply|`on|`handler|`run, module ...) : a command is expected") :
+        (cmd !== umd_kRun) && (cmd !== umd_kPower)) ?
+        umd_OpErr(0891, "umod(`set|`get|`apply|`on|`handler|`run|`power, module ...) : a command is expected") :
     (b <= 0) ? umd_OpErr(0892, "umod(..., module ...) : no user module of this name, id or number") :
+    (cmd === umd_kPower) ? (
+        (b[11] <= 0) ? umd_OpErr(0900, "umod(`power, module [, on]) : the module has no button On/Off (power in its description)") :
+        ((argc > 3) || ((argc === 3) && mSL_isString(argv[2]))) ? umd_OpErr(0900, "umod(`power, module [, on]) : on is a number (0 : Off)") : (
+            (argc === 3) ? umd_PwState(b, argv[2] != 0);
+            r = (b[12] === 2) ? 0 : 1;
+        );
+    ) :
     (cmd === umd_kHandler) ? (
         f = (argc >= 3) ? argv[2] : 0;
         ((argc !== 3) || ((f !== 0) && !umd_IsFn(f))) ? umd_OpErr(0893, "umod(`handler, module, function) : a function (or 0) is expected") :
-        ((rt = umd_Rt(k, 1)) > 0) ? (rt[0] = f) : umd_OpErr(0894, "umod : no memory");
+        ((rt = umd_Rt(k, 1)) > 0) ? (rt[0] = f; (f !== 0) ? umd_AutoScript(k);) : umd_OpErr(0894, "umod : no memory");
     ) :
     (cmd === umd_kRun) ? ( r = umd_ScriptGo(k); ) : (
         // `set, `get, `apply, `on : an element, by its name
         e = (argc >= 3) ? umd_ElFind(b, argv[2]) : -1;
-        (e < 0) ? umd_OpErr(0895, "umod(..., module, element ...) : the module has no element of this name") : (
+        // (2026-12-13) `on, `power : the function of the button On/Off
+        ((e < 0) && !((cmd === umd_kOn) && (argc >= 3) && (argv[2] === umd_kPower) && (b[11] > 0))) ?
+            umd_OpErr(0895, "umod(..., module, element ...) : the module has no element of this name") : (
             p = b + UMD_HS + e * UMD_ES;
             (cmd === umd_kOn) ? (
                 f = argv[argc - 1];
@@ -1546,7 +1783,7 @@ function umd_Op(argc, argv) local(cmd, k, b, e, p, r, rt, f, cell, gest, q, i, f
                         i += 1;
                     );
                     ((fi < 0) && (f !== 0)) ? ( i = 0; loop(UMD_RNON, q = rt + UMD_RON + 4 * i; ((fi < 0) && (q[3] === 0)) ? (fi = i); i += 1;); );
-                    (fi >= 0) ? ( q = rt + UMD_RON + 4 * fi; q[0] = argv[2]; q[1] = cell; q[2] = gest; q[3] = f; ) :
+                    (fi >= 0) ? ( q = rt + UMD_RON + 4 * fi; q[0] = argv[2]; q[1] = cell; q[2] = gest; q[3] = f; (f !== 0) ? umd_AutoScript(k); ) :
                     (f !== 0) ? umd_OpErr(0894, "umod(`on ...) : 32 functions per module at most");
                 );
             ) :
