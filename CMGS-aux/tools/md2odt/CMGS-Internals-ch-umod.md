@@ -280,9 +280,9 @@ mis dans n'importe quel panneau, dans plusieurs, et retiré par « Remove unused
 
 Une ligne de l'en-tête, `menu Configurations`, donne au module un menu du clic droit (sur son titre ou ses diffusions ; pas sur ses pads, curseurs, potentiomètres) : **Load a configuration** (une configuration de la liste : ses poids passent dans la configuration propre de la première diffusion du module liée à un projecteur, que le projecteur reçoit, sauf si le module est Off), **Save as new configuration…** (la matrice du module sous un numéro et / ou un nom demandés : « 120 », « Large », « 120 Large » ; un nom seul prend un numéro libre), **Replace configuration** (une configuration existante prend les poids du module, son nom est gardé).
 
-L'hôte fait tout, sans script : le mot 13 de l'en-tête du module vaut 1 (`umd_hd[13]`), `umd_CfMenu` construit le menu (les configurations par `umd_HostConfItems`, en sous-menus de 100 au-delà de 40), la demande passe par `control.prompt` et `umd_CfPrompted` (appelée par `umd_Frame`) ; la définition passe par `umd_HostDiffSet`. Erreurs 0872 (un autre mot que Configurations, ou pas de diffusion liée), 0873 (la réponse : un numéro hors de 1 à 4094 ou déjà défini, un nom pris), 0874 (plus de numéro libre, plus de mémoire). Test Ex-3028 ; tutoriel `Tuto-03-Projecteur-1-Menu.mSL`.
+L'hôte fait tout, sans script : le mot 13 de l'en-tête du module vaut 1 (`umd_hd[13]`), `umd_CfMenu` construit le menu (les configurations par `umd_HostConfItems`, en sous-menus de 100 au-delà de 40), la demande passe par `control.prompt` et `umd_CfPrompted` (appelée par `umd_Frame`) ; la définition passe par `umd_HostDiffSet`. Erreurs 0872 (un autre mot que Configurations, ou pas de diffusion liée), 0873 (la réponse : un numéro hors de 1 à 4094 ou déjà défini, un nom pris), 0874 (plus de numéro libre, plus de mémoire). Test Ex-3028 ; tutoriel `Tuto-01-Projecteur-1.mSL`.
 
-Le mot `show` de l'en-tête ouvre le module dans l'onglet courant quand sa description est déposée ou exécutée (sauf si un panneau de l'onglet le montre déjà) : il est ajouté au panneau affiché le moins rempli ; un onglet « live » ou plein : l'onglet suivant, montré (`umd_ShowK`). Pas au chargement du projet : les panneaux sauvés suffisent. `` umod(`show, "nom") `` fait de même depuis un script. Les tutoriels `Tuto-01` à `Tuto-03` l'utilisent.
+Le mot `show` de l'en-tête ouvre le module dans l'onglet courant quand sa description est déposée ou exécutée (sauf si un panneau de l'onglet le montre déjà) : il est ajouté au panneau affiché le moins rempli ; un onglet « live » ou plein : l'onglet suivant, montré (`umd_ShowK`). Pas au chargement du projet : les panneaux sauvés suffisent. `` umod(`show, "nom") `` fait de même depuis un script. Le tutoriel `Tuto-01-Projecteur-1.mSL` l'utilise.
 
 ## Projet : le script attaché au module (2026-12-15)
 
@@ -297,8 +297,9 @@ un autre projet, ou un fichier déplacé, laisse un module « mort ».
 
 ### Les décisions de l'auteur
 
-1. **Où vit le script** : un script sous `<CMGS>/` (`REAPER/Data/CMGS`, ses sous-dossiers compris) est gardé par sa
-   référence relative : une mise à jour de la bibliothèque (ReaPack) profite à tous les projets. **Tout autre script**,
+1. **Où vit le script** : un script de l'écosystème CMGS (la bibliothèque distribuée `REAPER/Data/CMGS-data`, avec
+   `Scripts` et ses sous-dossiers ; ou `<CMGS>/`, `REAPER/Data/CMGS`, le dossier des profils) est gardé par sa
+   référence relative (un préfixe à ajouter pour la bibliothèque, à côté de `<Project>/` et `<CMGS>/`) : une mise à jour de la bibliothèque (ReaPack) profite à tous les projets. **Tout autre script**,
    le dossier `Data` du projet compris, est **copié** dans une structure attachée au module et sauvée avec lui ; cette
    copie fait foi.
 2. **Le rechargement** depuis le fichier d'origine est **explicite** : une entrée du menu du module, à la demande de
@@ -416,7 +417,7 @@ End
 4. L'état : les valeurs propres sauvées, `` umod(`keep) `` / `` umod(`kept) `` ; un test Ex-30xx.
 5. Le menu : Reload script from file (`` `reload ``), Write script to file…, l'origine.
 6. L'export (partie `umod`, `restore`, `source`, `keep`, `own`) et son rechargement en `` `loaded ``.
-7. Le tutoriel `Tuto-02` récrit avec `start` et `keep` ; les manuels (général FR + EN, AI-Kit) ; les erreurs.
+7. Un tutoriel à script (le bouton On/Off et ses messages, retiré des tutoriels le 2026-12-15) récrit avec `start` et `keep` ; les manuels (général FR + EN, AI-Kit) ; les erreurs.
 
 ## Projet : modules utilisateurs et méta-algorithmes, une convergence (2026-12-15)
 

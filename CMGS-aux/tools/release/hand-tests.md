@@ -31,9 +31,7 @@ Fait pour la version : (rien encore)
 
 - [ ] Une configuration de diffusion (Diffusion-1.mSL) ; projecteurs, matrice, Mute/Solo.
 - [ ] Vues Space A..D : les cinq modes de la souris, trajectoires, écoute (Listener) ; vues Edit A..D.
-- [ ] Le module utilisateur du tutoriel `Tuto-01-Projecteur-1.mSL`.
-- [ ] Le bouton On/Off d'un module utilisateur : `Tuto-02-Projecteur-1-OnOff.mSL` (Off arrête le projecteur 1, On rend son état ; le message de la fonction `power`).
-- [ ] Le menu du clic droit d'un module utilisateur : `Tuto-03-Projecteur-1-Menu.mSL` (Off au chargement ; Load a configuration, Save as new configuration... « 120 Large », Replace configuration ; sur le titre, la ligne, la matrice ; pas sur le curseur) ; show : le module s'ouvre dans l'onglet courant au dépôt du fichier (aussi Tuto-01, Tuto-02).
+- [ ] Le module utilisateur du tutoriel `Tuto-01-Projecteur-1.mSL` (introduction aux configurations) : il s'ouvre dans l'onglet courant au dépôt du fichier (show), Off au chargement, le bouton On/Off ; le menu du clic droit (sur le titre, la ligne, la matrice ; pas sur le curseur) : Load a configuration, Save as new configuration... « 120 Large », Replace configuration.
 - [ ] Les boutons On/Off des modules Projector, Listener, Reverb, VU meter / Limiter, MetaSurface, Sound Brush (3e état Off), Space (Off : le projecteur en Direct, mouvement suspendu).
 - [ ] L'écran Live et sa sauvegarde ; un contrôleur AKAI APCmini si disponible.
 - [ ] Sound Brush : les gestes sur la matrice, la matrice tournée (menu de la vue : entrées en haut, sorties à droite), l'aide (?) en colonne, Drive (menu de la case Projector) ; la bande du bas (SB et MS) : clic, saisie de la croix, Cmd+clic glissé, glissé vertical et son menu.
