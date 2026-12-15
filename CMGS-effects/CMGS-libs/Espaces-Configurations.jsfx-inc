@@ -43,6 +43,7 @@
 CG_STGMAX = 524288;             // the records read from the project (cg_Serialize), built again by cg_Restore
 cg_stg = make_array(CG_STGMAX);
 cg_stgN = 0; cg_stgReady = 0; cg_rsDone = 0; cg_lost = 0;
+cg_snapOn = 0; cg_rsWhy = 0;   // (2026-12-15) records into cg_stg (the snapshot before a load) ; the reason of a restoration
 cg_tmp = make_array(4096);      // work (@serialize ; the records too large are read here and dropped)
 cg_rh = make_array(4);
 cg_dst = make_array(130);       // (@gfx : cg_Counts, the outputs of a configuration)
@@ -61,6 +62,11 @@ cg_view = 0;                    // 0 the configurations, 1 the sources
 cg_page = 0;
 cg_sel = 0;                     // the item selected (its number)
 cg_pend = 0;                    // the prompt : 1 copy, 2 renumber (cg_pnum : the item)
+cg_pvw = 0;                     // (2026-12-15) the view of the prompt (cg_view when it was asked ; 0 : cg_ConfOp)
+// (2026-12-15) the drag of a configuration toward the module "Scenes" : the item pressed (cg_dN, its cell cg_dE), the
+// configuration carried (cg_carry : once the mouse left its cell, the button held ; dropped by show_Scenes_Pad, else
+// forgotten 2 frames after the release, cg_carryN) ; scn_tipSet : the tip written by the module "Scenes" this frame
+cg_dN = 0; cg_dE = -1; cg_carry = 0; cg_carryN = 0; scn_tipSet = 0;
 cg_pnum = 0;
 cg_items = make_array(4200);    // the items of the view (their numbers)
 cg_nit = 0;
@@ -87,14 +93,6 @@ i__k = 0; loop(pad_CGG_Siz, pad_CGG_Colrs[i__k] = Col_Inactive; pad_CGG_Labs[i__
 /*
     Saved with the project
 */
-
-// A record : kind, index, size, then the words
-function cg_Rec(kind, idx, buf, sz)
-(
-    cg_rh[0] = kind; cg_rh[1] = idx; cg_rh[2] = sz;
-    save_mem(0, cg_rh, 3);
-    (sz > 0) ? save_mem(0, buf, sz);
-);
 
 function cg_Serialize()
 local(i, b, n, k, p, pp, ok)
@@ -130,138 +128,8 @@ local(i, b, n, k, p, pp, ok)
         // writing
         ser_hdr[0] = 'cfg1'; ser_hdr[1] = 1; ser_hdr[2] = 0; ser_hdr[3] = 0;
         save_mem(0, ser_hdr, 4);
-        i = 1; loop(conflsize - 2, ((b = conflist[i]) > 0) ? cg_Rec(1, i, b, b[-1]); i += 1;);
-        i = 1; loop(conflsize - 2, ((b = cf_wts[i]) > 0) ? cg_Rec(10, i, b, cf_WSize(b)); i += 1;); // (2026-11-20)
-        i = 0; loop(proprescnt, ((b = proprerefs[i]) > 0) ? cg_Rec(2, i, b, b[-1]); i += 1;);
-        i = 0; loop(actlsize, ((b = actlist[i]) > 0) ? cg_Rec(3, i, b, b[-1]); i += 1;);
-        (HP_Positions > 0) ? cg_Rec(4, 0, HP_Positions, HP_Positions[-1]);
-        cg_Rec(9, 0, hp_Geo, 8 + 129); // (the frame, the size, the activations of the speakers)
-        i = 1;
-        loop(SP_NSRC - 1,
-            (sp_srcN[i] > 0) ? (
-                cg_tmp[0] = sp_srcN[i];
-                memcpy(cg_tmp + 1, sp_srcP + i * SP_MAXP * 3, 3 * sp_srcN[i]);
-                cg_Rec(5, i, cg_tmp, 1 + 3 * sp_srcN[i]);
-            );
-            i += 1;
-        );
-        cg_Rec(11, 0, sp_srcSpk, SP_NSRC); // (2026-12-01 : the sources that are images of the speakers)
-        // (2026-12-01) the named layouts of the speakers : name, frame / size / activations, count, positions ; the one in use
-        i = 0;
-        loop(HPL_N,
-            hpl_def[i] ? (
-                memcpy(cg_tmp, hpl_nm + i * HPL_NL, HPL_NL);
-                memcpy(cg_tmp + HPL_NL, hpl_geo + i * HPL_GW, HPL_GW);
-                cg_tmp[HPL_NL + HPL_GW] = hpl_cnt[i];
-                memcpy(cg_tmp + HPL_NL + HPL_GW + 1, hpl_pos + i * HPL_PW, hpl_cnt[i]);
-                cg_Rec(12, i, cg_tmp, HPL_NL + HPL_GW + 1 + hpl_cnt[i]);
-            );
-            i += 1;
-        );
-        cg_tmp[0] = hpl_cur; cg_Rec(13, 0, cg_tmp, 1);
-        cg_Rec(6, 0, groupdefs, groupdefsize);
-        cg_tmp[0] = defaultconf; cg_tmp[1] = cg_bgSet; cg_tmp[2] = cg_bg1; cg_tmp[3] = cg_bg2;
-        cg_Rec(7, 0, cg_tmp, 4);
-        p = 0;
-        loop(projucnt,
-            pp = projectors + p * projsize;
-            k = 0; loop(CG_NPF, cg_pv[k] = pp[cg_pf[k]]; k += 1;);
-            cg_Rec(8, p, cg_pv, CG_NPF);
-            p += 1;
-        );
-        cg_Rec(0, 0, 0, 0);
+        cg_WriteAll(); // (2026-12-15 : in Espaces-Set-Table, also used for the snapshot before a load)
     );
-);
-
-// The configuration of the project built again from cg_stg (@gfx : the blocks are allocated as by the configuration)
-function cg_Restore()
-local(pos, kd, idx, n, body, b, pp, j, v, nc, np, ns)
-(
-    cg_stgReady = 0;
-    clearArea(); // (the configurations, the presets, the groups, the sources)
-    mSL_mfree_all(actlist, actlsize);
-    hp_GeoReset(); // (the geometry of the speakers : that of the project, record 9, else none)
-    nc = np = ns = 0;
-    pos = 0;
-    while (pos < cg_stgN) (
-        kd = cg_stg[pos]; idx = cg_stg[pos + 1]; n = cg_stg[pos + 2]; body = cg_stg + pos + 3;
-        ((kd === 1) && (idx >= 1) && (idx < conflsize - 1) && (n > 0)) ? (
-            b = mSL_Dyn_Alloc(n, 'conf', 0);
-            (b > 0) ? (memcpy(b, body, n); conflist[idx] = b; nc += 1;);
-        ) :
-        ((kd === 10) && (idx >= 1) && (idx < conflsize - 1) && (n >= 4)) ? (
-            // (2026-11-20) the weights and the name of the configuration idx (see cf_W)
-            b = mSL_Dyn_Alloc(n, 'cfwt', 0);
-            (b > 0) ? (memcpy(b, body, n); b[0] = idx; cf_wts[idx] = b;);
-        ) :
-        ((kd === 2) && (idx >= 0) && (idx < proprescnt) && (n > 0)) ? (
-            b = mSL_Dyn_Alloc(n, 'prop', 0);
-            (b > 0) ? (memcpy(b, body, n); proprerefs[idx] = b; np += 1;);
-        ) :
-        ((kd === 3) && (idx >= 0) && (idx < actlsize) && (n > 0)) ? (
-            b = mSL_Dyn_Alloc(n, 'actn', 0);
-            (b > 0) ? (memcpy(b, body, n); actlist[idx] = b;);
-        ) :
-        ((kd === 4) && (n > 0)) ? (
-            b = mSL_Dyn_Alloc(n, 'hpps', mSL_StM_FlClear);
-            (b > 0) ? (
-                memcpy(b, body, n);
-                HP_Positions = b;
-                (mm_usr_prot_hpps > 0) ? mm_usr_prot[mm_usr_prot_hpps] = b;
-            );
-        ) :
-        ((kd === 5) && (idx >= 1) && (idx < SP_NSRC) && (n >= 4)) ? (
-            memset(sp_srcP + idx * SP_MAXP * 3, 0, SP_MAXP * 3);
-            memcpy(sp_srcP + idx * SP_MAXP * 3, body + 1, min(n - 1, SP_MAXP * 3));
-            sp_srcN[idx] = min(SP_MAXP, body[0]);
-            ns += 1;
-        ) :
-        ((kd === 12) && (idx >= 0) && (idx < HPL_N) && (n >= HPL_NL + HPL_GW + 1)) ? (
-            // (2026-12-01) a named layout of the speakers
-            hpl_def[idx] = 1;
-            memcpy(hpl_nm + idx * HPL_NL, body, HPL_NL);
-            memcpy(hpl_geo + idx * HPL_GW, body + HPL_NL, HPL_GW);
-            hpl_cnt[idx] = max(0, min(HPL_PW, min(n - HPL_NL - HPL_GW - 1, body[HPL_NL + HPL_GW])));
-            memset(hpl_pos + idx * HPL_PW, 0, HPL_PW);
-            memcpy(hpl_pos + idx * HPL_PW, body + HPL_NL + HPL_GW + 1, hpl_cnt[idx]);
-        ) :
-        ((kd === 13) && (n >= 1)) ? (
-            hpl_cur = ((body[0] >= 0) && (body[0] < HPL_N)) ? body[0] : -1; // (its layout : already in records 4 and 9)
-        ) :
-        (kd === 11) ? (
-            memcpy(sp_srcSpk, body, min(n, SP_NSRC)); // (2026-12-01 : their points, record 5, are already those of the speakers)
-        ) :
-        (kd === 6) ? (
-            memcpy(groupdefs, body, min(n, groupdefsize));
-        ) :
-        ((kd === 9) && (n >= 8)) ? (
-            memcpy(hp_Geo, body, min(n, 8 + 129));
-            hp_Seq += 1;
-        ) :
-        ((kd === 7) && (n >= 4)) ? (
-            defaultconf = body[0];
-            (cg_bgSet = body[1]) ? (cg_bg1 = body[2]; cg_bg2 = body[3]; colorlimits(cg_bg1, cg_bg2););
-        ) :
-        ((kd === 8) && (idx >= 0) && (idx < projucnt) && (n >= CG_NPF)) ? (
-            pp = projectors + idx * projsize;
-            j = 3; loop(CG_NPF - 3, ((v = body[j]) !== Undef) ? (pp[cg_pf[j]] = v); j += 1;);
-            ((v = body[2]) !== Undef) ? (pp[prx_blurval] = -1; changblur(pp, v, 0););
-            ((v = body[0]) !== Undef) ? updpstatus(pp, v, 0);
-            ((v = body[1]) !== Undef) ? updtopmod(pp, v, 0);
-            // its configuration : that of its scene / group / item, chosen again by @block (prx_sgi)
-            ((pp[prx_svscene] >= 1) && (pp[prx_svscene] <= 16) && (pp[prx_svgroup] >= 1) && (pp[prx_svgroup] <= 16) &&
-                (pp[prx_savitem] >= 1) && (pp[prx_savitem] <= 16)) ? (
-                pp[prx_sgi] = (pp[prx_svscene] - 1) * 256 + (pp[prx_svgroup] - 1) * 16 + (pp[prx_savitem] - 1);
-            );
-        );
-        pos += 3 + n;
-    );
-    groupdefs[groupdefsize - 1] = conflsize - 1; // (the default entry, as loadConfFile)
-    sp_defSeq += 1;
-    cg_rsDone = 1; // (@block : the projectors choose their configurations again)
-    sprintf(#cg_w, "Configurations : restored from the project : %d configurations, %d presets, %d sources%s", nc, np, ns,
-        cg_lost ? sprintf(#cg_t2, " (%d records too large, lost : ERR 2460)", cg_lost) : "");
-    mSL_log(SysLogBox, #cg_w);
 );
 
 // Each run of @gfx (before sp_Gfx) : a configuration read from the project
@@ -396,6 +264,7 @@ local(b, q, s, g0, eq, k)
 function cg_Prompt(kind, n)
 (
     cg_pend = kind; cg_pnum = n;
+    cg_pvw = cg_view; // (2026-12-15 : the view of the prompt ; the module "Scenes" asks for configurations, cg_ConfOp)
     strcpy(#cg_prm, "");
     ui_screen_open("control.prompt");
     ui_screen_arg(0, #cg_prm);
@@ -403,7 +272,7 @@ function cg_Prompt(kind, n)
         // (2026-11-20) the name of a configuration (empty : none)
         cf_Name(n, #cg_prm);
         sprintf(#cg_w, "The name of the configuration %d (empty : none)", n);
-    ) : sprintf(#cg_w, "%s the %s %d : its new number", (kind === 1) ? "Copy" : "Renumber", cg_view ? "source" : "configuration", n);
+    ) : sprintf(#cg_w, "%s the %s %d : its new number", (kind === 1) ? "Copy" : "Renumber", cg_pvw ? "source" : "configuration", n);
     ui_screen_arg(1, #cg_w);
 );
 
@@ -412,7 +281,7 @@ function cg_Prompt(kind, n)
 function cg_Copy(n, m, ren)
 local(b, c, sz, k, p, pp, cnt)
 (
-    cg_view ? (
+    cg_pvw ? ( // (2026-12-15 : the view of the prompt)
         ((m < 1) || (m >= SP_NSRC)) ? cg_Err(2461, "a source number in [1, 255] is expected") :
         (sp_srcN[m] > 0) ? cg_Err(2462, sprintf(#cg_t3, "the source %d is already defined : delete it first", m)) : (
             memcpy(sp_srcP + m * SP_MAXP * 3, sp_srcP + n * SP_MAXP * 3, SP_MAXP * 3);
@@ -546,6 +415,16 @@ local(m, p, k)
     (m === k + 4) ? cg_Delete(n);
 );
 
+// (2026-12-15) An operation of the menu of the configuration n, for another module (the module "Scenes") : 1 Copy as...,
+// 2 Renumber..., 3 Rename..., 4 Edit in the module Conf Editor, 5 Delete (as the view Configurations, whatever the view
+// of the module ; the prompts are taken by cg_Prompted, called by both modules)
+function cg_ConfOp(n, op) local(v)
+(
+    v = cg_view; cg_view = 0;
+    ((op >= 1) && (op <= 3)) ? cg_Prompt(op, n) : (op === 4) ? (ce_LoadReq = n) : (op === 5) ? cg_Delete(n);
+    cg_view = v;
+);
+
 // Export the whole configuration as a configuration file (.mSL : settings(data( clear ... )) ; Data/esp-config-date.mSL,
 // written by CMGS-auxiliary.eel ; ed_Frame logs when it is written). A configuration : its name, its volume and its
 // weights as written (2026-11-20 : the library of the configurations, cf_W) ; without them, from its gains : weights (their
@@ -668,11 +547,9 @@ function cg_XpSrc() local(s, k, q)
         s += 1;
     );
 );
-function cg_XpConf() local(c, i, b, q, k, v, vs, ap, eq, g, sc, gr, first, n, w, wb)
+// (2026-12-15) The configuration i written (cg_XpConf ; the module "Scenes" : those its scenes use)
+function cg_XpOne(i) local(b, q, k, v, vs, ap, eq, g, first, w, wb)
 (
-    // the configurations
-    i = 1;
-    loop(conflsize - 2,
         (((b = conflist[i]) > 0) && ((wb = cf_W(i)) > 0)) ? (
             // (2026-11-20) its name, its volume, its weights as written (a weight 1 : not written)
             sprintf(#cg_xt, "conf %d", i);
@@ -729,29 +606,49 @@ function cg_XpConf() local(c, i, b, q, k, v, vs, ap, eq, g, sc, gr, first, n, w,
             );
             (strlen(#cg_xt) > 3) ? xpt_Line(#cg_xt);
         );
-        i += 1;
-    );
-    sprintf(#cg_xt, "defaultconf %d ;", defaultconf); xpt_Line(#cg_xt);
-    // the scenes and the groups (the items of a group : up to the first empty one)
-    sc = 0;
-    loop(16,
-        first = 1;
-        gr = 0;
-        loop(16,
-            k = sc * 256 + gr * 16;
-            ((groupdefs[k] > 0) && (k < groupdefsize - 1)) ? (
-                first ? (sprintf(#cg_xt, "scene %d", sc + 1); xpt_Line(#cg_xt); first = 0;);
-                sprintf(#cg_xt, "    group %d", gr + 1);
-                n = 0;
-                while ((n < 16) && (groupdefs[k + n] > 0) && (k + n < groupdefsize - 1)) (
-                    sprintf(#cg_w, " %d", groupdefs[k + n]); strcat(#cg_xt, #cg_w); n += 1;
+);
+// (2026-12-15) The scenes s0 ... s1 (1 ... 16) and their groups : the items of a group up to the last one that is not
+// empty, 0 for an empty one ; a group without items : not written, or "group g" (empt : a scene written has its 16
+// groups, the empty ones emptied when it is read) ; a scene without items : not written ; a configuration not defined
+// (nor the next one : not virtual) written 0, a comment says so (the settings refuse it : 0213)
+function cg_XpGroups(s0, s1, empt) local(sc, gr, k, n, q, any, v, bad)
+(
+    sc = s0 - 1;
+    loop(s1 - s0 + 1,
+        any = 0; k = sc * 256; loop(256, ((groupdefs[k] > 0) && (k < groupdefsize - 1)) ? (any = 1); k += 1;);
+        any ? (
+            sprintf(#cg_xt, "scene %d", sc + 1); xpt_Line(#cg_xt);
+            gr = 0;
+            loop(16,
+                k = sc * 256 + gr * 16;
+                n = 16; while ((n > 0) && ((groupdefs[k + n - 1] <= 0) || (k + n - 1 >= groupdefsize - 1))) (n -= 1;);
+                ((n > 0) || empt) ? (
+                    sprintf(#cg_xt, "    group %d", gr + 1);
+                    q = 0; bad = 0; strcpy(#cg_t3, "");
+                    loop(n,
+                        v = max(0, groupdefs[k + q]);
+                        ((v > 0) && ((v >= conflsize - 1) || ((conflist[v] <= 0) && (conflist[v + 1] <= 0)))) ? (
+                            sprintf(#cg_w, "%s item %d = %d", bad ? "," : "", q + 1, v); strcat(#cg_t3, #cg_w); bad += 1; v = 0;
+                        );
+                        sprintf(#cg_w, " %d", v); strcat(#cg_xt, #cg_w); q += 1;
+                    );
+                    xpt_Line(#cg_xt);
+                    bad ? ( sprintf(#cg_xt, "    // (not defined, written 0 :%s)", #cg_t3); xpt_Line(#cg_xt); );
                 );
-                xpt_Line(#cg_xt);
+                gr += 1;
             );
-            gr += 1;
         );
         sc += 1;
     );
+);
+function cg_XpConf() local(i)
+(
+    // the configurations
+    i = 1;
+    loop(conflsize - 2, cg_XpOne(i); i += 1;);
+    sprintf(#cg_xt, "defaultconf %d ;", defaultconf); xpt_Line(#cg_xt);
+    // the scenes and the groups
+    cg_XpGroups(1, 16, 0);
     xpt_Line("end ;");
 );
 function cg_XpProp() local(i, b, q, n, v, k)
@@ -953,7 +850,23 @@ local(h1, h2, h3, hneed, zzmi, i, n, np, zz, e, hk, c, it, us)
                 zz = control_jpad(pad_CGG, pad_CGG_NL, -1, 1);
                 e = ui_jpad_cell_at(); // (the item under the mouse, for the text)
                 hk = ((e >= 0) && (cg_page * 128 + e < cg_nit)) ? cg_items[cg_page * 128 + e] : -1;
-                (zz > 0) ? (
+                // (2026-12-15) the drag of a configuration (pressed without Cmd nor Shift, then the mouse out of its cell, the
+                // button held) : carried toward the module "Scenes" (cg_carry), shown by the tip
+                (ui_mouse_down(1) && !cg_view && (e >= 0) && (hk > 0) && !(mouse_cap & 12)) ? (cg_dN = hk; cg_dE = e;);
+                (cg_dN && (mouse_cap & 1) && (e !== cg_dE)) ? (cg_carry = cg_dN; cg_carryN = 0;);
+                (cg_carry > 0) ? (
+                    (mouse_cap & 1) ? (
+                        !scn_tipSet ? (
+                            sprintf(#uix_jtip_s, "Configuration %d : drop it on a cell of the module Scenes", cg_carry); uix_jtip = 1;
+                        );
+                        scn_tipSet = 0;
+                        ui_GFXdoNow |= 4;
+                    ) : (
+                        cg_carryN += 1; (cg_carryN >= 2) ? (cg_carry = 0);
+                    );
+                );
+                !(mouse_cap & 1) ? (cg_dN = 0);
+                ((zz > 0) && !((cg_carry > 0) && (zz & ui_jpad_ev_lmc))) ? ( // (a drag released here : no clic)
                     ui_GFXdoNow |= 4;
                     c = pad_CGG[ui_jpad_last] - 1;
                     ((c >= 0) && (cg_page * 128 + c < cg_nit)) ? (

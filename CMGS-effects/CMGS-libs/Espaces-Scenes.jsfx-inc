@@ -1,0 +1,620 @@
+/*
+    Espaces-Scenes.jsfx-inc
+
+    =============================== The module "Scenes" : the scenes and their groups ===============================
+
+    (2026-12-15, the user) The scenes edited as the module "Configurations" shows the configurations. The scenes and the
+    groups are those of the configuration (groupdefs : 16 scenes of 16 groups of 16 items ; an item : a configuration
+    number, 0 empty ; the last item, scene 16 group 16 item 16, is the default configuration : not edited here). A
+    projector in a mode Random n uses n groups from its group ; a configuration not defined but the next one defined : a
+    "virtual" configuration (see getconfux).
+
+    The first pad (8 cells) : 0 the scene (left : the next one, Shift : the previous one, right : a menu), 1 the groups
+    shown (from this one ; left / Shift : the next / previous ones, right : a menu), 2 how many groups are shown (1, 2 or 4 :
+    the grid has 2, 4 or 8 lines of 8 cells), 3 Action (a menu : clear the groups shown or the scene, copy them into another
+    scene, Undo the last change of the module), 4 Export (.mSL : the scenes and the configurations they use ; right : this
+    scene only), 5 Load a file (as the module "Global"), 6 the current projector takes this scene and the first group shown
+    (right : another projector), 7 the count of the items of the scene.
+    The grid : one cell per item (its configuration : its number and its name, or its count of sources and outputs ; the
+    projectors that are at this place : lit, their numbers). Left clic : the next configuration defined (Shift : the
+    previous one) ; Cmd + clic : the current projector goes to this place (its scene, group and item) ; right clic : its
+    menu : a configuration (by hundreds), Type a number..., Empty, load into the current projector or a projector, then the
+    menu of the configuration as in the module "Configurations" (Copy as..., Renumber..., Rename..., Edit in the module
+    Conf Editor, Delete) ; Backspace over a cell : emptied. The text : the item under the mouse. (2026-12-15, step 2) A
+    drag from an item to another cell of the grid : moved there (the item there, if any, comes back : exchanged) ; Alt at
+    the release : copied (the item there replaced) ; the item carried shown by the tip (uix_jtip). A configuration not
+    defined : "n ?" (Alert ; written 0 by the exports, with a comment) ; a "virtual" one (n not defined, n + 1 ... n + p
+    defined : one of them at random) : "n~ n+1-n+p", the color 2 of the identity series (the exports write the p). (Step 3) A configuration dragged from the module "Configurations" (cg_carry)
+    and released on a cell : put there (the item there replaced).
+    The projectors take a changed item at their next change of configuration. Everything runs in @gfx ; @block reads
+    groupdefs (one word written at a time). Included in @init after Espaces-ConfEditor (cg_*, ce_*, prv_*, xpt_*), while
+    make_array allocates static memory.
+*/
+
+@init
+
+scn_scene = 1;                  // the scene edited (1 ... 16)
+scn_grp = 1;                    // the first group shown (1 ... 16)
+scn_show = 1;                   // the groups shown : 1, 2 or 4
+scn_cell = -1;                  // the cell of the last menu (its place in groupdefs)
+scn_dK = -1; scn_dOn = 0;       // (step 2) the drag : the place pressed (-1 : none), the mouse on another cell since
+scn_pend = 0;                   // the prompt : 1 a configuration number for the place scn_pidx
+scn_pidx = 0;
+scn_undo = make_array(256 * 16); // groupdefs before the last change (Undo exchanges them)
+scn_undoOk = 0;
+scn_mk = make_array(64);        // the projectors at each cell of the grid : their count
+scn_mp = make_array(64);        // ... the first one
+scn_xs0 = scn_xs1 = 1;          // the scenes exported
+scn_used = make_array(4096);    // the configurations used by the scenes exported
+strcpy(#scn_mnu, ""); strcpy(#scn_w, ""); strcpy(#scn_t, ""); strcpy(#scn_txt, ""); strcpy(#scn_t2, ""); strcpy(#scn_prm, "");
+strcpy(#scn_nm, ""); strcpy(#scn_xd, "");
+pad_SCT_Siz = 8;
+pad_SCT = make_jpad(
+    ui_jpad_ty_act | ui_jpad_mk_labs | ui_jpad_mk_colors | ui_jpad_mk_values,
+    1, 8, pad_SCT_Siz);
+ui_jpad_label(pad_SCT, "Scenes", 0);
+pad_SCT_Labs = pad_SCT + pad_SCT[ui_jpad_labs];
+pad_SCT_Colrs = pad_SCT + pad_SCT[ui_jpad_clrs];
+pad_SCG_NL = 8;
+pad_SCG_Siz = 64;
+pad_SCG = make_jpad(
+    ui_jpad_ty_act | ui_jpad_mk_labs | ui_jpad_mk_colors | ui_jpad_mk_values,
+    pad_SCG_NL, 8, pad_SCG_Siz);
+ui_jpad_label(pad_SCG, "ScenesGrid", 0);
+pad_SCG_Labs = pad_SCG + pad_SCG[ui_jpad_labs];
+pad_SCG_Colrs = pad_SCG + pad_SCG[ui_jpad_clrs];
+i__k = 0; loop(pad_SCT_Siz, pad_SCT_Colrs[i__k] = Col_Inactive; pad_SCT_Labs[i__k] = ""; i__k += 1;);
+i__k = 0; loop(pad_SCG_Siz, pad_SCG_Colrs[i__k] = Col_Inactive; pad_SCG_Labs[i__k] = ""; i__k += 1;);
+
+
+// The place (in groupdefs) of the scene s, group g, item i (1 ...)
+function scn_Idx(s, g, i) ( (s - 1) * 256 + (g - 1) * 16 + (i - 1); );
+// the place k can be edited (not the default configuration)
+function scn_Ok(k) ( (k >= 0) && (k < groupdefsize - 1); );
+// groupdefs kept for Undo (before a change)
+function scn_Keep() ( memcpy(scn_undo, groupdefs, groupdefsize); scn_undoOk = 1; );
+// Undo : groupdefs and the copy exchanged (Undo again : redo)
+function scn_Undo() local(k, v)
+(
+    scn_undoOk ? (
+        k = 0; loop(groupdefsize - 1, v = groupdefs[k]; groupdefs[k] = scn_undo[k]; scn_undo[k] = v; k += 1;);
+        mSL_log(SysLogBox, "Scenes : undo");
+    );
+);
+// The item k set to the configuration n (0 : empty), kept for Undo
+function scn_Set(k, n)
+(
+    (scn_Ok(k) && (groupdefs[k] !== n)) ? (
+        scn_Keep();
+        groupdefs[k] = n;
+        slsignal = 1; // (the displays of the scenes and groups refreshed, as after a load)
+    );
+);
+// The items of the scene s (count), of its group g
+function scn_CountS(s) local(k, c) ( c = 0; k = scn_Idx(s, 1, 1); loop(256, (scn_Ok(k) && (groupdefs[k] > 0)) ? (c += 1); k += 1;); c; );
+function scn_CountG(s, g) local(k, c) ( c = 0; k = scn_Idx(s, g, 1); loop(16, (scn_Ok(k) && (groupdefs[k] > 0)) ? (c += 1); k += 1;); c; );
+function scn_GroupsS(s) local(g, c) ( c = 0; g = 1; loop(16, (scn_CountG(s, g) > 0) ? (c += 1); g += 1;); c; );
+
+// The configuration used for the item n : n defined ; n not defined, n + 1 defined : "virtual", one of n + 1 ... n + p
+// (the defined ones that follow, at random : getconfux) : n + 1, their count in scn_vp ; 0 : none
+function scn_Real(n)
+(
+    scn_vp = 0;
+    ((n > 0) && (n < conflsize)) ? (
+        (conflist[n] > 0) ? n : ((n < conflsize - 1) && (conflist[n + 1] > 0)) ? (
+            while ((n + 1 + scn_vp < conflsize - 1) && (conflist[n + 1 + scn_vp] > 0)) (scn_vp += 1);
+            n + 1;
+        ) : 0;
+    ) : 0;
+);
+
+// The current projector (or the projector p) at the place k (its scene, group and item)
+function scn_GoTo(p, k)
+(
+    ((p >= 1) && (p <= projucnt) && scn_Ok(k)) ? (
+        prv_Request(prv_rPlace, p, k); // (its scene, group and item at once, loaded again : as the cell Config)
+        sprintf(#scn_w, "Scenes : the projector %d at scene %d, group %d, item %d", p, floor(k / 256) + 1, floor(k / 16) % 16 + 1, k % 16 + 1);
+        mSL_log(SysLogBox, #scn_w);
+    );
+);
+
+// The text of the place k (#scn_txt, #scn_t2)
+function scn_Text(k) local(n, r, v, c, p)
+(
+    n = groupdefs[k];
+    sprintf(#scn_t, "Scene %d, group %d, item %d", floor(k / 256) + 1, floor(k / 16) % 16 + 1, k % 16 + 1);
+    !scn_Ok(k) ? (
+        sprintf(#scn_txt, "%s : the default configuration (%d), not edited here", #scn_t, n); strcpy(#scn_t2, "");
+    ) : (n <= 0) ? (
+        sprintf(#scn_txt, "%s : empty", #scn_t);
+        strcpy(#scn_t2, "Left clic : the next configuration (Shift : the previous one) ; right clic : its menu");
+    ) : (
+        r = scn_Real(n);
+        (r === 0) ? (
+            sprintf(#scn_txt, "%s : the configuration %d, not defined (nor %d)", #scn_t, n, n + 1);
+            strcpy(#scn_t2, "Its place is kept ; a projector there takes the default configuration (the exports write 0)");
+        ) : (
+            v = cg_view; cg_view = 0; cg_Text(r); cg_view = v;
+            (r !== n) ? (
+                (scn_vp > 1) ? sprintf(#scn_txt, "%s : %d, virtual : at random among %d ... %d (%d configurations) ; %d : %s", #scn_t, n, r,
+                    r + scn_vp - 1, scn_vp, r, #cg_txt) :
+                sprintf(#scn_txt, "%s : %d, virtual : %s", #scn_t, n, #cg_txt);
+            ) : sprintf(#scn_txt, "%s : %s", #scn_t, #cg_txt);
+            // the projectors at this place
+            strcpy(#scn_t2, ""); c = 0; p = 1;
+            loop(projucnt,
+                (scn_Idx(prv_Get(p, prx_svscene, sldconfscn), prv_Get(p, prx_svgroup, sldconfgrp), prv_Get(p, prx_savitem, sldconfitm)) === k) ? (
+                    sprintf(#scn_w, " P%d", p); strcat(#scn_t2, #scn_w); c += 1;
+                );
+                p += 1;
+            );
+            c ? sprintf(#scn_t, "Projectors at this place :%s ; %s", #scn_t2, #cg_t2) : strcpy(#scn_t, #cg_t2);
+            strcpy(#scn_t2, #scn_t);
+        );
+    );
+);
+
+// The prompt : a configuration number for the place k
+function scn_Prompt(k)
+(
+    scn_pend = 1; scn_pidx = k;
+    strcpy(#scn_prm, (groupdefs[k] > 0) ? sprintf(#scn_w, "%d", groupdefs[k]) : "");
+    ui_screen_open("control.prompt");
+    ui_screen_arg(0, #scn_prm);
+    sprintf(#scn_w, "Scene %d, group %d, item %d : the number of its configuration (0 : empty)", floor(k / 256) + 1,
+        floor(k / 16) % 16 + 1, k % 16 + 1);
+    ui_screen_arg(1, #scn_w);
+);
+function scn_Prompted() local(m)
+(
+    ((scn_pend > 0) && !(ui_screen() == "control.prompt")) ? (
+        (strlen(#scn_prm) > 0) ? (
+            m = floor(s3d_atof(#scn_prm, 0, strlen(#scn_prm)) + 0.5);
+            ((m < 0) || (m >= conflsize - 1)) ? (
+                mSL_log(SysLogBox, "ERR: 2516    Scenes : a configuration number in [0, 4094] is expected");
+            ) : (
+                // (any number : a configuration not defined is kept, "n ?", until it is defined ; n + 1 defined : virtual)
+                ((m > 0) && (scn_Real(m) === 0)) ? (
+                    sprintf(#scn_w, "Scenes : the configuration %d is not defined (nor %d) : marked \"%d ?\" until it is", m, m + 1, m);
+                    mSL_log(SysLogBox, #scn_w);
+                );
+                scn_Set(scn_pidx, m);
+            );
+        );
+        scn_pend = 0;
+    );
+);
+
+// The menu of the configurations (by hundreds when there are more than 40) appended to #scn_mnu : its entries from the
+// item first of the menu, mapped in prv_dmap (the configuration) ; returns the count of entries
+function scn_ConfItems(cur) local(n, k, b, e, i, c, m, sub)
+(
+    n = 0; k = 1; loop(conflsize - 2, (conflist[k] > 0) ? n += 1; k += 1;);
+    sub = (n > 40); i = 0;
+    (n === 0) ? (
+        strcat(#scn_mnu, "|#No configuration defined"); prv_dmap[i] = -1; i += 1;
+    ) : (
+        b = 0;
+        while ((b < conflsize - 1) && (strlen(#scn_mnu) < 14000)) (
+            e = min(conflsize - 2, b + 99);
+            c = 0; k = max(1, b); loop(e - max(1, b) + 1, (conflist[k] > 0) ? c += 1; k += 1;);
+            (c > 0) ? (
+                sub ? (sprintf(#scn_t, "|>%d ... %d", max(1, b), e); strcat(#scn_mnu, #scn_t););
+                k = max(1, b); m = 0;
+                loop(e - max(1, b) + 1,
+                    (conflist[k] > 0) ? (
+                        m += 1;
+                        sprintf(#scn_t, "|%s%s%d%s%s", (sub && (m === c)) ? "<" : "", (k === cur) ? "!" : "", k,
+                            (strlen(cf_Name(k, #scn_nm)) > 0) ? "  " : "", #scn_nm);
+                        strcat(#scn_mnu, #scn_t); prv_dmap[i] = k; i += 1;
+                    );
+                    k += 1;
+                );
+            );
+            b += 100;
+        );
+    );
+    i;
+);
+
+// (step 2) The item of the place a dropped on the place b : moved (the item of b, if any, goes to a : exchanged), or
+// copied (cp : Alt ; the item of b replaced)
+function scn_Drop(a, b, cp) local(va, vb)
+(
+    ((a !== b) && scn_Ok(a) && scn_Ok(b)) ? (
+        scn_Keep();
+        va = groupdefs[a]; vb = groupdefs[b];
+        groupdefs[b] = va;
+        !cp ? (groupdefs[a] = vb);
+        slsignal = 1;
+        sprintf(#scn_w, "Scenes : %d %s scene %d, group %d, item %d", va, cp ? "copied to" : (vb !== 0) ? "exchanged with" : "moved to",
+            floor(b / 256) + 1, floor(b / 16) % 16 + 1, b % 16 + 1);
+        (!cp && (vb !== 0)) ? (sprintf(#scn_t, " (%d)", vb); strcat(#scn_w, #scn_t););
+        mSL_log(SysLogBox, #scn_w);
+    );
+);
+
+// The menu of the place k
+function scn_Menu(k) local(n, r, nc, m, p, b, j)
+(
+    n = groupdefs[k]; r = scn_Real(n);
+    sprintf(#scn_mnu, "#Scene %d, group %d, item %d%s", floor(k / 256) + 1, floor(k / 16) % 16 + 1, k % 16 + 1,
+        (n > 0) ? sprintf(#scn_w, " : %d", n) : " : empty");
+    // 2 ... : the configurations (a sub-menu, closed by Type a number...), then Empty
+    strcat(#scn_mnu, "|>Configuration");
+    nc = scn_ConfItems(n);
+    strcat(#scn_mnu, "|<Type a number...");
+    strcat(#scn_mnu, (n > 0) ? "|Empty (Backspace)" : "|#Empty (Backspace)");
+    // the projectors
+    // (the projector goes to this scene, group and item : it loads this configuration)
+    sprintf(#scn_w, "||Load into the current projector (P%d ; Cmd + clic)|>Load into the projector", slprjcur); strcat(#scn_mnu, #scn_w);
+    p = 0; loop(projucnt, sprintf(#scn_w, "|%sP%d", (p === projucnt - 1) ? "<" : "", p + 1); strcat(#scn_mnu, #scn_w); p += 1;);
+    // the menu of the configuration (as the module "Configurations")
+    (r !== n) ? (r = 0); // (a virtual one : the menu of a configuration disabled)
+    (r > 0) ? sprintf(#scn_w, "||Configuration %d : copy as...|Renumber... (the groups follow)|Rename...|Edit in the module Conf Editor||Delete", r) :
+        strcpy(#scn_w, "||#Configuration : copy as...|#Renumber...|#Rename...|#Edit in the module Conf Editor||#Delete");
+    strcat(#scn_mnu, #scn_w);
+    gfx_x = mouse_x; gfx_y = mouse_y;
+    m = gfx_showmenu(#scn_mnu);
+    prv_MenuEnd(m > 0);
+    // 1 the title ; 2 ... nc + 1 the configurations ; nc + 2 Type a number..., then Empty, the current projector, the
+    // projectors, the 5 entries of the menu of the configuration (the headers of the sub-menus are not counted)
+    b = nc + 2;
+    ((m >= 2) && (m <= nc + 1)) ? ( ((j = prv_dmap[m - 2]) > 0) ? scn_Set(k, j); ) :
+    (m === b) ? scn_Prompt(k) :
+    (m === b + 1) ? scn_Set(k, 0) :
+    (m === b + 2) ? scn_GoTo(slprjcur, k) :
+    ((m >= b + 3) && (m < b + 3 + projucnt)) ? scn_GoTo(m - b - 2, k) :
+    ((m >= b + 3 + projucnt) && (m <= b + 7 + projucnt) && (r > 0)) ? cg_ConfOp(r, m - b - 2 - projucnt);
+);
+
+// A menu of the scenes (cur checked) : the scene chosen, or 0
+function scn_SceneMenu(cur) local(s, m)
+(
+    strcpy(#scn_mnu, "#Scene");
+    s = 1;
+    loop(16,
+        sprintf(#scn_w, "|%sScene %d%s", (s === cur) ? "!" : "", s,
+            scn_CountS(s) ? sprintf(#scn_t, "  (%d groups, %d items)", scn_GroupsS(s), scn_CountS(s)) : "  (empty)");
+        strcat(#scn_mnu, #scn_w); s += 1;
+    );
+    gfx_x = mouse_x; gfx_y = mouse_y;
+    m = gfx_showmenu(#scn_mnu); prv_MenuEnd(m > 0);
+    (m >= 2) ? m - 1 : 0;
+);
+// A menu of the groups of the scene s (cur checked) : the group chosen, or 0
+function scn_GroupMenu(s, cur) local(g, m, c)
+(
+    strcpy(#scn_mnu, "#Group (the first one shown)");
+    g = 1;
+    loop(16,
+        c = scn_CountG(s, g);
+        sprintf(#scn_w, "|%sGroup %d%s", (g === cur) ? "!" : "", g, c ? sprintf(#scn_t, "  (%d items)", c) : "  (empty)");
+        strcat(#scn_mnu, #scn_w); g += 1;
+    );
+    gfx_x = mouse_x; gfx_y = mouse_y;
+    m = gfx_showmenu(#scn_mnu); prv_MenuEnd(m > 0);
+    (m >= 2) ? m - 1 : 0;
+);
+
+// The groups g ... g + n - 1 of the scene s copied into the scene t (the same groups)
+function scn_CopyGroups(s, g, n, t) local(k, j)
+(
+    (t !== s) ? (
+        scn_Keep();
+        k = scn_Idx(s, g, 1); j = scn_Idx(t, g, 1);
+        loop(16 * n, scn_Ok(j) ? (groupdefs[j] = groupdefs[k]); k += 1; j += 1;);
+        slsignal = 1;
+        sprintf(#scn_w, "Scenes : the group%s %d%s of the scene %d copied into the scene %d", (n > 1) ? "s" : "", g,
+            (n > 1) ? sprintf(#scn_t, " ... %d", g + n - 1) : "", s, t);
+        mSL_log(SysLogBox, #scn_w);
+    );
+);
+// The groups g ... g + n - 1 of the scene s emptied
+function scn_Clear(s, g, n) local(k)
+(
+    scn_Keep();
+    k = scn_Idx(s, g, 1); loop(16 * n, scn_Ok(k) ? (groupdefs[k] = 0); k += 1;);
+    slsignal = 1;
+    sprintf(#scn_w, "Scenes : scene %d, group%s %d%s emptied", s, (n > 1) ? "s" : "", g, (n > 1) ? sprintf(#scn_t, " ... %d", g + n - 1) : "");
+    mSL_log(SysLogBox, #scn_w);
+);
+// The menu Action
+function scn_Action() local(m, t, s)
+(
+    sprintf(#scn_mnu, "#Scene %d|Clear the group%s shown|Clear the scene|>Copy the group%s shown into the scene", scn_scene,
+        (scn_show > 1) ? "s" : "", (scn_show > 1) ? "s" : "");
+    s = 1; loop(16, sprintf(#scn_w, "|%sScene %d", (s === 16) ? "<" : "", s); strcat(#scn_mnu, #scn_w); s += 1;);
+    strcat(#scn_mnu, "|>Copy the scene into the scene");
+    s = 1; loop(16, sprintf(#scn_w, "|%sScene %d", (s === 16) ? "<" : "", s); strcat(#scn_mnu, #scn_w); s += 1;);
+    strcat(#scn_mnu, scn_undoOk ? "||Undo (the last change of the module)" : "||#Undo (the last change of the module)");
+    gfx_x = mouse_x; gfx_y = mouse_y;
+    m = gfx_showmenu(#scn_mnu); prv_MenuEnd(m > 0);
+    // 1 the title, 2 clear the groups, 3 clear the scene, 4 ... 19 copy the groups, 20 ... 35 copy the scene, 36 Undo
+    (m === 2) ? scn_Clear(scn_scene, scn_grp, scn_show) :
+    (m === 3) ? scn_Clear(scn_scene, 1, 16) :
+    ((m >= 4) && (m <= 19)) ? scn_CopyGroups(scn_scene, scn_grp, scn_show, m - 3) :
+    ((m >= 20) && (m <= 35)) ? scn_CopyGroups(scn_scene, 1, 16, m - 19) :
+    (m === 36) ? scn_Undo();
+);
+
+// Export the scenes s0 ... s1 as an mSL file (Data/esp-scenes-date.mSL) : the configurations they use first (a
+// configuration not defined but the next one : that one), then the scenes (each one with its 16 groups : the empty ones
+// emptied when it is read)
+function scn_Export(s0, s1) local(c, k, n, cnt)
+(
+    ((c = xpt_Ready()) !== 0) ? (
+        cg_Err(2467, (c === 1) ? "no auxiliary script (CMGS-auxiliary.eel) : nothing is written" :
+            (c === 2) ? "the auxiliary script CMGS-auxiliary.eel must be started again (an old version)" :
+            "the auxiliary script is busy : try again");
+    ) : (
+        memset(scn_used, 0, conflsize);
+        k = scn_Idx(s0, 1, 1); cnt = 0;
+        loop((s1 - s0 + 1) * 256,
+            (scn_Ok(k) && ((n = scn_Real(groupdefs[k])) > 0)) ? (
+                // (a virtual one : the scn_vp configurations it may take)
+                loop(max(1, scn_vp), !scn_used[n] ? (scn_used[n] = 1; cnt += 1;); n += 1;);
+            );
+            k += 1;
+        );
+        (s0 === s1) ? sprintf(#ed_xf, "%s/esp-scene%d-%s.mSL", #xpt_Folder, s0, xpt_Date(#scn_xd, 0)) :
+            sprintf(#ed_xf, "%s/esp-scenes-%s.mSL", #xpt_Folder, xpt_Date(#scn_xd, 0));
+        xpt_Date(#scn_xd, 1);
+        xpt_Begin();
+        (s0 === s1) ? sprintf(#scn_t, "print(\"Scene %d d'Espaces, exportee le %s.\");", s0, #scn_xd) :
+            sprintf(#scn_t, "print(\"Scenes d'Espaces, exportees le %s.\");", #scn_xd);
+        xpt_Line(#scn_t);
+        xpt_Line("");
+        xpt_Line(sprintf(#scn_t, "%c*", '/'));
+        xpt_Line("  Les scenes (module Scenes) et les configurations qu'elles utilisent. Deposees dans Espaces, ou chargees");
+        xpt_Line("  comme fichier de configuration : chaque scene ecrite remplace ses 16 groupes. Une configuration deja definie,");
+        xpt_Line("  et differente : le chargement est annule (redefine Cancel) ; ajouter avant elles \"redefine conf Keep\"");
+        xpt_Line("  (garder celles du projet), \"redefine conf Replace\" (les remplacer) ou \"redefine conf Warn\".");
+        xpt_Line(sprintf(#scn_t, "*%c", '/'));
+        xpt_Line("");
+        xpt_Line("var cfg = data(");
+        k = 1; loop(conflsize - 2, scn_used[k] ? cg_XpOne(k); k += 1;);
+        cg_XpGroups(s0, s1, 1);
+        xpt_Line(");");
+        xpt_Line("var r = settings(cfg);");
+        xpt_Line("mfree(cfg);");
+        xpt_Ov ? (
+            cg_Err(2468, "the text is too long (xpt_Sz) : nothing is written");
+        ) : (
+            xpt_Send(#ed_xf);
+            ed_xe = 0;
+            sprintf(#scn_w, "Scenes : export of the scene%s %d%s (%d configurations) : %s", (s0 === s1) ? "" : "s", s0,
+                (s0 === s1) ? "" : sprintf(#scn_t, " ... %d", s1), cnt, #ed_xf);
+            mSL_log(SysLogBox, #scn_w);
+        );
+    );
+);
+
+function show_Scenes_Pad(blockId)
+local(h1, h2, h3, hneed, zzmi, i, n, r, zz, e, hk, c, k, nl, g, p, pk, cs)
+(
+    cg_Prompted(); // (the prompts of the menu of a configuration, cg_ConfOp)
+    scn_Prompted();
+    scn_scene = max(1, min(16, scn_scene));
+    scn_show = (scn_show >= 4) ? 4 : (scn_show >= 2) ? 2 : 1;
+    scn_grp = max(1, min(17 - scn_show, scn_grp));
+    nl = 2 * scn_show;
+    h1 = uix_jpadHeight(1);
+    h2 = uix_jpadHeight(nl);
+    h3 = uix_jBoxHeight(2);
+    hneed = h1 + h2 + h3 + ui_jd_ctgr;
+    (ui_height() >= hneed) ? (
+        ui_split_top(hneed);
+            zzmi = ui_hover();
+            keepBlockInfos(blockId);
+            (zzmi) ? (
+                ui_push();
+                    ui_color(Col_Frame);
+                    ui_border();
+                ui_pop();
+            );
+            control_group("Scenes");
+            ui_pad(0,ui_cg_pad_top,0,ui_cg_pad_bottom);
+
+            // the commands
+            ui_split_top(h1);
+                ui_pad(1,2,2,2);
+                mSL_setStrArray(pad_SCT_Labs, pad_SCT_Siz);
+                sprintf(pad_SCT_Labs[0], "Scene %d", scn_scene);
+                (scn_show > 1) ? sprintf(pad_SCT_Labs[1], "Groups %d - %d", scn_grp, scn_grp + scn_show - 1) : sprintf(pad_SCT_Labs[1], "Group %d", scn_grp);
+                sprintf(pad_SCT_Labs[2], (scn_show > 1) ? "Show: %d groups" : "Show: %d group", scn_show);
+                strcpy(pad_SCT_Labs[3], "Action");
+                strcpy(pad_SCT_Labs[4], "Export (.mSL)");
+                strcpy(pad_SCT_Labs[5], "Load a file");
+                sprintf(pad_SCT_Labs[6], "P%d here", slprjcur);
+                sprintf(pad_SCT_Labs[7], "%d items", scn_CountS(scn_scene));
+                pad_SCT_Colrs[0] = pad_SCT_Colrs[1] = pad_SCT_Colrs[2] = Col_P1;
+                pad_SCT_Colrs[3] = pad_SCT_Colrs[4] = pad_SCT_Colrs[5] = pad_SCT_Colrs[6] = Col_P2;
+                pad_SCT_Colrs[7] = Col_InfoA;
+                // the roles : the scene and the groups (Navigation), the count shown (Choice), Action, Export, Load, the
+                // projector (Action), the count (Information)
+                ui_jpad_roles_set(pad_SCT, 0, "nncaaaai");
+                d3_Pad_Modes(pad_SCT, pad_SCT_Labs, pad_SCT_Colrs, pad_SCT_Siz);
+                i = 0; loop(8, ui_jpad_mark(pad_SCT, i, 0, 0); i += 1;);
+                zz = control_jpad(pad_SCT);
+                (zz > 0) ? (
+                    ui_GFXdoNow |= 4;
+                    c = pad_SCT[ui_jpad_last] - 1;
+                    (c === 0) ? (
+                        (zz & ui_jpad_ev_rmc) ? ( ((i = scn_SceneMenu(scn_scene)) > 0) ? (scn_scene = i); ) :
+                            (scn_scene = (scn_scene + ((mouse_cap & 8) ? 14 : 0)) % 16 + 1);
+                    ) :
+                    (c === 1) ? (
+                        (zz & ui_jpad_ev_rmc) ? ( ((i = scn_GroupMenu(scn_scene, scn_grp)) > 0) ? (scn_grp = i); ) : (
+                            // (by the count shown, around)
+                            i = (mouse_cap & 8) ? scn_grp - scn_show : scn_grp + scn_show;
+                            scn_grp = (i > 17 - scn_show) ? 1 : (i < 1) ? 17 - scn_show : i;
+                        );
+                    ) :
+                    (c === 2) ? (
+                        (zz & ui_jpad_ev_rmc) ? (
+                            sprintf(#scn_mnu, "#Groups shown|%s1 group|%s2 groups|%s4 groups", (scn_show === 1) ? "!" : "",
+                                (scn_show === 2) ? "!" : "", (scn_show === 4) ? "!" : "");
+                            gfx_x = mouse_x; gfx_y = mouse_y;
+                            i = gfx_showmenu(#scn_mnu); prv_MenuEnd(i > 0);
+                            (i >= 2) ? (scn_show = (i === 2) ? 1 : (i === 3) ? 2 : 4);
+                        ) : (
+                            scn_show = (mouse_cap & 8) ? ((scn_show === 1) ? 4 : (scn_show === 2) ? 1 : 2) :
+                                ((scn_show === 1) ? 2 : (scn_show === 2) ? 4 : 1);
+                        );
+                        scn_grp = max(1, min(17 - scn_show, scn_grp));
+                    ) :
+                    (c === 3) ? scn_Action() :
+                    (c === 4) ? (
+                        (zz & ui_jpad_ev_rmc) ? (
+                            sprintf(#scn_mnu, "#Export (.mSL), with the configurations used|All the scenes|The scene %d", scn_scene);
+                            gfx_x = mouse_x; gfx_y = mouse_y;
+                            i = gfx_showmenu(#scn_mnu); prv_MenuEnd(i > 0);
+                            (i === 2) ? scn_Export(1, 16) : (i === 3) ? scn_Export(scn_scene, scn_scene);
+                        ) : scn_Export(1, 16);
+                    ) :
+                    (c === 5) ? (
+                        i = prv_Menu(prv_Files, 9, cconf - 1);
+                        (i >= 0) ? prv_Request(prv_rFile, 0, i + 1);
+                    ) :
+                    (c === 6) ? (
+                        p = slprjcur;
+                        (zz & ui_jpad_ev_rmc) ? (
+                            strcpy(#scn_mnu, "#The projector at this scene and group");
+                            i = 0; loop(projucnt, sprintf(#scn_w, "|%sP%d", (i + 1 === slprjcur) ? "!" : "", i + 1); strcat(#scn_mnu, #scn_w); i += 1;);
+                            gfx_x = mouse_x; gfx_y = mouse_y;
+                            i = gfx_showmenu(#scn_mnu); prv_MenuEnd(i > 0);
+                            p = (i >= 2) ? i - 1 : 0;
+                        );
+                        (p > 0) ? scn_GoTo(p, scn_Idx(scn_scene, scn_grp, 1));
+                    );
+                );
+            ui_pop();
+
+            // the grid : the items of the groups shown (2 lines of 8 per group) ; the projectors at each place
+            memset(scn_mk, 0, 64); memset(scn_mp, 0, 64);
+            p = 1;
+            loop(projucnt,
+                (prv_Get(p, prx_svscene, sldconfscn) === scn_scene) ? (
+                    g = prv_Get(p, prx_svgroup, sldconfgrp) - scn_grp;
+                    i = prv_Get(p, prx_savitem, sldconfitm) - 1;
+                    ((g >= 0) && (g < scn_show) && (i >= 0) && (i < 16)) ? (
+                        e = g * 16 + i; (scn_mk[e] === 0) ? (scn_mp[e] = p); scn_mk[e] += 1;
+                    );
+                );
+                p += 1;
+            );
+            ui_split_top(h2);
+                ui_pad(1,2,2,2);
+                mSL_setStrArray(pad_SCG_Labs, pad_SCG_Siz);
+                i = 0;
+                loop(64,
+                    (i < 16 * scn_show) ? (
+                        k = scn_Idx(scn_scene, scn_grp + floor(i / 16), i % 16 + 1);
+                        n = groupdefs[k]; r = scn_Real(n);
+                        sprintf(#scn_t, scn_mk[i] ? ((scn_mk[i] > 1) ? sprintf(#scn_w, "  P%d+", scn_mp[i]) : sprintf(#scn_w, "  P%d", scn_mp[i])) : "");
+                        !scn_Ok(k) ? (
+                            sprintf(pad_SCG_Labs[i], "(default %d)", n); cs = ui_jpad_rl_info; pad_SCG_Colrs[i] = Col_InfoA;
+                        ) : (n <= 0) ? (
+                            strcpy(pad_SCG_Labs[i], "-"); cs = ui_jpad_rl_empty; pad_SCG_Colrs[i] = Col_Inactive;
+                        ) : (r === 0) ? (
+                            sprintf(pad_SCG_Labs[i], "%d ?%s", n, #scn_t); cs = ui_jpad_rl_alert; pad_SCG_Colrs[i] = Col_P6;
+                        ) : (
+                            // (a virtual configuration : "n~", the configuration n + 1 shown)
+                            // (a virtual configuration : "n~ n+1-n+p", the defined ones it takes at random)
+                            (r !== n) ? (
+                                (scn_vp > 1) ? sprintf(pad_SCG_Labs[i], "%d~ %d-%d%s", n, r, r + scn_vp - 1, #scn_t) :
+                                    sprintf(pad_SCG_Labs[i], "%d~ %d%s", n, r, #scn_t);
+                            ) :
+                            (strlen(cf_Name(r, #scn_nm)) > 0) ? sprintf(pad_SCG_Labs[i], "%d %s%s", n, #scn_nm, #scn_t) : (
+                                cg_Counts(r); sprintf(pad_SCG_Labs[i], "%d  %d>%d%s", n, cg_ns, cg_nd, #scn_t);
+                            );
+                            // (the groups shown alternate : the second, the fourth, the color 1 of the identity series ; a
+                            // virtual configuration : the color 2)
+                            cs = ui_jpad_rl_object + ((r !== n) ? 3 * ui_jpad_rl_ident :
+                                ((scn_show > 1) && (floor(i / 16) & 1)) ? ui_jpad_rl_ident : 0);
+                            pad_SCG_Colrs[i] = scn_mk[i] ? Color_Limegreen : (r !== n) ? Color_Cornflower_Blue : Col_P1;
+                        );
+                        ui_jpad_role(pad_SCG, i, cs);
+                        ui_jpad_mark(pad_SCG, i, scn_mk[i] > 0, 0);
+                        ui_jpad_lock(pad_SCG, i, scn_dOn && (k === scn_dK)); // (the item carried : hatched)
+                    ) : (
+                        strcpy(pad_SCG_Labs[i], ""); pad_SCG_Colrs[i] = Col_Inactive;
+                        ui_jpad_role(pad_SCG, i, ui_jpad_rl_empty); ui_jpad_mark(pad_SCG, i, 0, 0); ui_jpad_lock(pad_SCG, i, 0);
+                    );
+                    i += 1;
+                );
+                zz = control_jpad(pad_SCG, nl, -1, 1);
+                e = ui_jpad_cell_at(); // (the item under the mouse, for the text and Backspace)
+                hk = ((e >= 0) && (e < 16 * scn_show)) ? scn_Idx(scn_scene, scn_grp + floor(e / 16), e % 16 + 1) : -1;
+                ((hk >= 0) && GM_key_take(8)) ? (scn_Set(hk, 0); ui_GFXdoNow |= 4;); // (Backspace : the item under the mouse emptied)
+                // (step 3) a configuration carried from the module "Configurations" (cg_carry) : over a cell, the tip ; released
+                // there, put in it (the item there replaced)
+                ((cg_carry > 0) && (hk >= 0)) ? (
+                    (mouse_cap & 1) ? (
+                        sprintf(#uix_jtip_s, "Configuration %d to scene %d, group %d, item %d%s", cg_carry, floor(hk / 256) + 1,
+                            floor(hk / 16) % 16 + 1, hk % 16 + 1, !scn_Ok(hk) ? " : not here (the default configuration)" :
+                            (groupdefs[hk] !== 0) ? sprintf(#scn_w, " (replaces %d)", groupdefs[hk]) : "");
+                        uix_jtip = 1; scn_tipSet = 1; ui_GFXdoNow |= 4;
+                    ) : (
+                        scn_Ok(hk) ? (
+                            scn_Set(hk, cg_carry); scn_cell = hk;
+                            sprintf(#scn_w, "Scenes : the configuration %d put at scene %d, group %d, item %d", cg_carry,
+                                floor(hk / 256) + 1, floor(hk / 16) % 16 + 1, hk % 16 + 1);
+                            mSL_log(SysLogBox, #scn_w);
+                        );
+                        cg_carry = 0; ui_GFXdoNow |= 4;
+                    );
+                );
+                // (step 2) the drag : pressed on an item (not empty, not the default one, without Cmd) ; the mouse on another cell
+                // while the button is held : carried (shown by the tip) ; released on a cell : dropped there (below)
+                (ui_mouse_down(1) && (hk >= 0) && scn_Ok(hk) && (groupdefs[hk] !== 0) && !(mouse_cap & 4)) ? (scn_dK = hk; scn_dOn = 0;);
+                ((scn_dK >= 0) && (mouse_cap & 1) && (hk >= 0) && (hk !== scn_dK)) ? (scn_dOn = 1);
+                (scn_dOn && (scn_dK >= 0) && (mouse_cap & 1)) ? (
+                    n = groupdefs[scn_dK];
+                    (hk < 0) ? sprintf(#uix_jtip_s, "%d : released here, nothing", n) :
+                    !scn_Ok(hk) ? sprintf(#uix_jtip_s, "%d : not here (the default configuration)", n) :
+                    sprintf(#uix_jtip_s, "%d %s to scene %d, group %d, item %d", n,
+                        (mouse_cap & 16) ? "copied (Alt)" : (groupdefs[hk] !== 0) ? sprintf(#scn_w, "exchanged with %d,", groupdefs[hk]) : "moved",
+                        floor(hk / 256) + 1, floor(hk / 16) % 16 + 1, hk % 16 + 1);
+                    uix_jtip = 1;
+                    ui_GFXdoNow |= 4;
+                );
+                (zz > 0) ? (
+                    ui_GFXdoNow |= 4;
+                    c = pad_SCG[ui_jpad_last] - 1;
+                    ((c >= 0) && (c < 16 * scn_show)) ? (
+                        k = scn_Idx(scn_scene, scn_grp + floor(c / 16), c % 16 + 1);
+                        scn_cell = k;
+                        (zz & ui_jpad_ev_rmc) ? scn_Menu(k) : ((zz & ui_jpad_ev_lmc) && scn_dOn && (scn_dK >= 0)) ? (
+                            scn_Drop(scn_dK, k, mouse_cap & 16) // (step 2 : a drag released on this cell)
+                        ) : (zz & ui_jpad_ev_lmc) ? (
+                            (mouse_cap & 4) ? scn_GoTo(slprjcur, k) : (
+                                // the next configuration defined (Shift : the previous one) ; empty : the first (the last)
+                                n = groupdefs[k];
+                                i = prv_ConfNext(((n > 0) && (n < conflsize - 1)) ? n : 0, (mouse_cap & 8) ? -1 : 1);
+                                ((i > 0) && (conflist[i] > 0)) ? scn_Set(k, i);
+                            );
+                        );
+                    );
+                );
+                !(mouse_cap & 1) ? (scn_dK = -1; scn_dOn = 0;); // (the button released : no more drag)
+            ui_pop();
+
+            // the text : the item under the mouse, or the last one clicked
+            ui_split_top(h3);
+                ui_pad(4,2,4,2);
+                ui_pcolor(ui_jcolor_text);
+                ui_align(0, 0);
+                pk = (hk >= 0) ? hk : scn_cell;
+                (pk >= 0) ? scn_Text(pk) : (
+                    strcpy(#scn_txt, "Left clic : the next configuration (Shift : the previous one) ; right clic : the menu of the item");
+                    strcpy(#scn_t2, "Cmd + clic : loaded into the current projector ; drag : moved (Alt : copied) ; Backspace : emptied");
+                );
+                ui_split_top(ui_texth()); ui_text(#scn_txt); ui_pop();
+                ui_split_top(ui_texth()); ui_text(#scn_t2); ui_pop();
+            ui_pop();
+
+        ui_pop();
+    );
+);

@@ -113,6 +113,7 @@ function ed_Tb_Bool(key) local(w)
 function d3_IsKeyword(w)
 (
     (w === kxw_conf) || (w === kxw_diff) || (w === kxw_group) || (w === kxw_scene) || (w === kxw_end) ||
+    (w === kxw_redefine) || // (2026-12-15)
     (w === kxw_vol) || (w === kxw_vadj) || (w === kxw_morpht) || (w === kxw_opmod) || (w === kxw_rdelay) ||
     (w === kxw_clear) || (w === kxw_pad) || (w === kxw_defaultconf) || (w === kxw_remove) || (w === kxw_prop) ||
     (w === kxw_pload) || (w === kxw_actions) || (w === kxw_hppos) || (w === kxw_source) || (w === kxw_trajectory) ||
@@ -1555,7 +1556,8 @@ local(t, err, sp)
 // as in CMGS-Erreurs.tsv ; 0269, 0297, 0298 : the former 69 ; 0299 : the former 99)
 function d3_StErrMsg(c)
 (
-    (c === 0202) ? "this configuration number is already used" :
+    (c === 0202) ? "this configuration is already defined, and different (see redefine)" :
+    (c === 0264) ? "Cancel, Warn, Keep or Replace is expected (after a kind, or alone)" :
     (c === 0203) ? "conf : a configuration number is expected" :
     (c === 0204) ? "a channel number is expected" :
     (c === 0206) ? "a \">\" is expected" :
@@ -1574,7 +1576,8 @@ function d3_StErrMsg(c)
     (c === 0219) ? "opmod : an incorrect mode" :
     (c === 0220) ? "rdelay : an incorrect random delay" :
     (c === 0222) ? "scene : a scene number is expected" :
-    (c === 0223) ? "prop : this preset number is already used" :
+    (c === 0223) ? "prop : this preset is already defined, and different (see redefine)" :
+    (c === 0265) ? "this element is already defined, and different (see redefine)" :
     (c === 0224) ? "prop : a preset number is expected" :
     (c === 0225) ? "prop n : a \"(\" is expected" :
     (c === 0226) ? "prop n ( ... ) : an unknown keyword" :
@@ -1631,6 +1634,388 @@ function d3_StErrMsg(c)
     "see ? n in the mSL Console";
 );
 
+/*
+    (2026-12-15) Moved here from Espaces-Configurations (they are used by d3_Settings, below) : the records of the
+    configuration saved with the project (cg_Rec, cg_WriteAll : the project, or the snapshot taken before a load that
+    defines configurations) and their restoration (cg_Restore : the opening of a project, or a load cancelled by
+    "redefine Cancel"). The areas (cg_stg, cg_rh, cg_tmp, cg_pf ...) are allocated in Espaces-Configurations.
+*/
+// A record : kind, index, size, then the words ; (2026-12-15) cg_snapOn : into cg_stg (the snapshot before a load, see
+// d3_Settings ; too large : cg_snapOn = 2, no snapshot), else into the project (@serialize)
+function cg_Rec(kind, idx, buf, sz)
+(
+    cg_snapOn ? (
+        (cg_stgN + 3 + max(0, sz) <= CG_STGMAX) ? (
+            cg_stg[cg_stgN] = kind; cg_stg[cg_stgN + 1] = idx; cg_stg[cg_stgN + 2] = max(0, sz);
+            (sz > 0) ? memcpy(cg_stg + cg_stgN + 3, buf, sz);
+            cg_stgN += 3 + max(0, sz);
+        ) : (cg_snapOn = 2;);
+    ) : (
+        cg_rh[0] = kind; cg_rh[1] = idx; cg_rh[2] = sz;
+        save_mem(0, cg_rh, 3);
+        (sz > 0) ? save_mem(0, buf, sz);
+    );
+);
+// The whole configuration as records (cg_Rec) : the project (cg_Serialize), or the snapshot before a load
+function cg_WriteAll()
+local(i, b, n, k, p, pp)
+(
+    i = 1; loop(conflsize - 2, ((b = conflist[i]) > 0) ? cg_Rec(1, i, b, b[-1]); i += 1;);
+    i = 1; loop(conflsize - 2, ((b = cf_wts[i]) > 0) ? cg_Rec(10, i, b, cf_WSize(b)); i += 1;); // (2026-11-20)
+    i = 0; loop(proprescnt, ((b = proprerefs[i]) > 0) ? cg_Rec(2, i, b, b[-1]); i += 1;);
+    i = 0; loop(actlsize, ((b = actlist[i]) > 0) ? cg_Rec(3, i, b, b[-1]); i += 1;);
+    (HP_Positions > 0) ? cg_Rec(4, 0, HP_Positions, HP_Positions[-1]);
+    cg_Rec(9, 0, hp_Geo, 8 + 129); // (the frame, the size, the activations of the speakers)
+    i = 1;
+    loop(SP_NSRC - 1,
+        (sp_srcN[i] > 0) ? (
+            cg_tmp[0] = sp_srcN[i];
+            memcpy(cg_tmp + 1, sp_srcP + i * SP_MAXP * 3, 3 * sp_srcN[i]);
+            cg_Rec(5, i, cg_tmp, 1 + 3 * sp_srcN[i]);
+        );
+        i += 1;
+    );
+    cg_Rec(11, 0, sp_srcSpk, SP_NSRC); // (2026-12-01 : the sources that are images of the speakers)
+    // (2026-12-01) the named layouts of the speakers : name, frame / size / activations, count, positions ; the one in use
+    i = 0;
+    loop(HPL_N,
+        hpl_def[i] ? (
+            memcpy(cg_tmp, hpl_nm + i * HPL_NL, HPL_NL);
+            memcpy(cg_tmp + HPL_NL, hpl_geo + i * HPL_GW, HPL_GW);
+            cg_tmp[HPL_NL + HPL_GW] = hpl_cnt[i];
+            memcpy(cg_tmp + HPL_NL + HPL_GW + 1, hpl_pos + i * HPL_PW, hpl_cnt[i]);
+            cg_Rec(12, i, cg_tmp, HPL_NL + HPL_GW + 1 + hpl_cnt[i]);
+        );
+        i += 1;
+    );
+    cg_tmp[0] = hpl_cur; cg_Rec(13, 0, cg_tmp, 1);
+    cg_Rec(6, 0, groupdefs, groupdefsize);
+    cg_tmp[0] = defaultconf; cg_tmp[1] = cg_bgSet; cg_tmp[2] = cg_bg1; cg_tmp[3] = cg_bg2;
+    cg_Rec(7, 0, cg_tmp, 4);
+    p = 0;
+    loop(projucnt,
+        pp = projectors + p * projsize;
+        k = 0; loop(CG_NPF, cg_pv[k] = pp[cg_pf[k]]; k += 1;);
+        cg_Rec(8, p, cg_pv, CG_NPF);
+        p += 1;
+    );
+    cg_Rec(0, 0, 0, 0);
+);
+// The configuration of the project built again from cg_stg (@gfx : the blocks are allocated as by the configuration)
+function cg_Restore()
+local(pos, kd, idx, n, body, b, pp, j, v, nc, np, ns)
+(
+    cg_stgReady = 0;
+    clearArea(); // (the configurations, the presets, the groups, the sources)
+    mSL_mfree_all(actlist, actlsize);
+    hp_GeoReset(); // (the geometry of the speakers : that of the project, record 9, else none)
+    nc = np = ns = 0;
+    pos = 0;
+    while (pos < cg_stgN) (
+        kd = cg_stg[pos]; idx = cg_stg[pos + 1]; n = cg_stg[pos + 2]; body = cg_stg + pos + 3;
+        ((kd === 1) && (idx >= 1) && (idx < conflsize - 1) && (n > 0)) ? (
+            b = mSL_Dyn_Alloc(n, 'conf', 0);
+            (b > 0) ? (memcpy(b, body, n); conflist[idx] = b; nc += 1;);
+        ) :
+        ((kd === 10) && (idx >= 1) && (idx < conflsize - 1) && (n >= 4)) ? (
+            // (2026-11-20) the weights and the name of the configuration idx (see cf_W)
+            b = mSL_Dyn_Alloc(n, 'cfwt', 0);
+            (b > 0) ? (memcpy(b, body, n); b[0] = idx; cf_wts[idx] = b;);
+        ) :
+        ((kd === 2) && (idx >= 0) && (idx < proprescnt) && (n > 0)) ? (
+            b = mSL_Dyn_Alloc(n, 'prop', 0);
+            (b > 0) ? (memcpy(b, body, n); proprerefs[idx] = b; np += 1;);
+        ) :
+        ((kd === 3) && (idx >= 0) && (idx < actlsize) && (n > 0)) ? (
+            b = mSL_Dyn_Alloc(n, 'actn', 0);
+            (b > 0) ? (memcpy(b, body, n); actlist[idx] = b;);
+        ) :
+        ((kd === 4) && (n > 0)) ? (
+            b = mSL_Dyn_Alloc(n, 'hpps', mSL_StM_FlClear);
+            (b > 0) ? (
+                memcpy(b, body, n);
+                HP_Positions = b;
+                (mm_usr_prot_hpps > 0) ? mm_usr_prot[mm_usr_prot_hpps] = b;
+            );
+        ) :
+        ((kd === 5) && (idx >= 1) && (idx < SP_NSRC) && (n >= 4)) ? (
+            memset(sp_srcP + idx * SP_MAXP * 3, 0, SP_MAXP * 3);
+            memcpy(sp_srcP + idx * SP_MAXP * 3, body + 1, min(n - 1, SP_MAXP * 3));
+            sp_srcN[idx] = min(SP_MAXP, body[0]);
+            ns += 1;
+        ) :
+        ((kd === 12) && (idx >= 0) && (idx < HPL_N) && (n >= HPL_NL + HPL_GW + 1)) ? (
+            // (2026-12-01) a named layout of the speakers
+            hpl_def[idx] = 1;
+            memcpy(hpl_nm + idx * HPL_NL, body, HPL_NL);
+            memcpy(hpl_geo + idx * HPL_GW, body + HPL_NL, HPL_GW);
+            hpl_cnt[idx] = max(0, min(HPL_PW, min(n - HPL_NL - HPL_GW - 1, body[HPL_NL + HPL_GW])));
+            memset(hpl_pos + idx * HPL_PW, 0, HPL_PW);
+            memcpy(hpl_pos + idx * HPL_PW, body + HPL_NL + HPL_GW + 1, hpl_cnt[idx]);
+        ) :
+        ((kd === 13) && (n >= 1)) ? (
+            hpl_cur = ((body[0] >= 0) && (body[0] < HPL_N)) ? body[0] : -1; // (its layout : already in records 4 and 9)
+        ) :
+        (kd === 11) ? (
+            memcpy(sp_srcSpk, body, min(n, SP_NSRC)); // (2026-12-01 : their points, record 5, are already those of the speakers)
+        ) :
+        (kd === 6) ? (
+            memcpy(groupdefs, body, min(n, groupdefsize));
+        ) :
+        ((kd === 9) && (n >= 8)) ? (
+            memcpy(hp_Geo, body, min(n, 8 + 129));
+            hp_Seq += 1;
+        ) :
+        ((kd === 7) && (n >= 4)) ? (
+            defaultconf = body[0];
+            (cg_bgSet = body[1]) ? (cg_bg1 = body[2]; cg_bg2 = body[3]; colorlimits(cg_bg1, cg_bg2););
+        ) :
+        ((kd === 8) && (idx >= 0) && (idx < projucnt) && (n >= CG_NPF)) ? (
+            pp = projectors + idx * projsize;
+            j = 3; loop(CG_NPF - 3, ((v = body[j]) !== Undef) ? (pp[cg_pf[j]] = v); j += 1;);
+            ((v = body[2]) !== Undef) ? (pp[prx_blurval] = -1; changblur(pp, v, 0););
+            ((v = body[0]) !== Undef) ? updpstatus(pp, v, 0);
+            ((v = body[1]) !== Undef) ? updtopmod(pp, v, 0);
+            // its configuration : that of its scene / group / item, chosen again by @block (prx_sgi)
+            ((pp[prx_svscene] >= 1) && (pp[prx_svscene] <= 16) && (pp[prx_svgroup] >= 1) && (pp[prx_svgroup] <= 16) &&
+                (pp[prx_savitem] >= 1) && (pp[prx_savitem] <= 16)) ? (
+                pp[prx_sgi] = (pp[prx_svscene] - 1) * 256 + (pp[prx_svgroup] - 1) * 16 + (pp[prx_savitem] - 1);
+            );
+        );
+        pos += 3 + n;
+    );
+    groupdefs[groupdefsize - 1] = conflsize - 1; // (the default entry, as loadConfFile)
+    sp_defSeq += 1;
+    cg_rsDone = 1; // (@block : the projectors choose their configurations again)
+    // (2026-12-15) cg_rsWhy 1 : a load cancelled (redefine Cancel, see d3_Settings), the snapshot taken before it
+    sprintf(#cg_w, cg_rsWhy ? "Configurations : the load cancelled, the configuration as before : %d configurations, %d presets, %d sources%s" :
+        "Configurations : restored from the project : %d configurations, %d presets, %d sources%s", nc, np, ns,
+        cg_lost ? sprintf(#cg_t2, " (%d records too large, lost : ERR 2460)", cg_lost) : "");
+    mSL_log(SysLogBox, #cg_w);
+);
+
+// (2026-12-15) A load that defines elements kept in the snapshot (cg_WriteAll) : the words of tbl contain conf, diff, prop,
+// source, hppos, group or actions (the snapshot taken before it, see d3_Settings and "redefine")
+function d3_HasDefs(tbl, itc)
+local(k, r, w)
+(
+    r = 0; k = 0;
+    while (!r && (k < itc)) (
+        (mSL_value_type(tbl[k]) === 'idnt') ? (
+            w = mSL_v_val;
+            ((w === kxw_conf) || (w === kxw_diff) || (w === kxw_prop) || (w === kxw_source) || (w === kxw_hppos) ||
+                (w === kxw_group) || (w === kxw_actions)) ? (r = 1);
+        );
+        k += 1;
+    );
+    r;
+);
+// the n words at a and b are the same
+function d3_SameW(a, b, n)
+local(k, r)
+(
+    r = 1; k = 0;
+    while (r && (k < n)) ( (a[k] !== b[k]) ? (r = 0); k += 1; );
+    r;
+);
+// "prefix" then the n characters (as numbers, 0 : the end) at q, then "\"", into #d3_rdw
+function d3_WName(prefix, q, n)
+local(k, c)
+(
+    strcpy(#d3_rdw, prefix); strcat(#d3_rdw, " \"");
+    k = 0;
+    while ((k < n) && ((c = q[k]) > 0)) ( strcpy(#d3_rdc, " "); str_setchar(#d3_rdc, 0, c, 'cu'); strcat(#d3_rdw, #d3_rdc); k += 1; );
+    strcat(#d3_rdw, "\"");
+);
+
+/*
+    (2026-12-15) "redefine [kind] Cancel | Warn | Keep | Replace" : an element defined again by a load, and different (the
+    same definition is never a conflict) : kinds 0 conf, 1 prop, 2 source, 3 trajectory, 4 hppos (a named layout), 5 group,
+    6 actions (a command), 7 Curve, 8 Meta, 9 UserModule (d3_rdf : the rule of each kind ; at the start of each load Cancel
+    for conf and prop, Replace for the others, as before ; "redefine Rule" alone : all the kinds). Cancel : the error (0202
+    conf, 0223 prop, 0265 the others), the load cancelled (the snapshot restored at the end of d3_Settings) ; Warn : the
+    error in the log and in the module "Global", the former one kept, the load goes on ; Keep : the former one kept ;
+    Replace : the new one. d3_Rdf : what (#d3_rdw : "conf 12", "source 3" ...) is different : returns 1 (the new one
+    replaces the former) or 0 (the former kept ; Cancel : d3_rdErr, the error)
+*/
+function d3_Rdf(kind, what)
+local(r, c)
+(
+    r = d3_rdf[kind];
+    c = (kind === 0) ? 0202 : (kind === 1) ? 0223 : 0265;
+    (r === 3) ? (
+        d3_rdx[kind] ? ( sprintf(#d3_rdm, "Espaces settings : %s replaced (redefine Replace)", what); mSL_log(SysLogBox, #d3_rdm); );
+        1;
+    ) :
+    (r === 2) ? (
+        0; // (Keep : the former one, silently)
+    ) :
+    (r === 1) ? (
+        sprintf(#d3_rdm, "ERR: %04d    Espaces settings : %s : already defined, and different : the former one kept (redefine Warn)", c, what);
+        mSL_log(SysLogBox, #d3_rdm);
+        sprintf(#d3_rdn, "%s : redefine Warn, the former one kept", what); mSL_ErrNote(c, #d3_rdn);
+        lErr = c; // (the indicator of the module "Global")
+        0;
+    ) : (
+        sprintf(#d3_rdm, "ERR: %04d    Espaces settings : %s : already defined, and different : the load is cancelled%s (redefine Cancel ; see redefine Warn, Keep, Replace)",
+            c, what, d3_snap ? ", the configurations as before" : " (no snapshot : what was read before stays)");
+        mSL_log(SysLogBox, #d3_rdm);
+        sprintf(#d3_rdn, "%s : redefine Cancel", what); mSL_ErrNote(c, #d3_rdn);
+        d3_errLogged = 1;
+        d3_rdErr = c;
+        0;
+    );
+);
+// (2026-12-15) The configuration n read again (its block in tmpwork[0 ... len - 1], the gains normalized ; its words as
+// written in d3_rdbuf when hasw, with its volume vol and its name #cf_pnm) while it was already defined (d3_cfold, its
+// block) : the same gains and the same name, nothing to do ; otherwise the rule of "redefine" (Replace : the projectors
+// that use the former one keep their matrix until their next change, as after a deletion) ; returns 0 or 0202
+function d3_ConfPut(n, len, vol, hasw)
+local(b, same, px, p, pp)
+(
+    b = d3_cfold;
+    same = (b[-1] >= len) && d3_SameW(b, tmpwork, len); // (the block may be larger : the words up to the end mark)
+    (same && hasw) ? (
+        cf_Name(n, #d3_onm);
+        (strncmp(#d3_onm, #cf_pnm, CF_NMLEN) !== 0) ? (same = 0);
+    );
+    sprintf(#d3_rdw, "conf %d", n);
+    (!same && d3_Rdf(0, #d3_rdw)) ? (
+        px = mSL_Dyn_Alloc(len, 'conf', 0);
+        (px > 0) ? (
+            memcpy(px, tmpwork, len);
+            conflist[n] = px;
+            hasw ? cf_NewW(n, vol, #cf_pnm, d3_rdbuf + 1, d3_rdlen - 1) : cf_FreeW(n);
+            p = 0;
+            loop(akousmax,
+                pp = projectors + p * projsize;
+                (pp[prx_ptrconf] === b) ? (pp[prx_ptrconf] = -3); // (its matrix stays until the next change)
+                p += 1;
+            );
+            hypchange = 1;
+        );
+    );
+    d3_rdErr;
+);
+// (2026-12-15) The end of a group (p : its 16 items, the former ones in d3_gold) : a group that was not empty, and is
+// different : the rule of "redefine" (the former one back unless Replace) ; returns 0 or 0265
+function d3_GrpEnd(p, s, g)
+local(e, k)
+(
+    e = 0; k = 0; loop(16, (d3_gold[k] > 0) ? (e = 1); k += 1;);
+    (d3_gIn && e && !d3_SameW(p, d3_gold, 16)) ? (
+        sprintf(#d3_rdw, "scene %d group %d", s, g);
+        !d3_Rdf(5, #d3_rdw) ? memcpy(p, d3_gold, 16);
+    );
+    d3_gIn = 0;
+    d3_rdErr;
+);
+// (2026-12-15) The trajectory c defined before is different from the one read (sp_trTmp : n coordinates, closed cl, its
+// name nm : a string, -1 none)
+function d3_TrjDiff(c, n, cl, nm)
+local(d, k, pt, sz)
+(
+    d = (sp_trN[c] * 3 !== n) || (sp_trC[c] !== cl);
+    !d ? (d = !d3_SameW(sp_trP + c * SP_MAXTRJ * 3, sp_trTmp, n));
+    pt = sp_trNm + c * SP_NMLEN;
+    sz = (nm >= 0) ? min(SP_NMLEN - 1, strlen(nm)) : 0;
+    k = 0; while (!d && (k < sz)) ( (pt[k] !== str_getchar(nm, k, 'cu')) ? (d = 1); k += 1; );
+    (!d && (pt[sz] !== 0)) ? (d = 1);
+    d;
+);
+// (2026-12-15) The end of hppos (hpl_End) ; a named layout that existed before (d3_hpEx) and is now different : the rule of
+// "redefine" (the former one back unless Replace : its slot, and the layout in use when it is this one)
+function d3_HplEnd(tw, ne)
+local(t, err, d, sp, cur, i)
+(
+    t = hpl_tgt; cur = (t >= 0) && (t === hpl_cur);
+    (d3_hpEx && (t >= 0)) ? (
+        d3_hpS[0] = hpl_cnt[t];
+        memcpy(d3_hpS + 1, hpl_pos + t * HPL_PW, HPL_PW); memcpy(d3_hpS + 1 + HPL_PW, hpl_geo + t * HPL_GW, HPL_GW);
+        sp = HP_Positions; memcpy(d3_hpG, hp_Geo, 8); memcpy(d3_hpG + 8, hp_Act, 129);
+    );
+    err = hpl_End(tw, ne);
+    (!err && d3_hpEx && (t >= 0)) ? (
+        d = (hpl_cnt[t] !== d3_hpS[0]) || !d3_SameW(hpl_pos + t * HPL_PW, d3_hpS + 1, HPL_PW) ||
+            !d3_SameW(hpl_geo + t * HPL_GW, d3_hpS + 1 + HPL_PW, HPL_GW);
+        d ? (
+            hpl_Name(t, #d3_hpn); sprintf(#d3_rdw, "hppos \"%s\"", #d3_hpn);
+            !d3_Rdf(4, #d3_rdw) ? (
+                hpl_cnt[t] = d3_hpS[0];
+                memcpy(hpl_pos + t * HPL_PW, d3_hpS + 1, HPL_PW); memcpy(hpl_geo + t * HPL_GW, d3_hpS + 1 + HPL_PW, HPL_GW);
+                cur ? (
+                    HP_Positions = sp;
+                    (mm_usr_prot_hpps > 0) ? mm_usr_prot[mm_usr_prot_hpps] = sp;
+                    memcpy(hp_Geo, d3_hpG, 8); memcpy(hp_Act, d3_hpG + 8, 129);
+                    hp_Seq += 1; sp_defSeq += 1;
+                    sp_SrcSpkAll();
+                );
+                err = d3_rdErr;
+            );
+        );
+    );
+    d3_hpEx = 0;
+    err;
+);
+// (2026-12-15) At the end of the analysis, without error : the curves, the metas and the user modules staged, each one
+// compared with the one of the same number or name (a different one : the rule of "redefine" ; the former kept : the
+// staged one forgotten) ; returns 0 or 0265
+function d3_EndChecks()
+local(k, f, s, b, d, n, i, q, m, j, hd, p, op, sz, src, ob)
+(
+    // the curves
+    k = 0;
+    while ((k < CRV_MX) && !d3_rdErr) (
+        ((f = crv_tsM[k]) & 32) ? (
+            s = crv_tsB + k * CRV_BS; b = crv_B(k);
+            (b[crv_fU] > 0) ? (
+                d = ((f & 1) && (b[crv_fT] !== s[crv_fT])) || ((f & 2) && ((b[crv_fF] & CRV_PER) !== (s[crv_fF] & CRV_PER))) ||
+                    ((f & 16) && (b[crv_fSus] !== s[crv_fSus])) || ((f & 4) && (strcmp(crv_nm[k], crv_tsNm[k]) !== 0));
+                (!d && (f & 8)) ? (
+                    n = s[crv_fN];
+                    d = (b[crv_fN] !== n) || (b[crv_fF] & CRV_SAMPLED) || !d3_SameW(b + crv_fP, s + crv_fP, 3 * n - 1);
+                );
+                d ? ( sprintf(#d3_rdw, "Curve %d", k + 1); !d3_Rdf(7, #d3_rdw) ? (crv_tsM[k] = 0); );
+            );
+        );
+        k += 1;
+    );
+    // the metas (the one of the same name : compared with the definition read last, ma_src)
+    i = 0;
+    while ((i < MTA_Q) && !d3_rdErr) (
+        mta_use[i] ? (
+            q = mta_tw + i * MTA_S;
+            m = -1; j = 0;
+            while ((m < 0) && (j < MA_N)) ( hd = ma_lib + j * MA_S; (hd[0] && d3_SameW(hd + 32, q + 8, 32)) ? (m = j); j += 1; );
+            ((m >= 0) && !d3_SameW(ma_src + m * MTA_S, q, MTA_S)) ? (
+                d3_WName("Meta", q + 8, 32);
+                !d3_Rdf(8, #d3_rdw) ? (mta_use[i] = 0); // (forgotten by mta_Stage)
+            );
+        );
+        i += 1;
+    );
+    // the user modules read by this load (umd_wn0 ... umd_wn : op, size, the block ; op 0 : ignored by umd_Frame)
+    p = umd_wn0;
+    while ((p < umd_wn) && !d3_rdErr) (
+        op = umd_wk[p]; sz = umd_wk[p + 1]; src = umd_wk + p + 2;
+        ((op === 1) && (umd_list > 0)) ? (
+            ob = 0; j = 1;
+            while (!ob && (j <= UMD_IDMX)) (
+                b = umd_list[j];
+                ((b > 0) && (b[5] === src[5]) && d3_SameW(b + b[4], src + src[4], src[5])) ? (ob = b);
+                j += 1;
+            );
+            ob ? (
+                // (word 1 : its id ; word 12 : the state of its button On/Off)
+                d = (ob[0] !== src[0]) || (ob[2] !== src[2]);
+                k = 2; while (!d && (k < sz)) ( ((k !== 12) && (ob[k] !== src[k])) ? (d = 1); k += 1; );
+                d ? ( d3_WName("UserModule", src + src[4], src[5]); !d3_Rdf(9, #d3_rdw) ? (umd_wk[p] = 0); );
+            );
+        );
+        p += 2 + sz;
+    );
+    d3_rdErr;
+);
 // The analysis of "settings" and "D3_config" : the words tbl[0 ... itc-1] (a data block, or the arguments) ; returns 0,
 // or the first error
 function d3_Settings(tbl, itc)
@@ -1650,6 +2035,16 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
     crv_mslTgt = ms_mslTgt = -1;
     memset(mst_twOn, 0, MS_NE); // (2026-11-30 : the Sound Brushes too)
     xErr = 0;
+    // (2026-12-15) "redefine" : the rules at the start of each load ; a load that defines configurations (presets, sources ...) :
+    // the snapshot of the configuration before it (cg_WriteAll into cg_stg ; not while a project being opened is restored from cg_stg), so
+    // that Cancel restores it (cg_Restore, at the end)
+    memset(d3_rdf, 3, 10); d3_rdf[0] = d3_rdf[1] = 0; memset(d3_rdx, 0, 10); d3_rdErr = 0;
+    d3_cfold = 0; d3_snap = 0; d3_pold = 0; d3_gIn = 0; d3_hpEx = 0;
+    ((cg_stgReady === 0) && d3_HasDefs(tbl, itc)) ? (
+        cg_stgN = 0; cg_snapOn = 1;
+        cg_WriteAll();
+        d3_snap = (cg_snapOn === 1); cg_snapOn = 0;
+    );
 
     (itc > 0) ? (
         state = 1;
@@ -1770,6 +2165,27 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
                     ((curcod === kxw_conf) || (curcod === kxw_diff)) ? (
                         state = 2; un = 0;
                     ) :
+                    (curcod === kxw_redefine) ? (
+                        // (2026-12-15) "redefine [kind] Cancel | Warn | Keep | Replace" : the rule for an element already
+                        // defined (and different), up to the end of the load or the next "redefine" of its kind (none : all)
+                        un = 0;
+                        i = -1;
+                        ((ptr < itc) && (mSL_value_type(tbl[ptr]) === 'idnt')) ? (
+                            c = mSL_v_val;
+                            i = ((c === kxw_conf) || (c === kxw_diff)) ? 0 : (c === kxw_prop) ? 1 : (c === kxw_source) ? 2 :
+                                (c === kxw_trajectory) ? 3 : (c === kxw_hppos) ? 4 : (c === kxw_group) ? 5 : (c === kxw_actions) ? 6 :
+                                (c === crv_kCurve) ? 7 : (c === mta_kMeta) ? 8 : (c === umd_kUM) ? 9 : -1;
+                            (i >= 0) ? (ptr += 1);
+                        );
+                        ((ptr < itc) && (mSL_value_type(tbl[ptr]) === 'idnt') && (((c = mSL_v_val) === kxw_Cancel) ||
+                            (c === kxw_Warn) || (c === kxw_Keep) || (c === kxw_Replace))) ? (
+                            ptr += 1;
+                            c = (c === kxw_Cancel) ? 0 : (c === kxw_Warn) ? 1 : (c === kxw_Keep) ? 2 : 3;
+                            (i >= 0) ? ( d3_rdf[i] = c; d3_rdx[i] = 1; ) : ( memset(d3_rdf, c, 10); memset(d3_rdx, 1, 10); );
+                        ) : (
+                            xErr = 0264; // redefine : Cancel, Warn, Keep or Replace expected
+                        );
+                    ) :
                     (curcod === kxw_group) ? (
                         state = 11; un = 0;
                     ) :
@@ -1818,7 +2234,7 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
                     ) :
                     (curcod === kxw_hppos) ? (
                         c = 0; px = tmpwork;
-                        hpl_tgt = -1; hpl_umode = 0; hpl_used = 0; // (2026-12-01 : no name yet, no "use")
+                        hpl_tgt = -1; hpl_umode = 0; hpl_used = 0; d3_hpEx = 0; // (2026-12-01 : no name yet, no "use")
                         memset(hp_GeoT, 0, 8); // (the frame and the size given by this hppos : none yet)
                         state = 54; un = 0;
                     ) :
@@ -1863,16 +2279,14 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
                 // expect a configuration number in [1 ... conflsize]
                 ((un === 'intg') && (curcod > 0) && (curcod < conflsize)) ? (
                     //This is a conf. number
-                    (conflist[curcod] === 0) ? (
-                        // The configuration number is not used. Save a pointer to it
-                        ptaddr = conflist + curcod;
-                        ptconfs = tmpwork;
-                        ptconfs[0] = cfnumb = curcod; ptconfs += 1;
-                        // pcnf = ptconfs + memarea;
-                        state = 3; un = 0;
-                    ) : (
-                        xErr = 0202; // the conf. number is already used
-                    );
+                    // (2026-12-15) a number already defined : read as well, then compared at its end (d3_ConfPut :
+                    // the same, nothing ; else the rule of "redefine")
+                    d3_cfold = conflist[curcod];
+                    ptaddr = conflist + curcod;
+                    ptconfs = tmpwork;
+                    ptconfs[0] = cfnumb = curcod; ptconfs += 1;
+                    // pcnf = ptconfs + memarea;
+                    state = 3; un = 0;
                 ) : (
                     // syntax error
                     xErr = 0203;
@@ -1943,12 +2357,18 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
                         // close the configuration (its gains as they are : no normalization, see state 10)
                         ptconfs[0] = -2; ptconfs += 1;
                         ptconfs[0] = endmark; ptconfs += 1;
-                        px = mSL_Dyn_Alloc(ptconfs - tmpwork, 'conf', 0);
-                        (px != 0) ? (
-                            ptaddr[0] = px;
-                            memcpy(px, tmpwork, ptconfs - tmpwork);
+                        d3_cfold ? (
+                            // (2026-12-15) a number already defined : compared (d3_ConfPut, without weights)
+                            xErr = d3_ConfPut(cfnumb, ptconfs - tmpwork, 1, 0);
+                            d3_cfold = 0;
+                        ) : (
+                            px = mSL_Dyn_Alloc(ptconfs - tmpwork, 'conf', 0);
+                            (px != 0) ? (
+                                ptaddr[0] = px;
+                                memcpy(px, tmpwork, ptconfs - tmpwork);
+                            );
+                            cf_FreeW(cfnumb); // (2026-11-20 : no weights as written ; found again from its gains, cf_WGains)
                         );
-                        cf_FreeW(cfnumb); // (2026-11-20 : no weights as written ; found again from its gains, cf_WGains)
                         state = 1;
                     ) : (
                         xErr = 0259; // invert : a configuration defined before (not this one) is expected
@@ -2144,7 +2564,12 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
                 ptend = ptconfs; // point to conf end
                 // (2026-11-20) its weights as written, its name, its volume : the library of the configurations (cf_W ;
                 // before the normalization below)
-                cf_NewW(cfnumb, cglvol, #cf_pnm, tmpwork + 1, ptend - tmpwork - 1);
+                // (2026-12-15) a number already defined : its words kept (d3_rdbuf) until it is compared (d3_ConfPut)
+                d3_cfold ? (
+                    d3_rdlen = ptend - tmpwork; memcpy(d3_rdbuf, tmpwork, d3_rdlen);
+                ) : (
+                    cf_NewW(cfnumb, cglvol, #cf_pnm, tmpwork + 1, ptend - tmpwork - 1);
+                );
                 pt = tmpwork + 1; // point to conf. start, after the conf. number
                 // set end conf marker
                 ptconfs[0] = -2; ptconfs += 1;
@@ -2167,11 +2592,16 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
                 ptconfs[0] = endmark; ptconfs += 1;
                 // ask for memory
                 // px = memalloc(ptconfs - tmpwork, ptaddr);
-                px = mSL_Dyn_Alloc(ptconfs - tmpwork, 'conf', 0);
-                (px != 0) ? (
-                    ptaddr[0] = px;
-                    // copy the entry in the area
-                    memcpy(px, tmpwork, ptconfs - tmpwork);
+                d3_cfold ? (
+                    xErr = d3_ConfPut(cfnumb, ptconfs - tmpwork, cglvol, 1);
+                    d3_cfold = 0;
+                ) : (
+                    px = mSL_Dyn_Alloc(ptconfs - tmpwork, 'conf', 0);
+                    (px != 0) ? (
+                        ptaddr[0] = px;
+                        // copy the entry in the area
+                        memcpy(px, tmpwork, ptconfs - tmpwork);
+                    );
                 );
                 state = rstate; // return state
                 //===10===//
@@ -2187,6 +2617,9 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
                     sldconfgrpD = sldconfgrp - 1;
                     lErd = curcod;
                     ptgrp = (curgrp = curcod-1) * 16; grpcnt = 0;
+                    // (2026-12-15) its 16 items emptied first : "a group not complete is completed by 0" (the manual)
+                    memcpy(d3_gold, currgrpv + ptgrp, 16); d3_gIn = 1; // (compared at its end : d3_GrpEnd, "redefine")
+                    memset(currgrpv + ptgrp, 0, 16);
                     state = 12; un = 0;
                     slsignal = 1;
                 ) : (
@@ -2201,6 +2634,11 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
                 //===12===//
                 ((un === 'char') && (curcod === ':')) ? (
                     un = 0; // Optionnal ":"
+                ) :
+                ((un === 'intg') && (curcod === 0)) ? (
+                    // (2026-12-15) 0 : an empty item
+                    currgrpv[ptgrp] = 0; ptgrp += 1; grpcnt += 1;
+                    state = 13; un = 0;
                 ) :
                 ((un === 'intg') && (curcod > 0) && (curcod < conflsize)) ? (
                     // We expect a conf. number
@@ -2217,7 +2655,8 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
                         lEre = curcod;
                     );
                 ) : (
-                    // We don't know what it is ; cycle
+                    // We don't know what it is ; cycle (2026-12-15 : the end of the group, compared, d3_GrpEnd)
+                    xErr = d3_GrpEnd(currgrpv + curgrp * 16, floor((currgrpv - firstgroup) / groupsize) + 1, curgrp + 1);
                     state = 1;
                 );
                 //===12===//
@@ -2228,6 +2667,16 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
 
                 //===13===//
                 // We expect a conf. number
+                ((un === 'intg') && (curcod === 0)) ? (
+                    // (2026-12-15) 0 : an empty item
+                    (grpcnt < 16) ? (
+                        currgrpv[ptgrp] = 0; ptgrp += 1; grpcnt += 1;
+                        un = 0;
+                    ) : (
+                        xErr = 0215; // too many confs
+                        lEre = curcod;
+                    );
+                ) :
                 ((un === 'intg') && (curcod > 0) && (curcod < conflsize)) ? (
                     c = conflist[curcod];
                     ((c === 0) && (curcod < conflsize -1)) ? (
@@ -2247,7 +2696,8 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
                     lEre = curcod;
                     );
                 ) : (
-                    // We don't know what it is ; cycle
+                    // We don't know what it is ; cycle (2026-12-15 : the end of the group, compared, d3_GrpEnd)
+                    xErr = d3_GrpEnd(currgrpv + curgrp * 16, floor((currgrpv - firstgroup) / groupsize) + 1, curgrp + 1);
                     state = 1;
                 );
                 //===13===//
@@ -2551,11 +3001,18 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
                         sp_skN += 1; un = 0;
                     ) :
                     ((un === 'char') && (curcod === ';') && (sp_skN !== 1) && (sp_skF <= sp_skL)) ? (
-                        sp_srcSpk[c] = sp_skF + 256 * sp_skL;
-                        sp_SrcSpk(c);
-                        sprintf(#hp_w, "source %d : the image of the speakers %d ... %d, %d points", c, sp_skF, sp_skL, sp_srcN[c]);
-                        mSL_log(SysLogBox, #hp_w);
-                        sp_defSeq += 1;
+                        // (2026-12-15) defined before, and different : the rule of "redefine"
+                        ip = 1;
+                        (((sp_srcN[c] > 0) || sp_srcSpk[c]) && (sp_srcSpk[c] !== sp_skF + 256 * sp_skL)) ? (
+                            sprintf(#d3_rdw, "source %d", c); ip = d3_Rdf(2, #d3_rdw); xErr = d3_rdErr;
+                        );
+                        ip ? (
+                            sp_srcSpk[c] = sp_skF + 256 * sp_skL;
+                            sp_SrcSpk(c);
+                            sprintf(#hp_w, "source %d : the image of the speakers %d ... %d, %d points", c, sp_skF, sp_skL, sp_srcN[c]);
+                            mSL_log(SysLogBox, #hp_w);
+                            sp_defSeq += 1;
+                        );
                         sp_skM = 0; un = 0; state = 1;
                     ) : (
                         xErr = 2499; // source n : speakers [first last] ; first <= last, in [1, 128]
@@ -2565,17 +3022,25 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
                     un = 0; state = 23;
                 ) :
                 ((un === 'char') && (curcod === ';')) ? (
-                    sp_srcN[c] = 0;
-                    memset(sp_srcP + c * SP_MAXP * 3, 0, SP_MAXP * 3);
+                    // (2026-12-15) its points first in d3_spT ; defined before, and different : the rule of "redefine"
+                    memset(d3_spT, 0, SP_MAXP * 3);
                     pt = tmpwork;
                     while (pt < px) (
-                        ip = c * SP_MAXP * 3 + (pt[0] - 1) * 3;
-                        sp_srcP[ip] = pt[1]; sp_srcP[ip + 1] = pt[2]; sp_srcP[ip + 2] = pt[3];
+                        ip = (pt[0] - 1) * 3;
+                        d3_spT[ip] = pt[1]; d3_spT[ip + 1] = pt[2]; d3_spT[ip + 2] = pt[3];
                         pt += 4;
                     );
-                    sp_srcN[c] = sz;
-                    sp_srcSpk[c] = 0; // (2026-12-01 : no more an image of the speakers)
-                    sp_defSeq += 1; // (@gfx publishes the layouts again : sp_Gfx)
+                    ip = 1;
+                    (((sp_srcN[c] > 0) || sp_srcSpk[c]) &&
+                        !((sp_srcN[c] === sz) && !sp_srcSpk[c] && d3_SameW(sp_srcP + c * SP_MAXP * 3, d3_spT, SP_MAXP * 3))) ? (
+                        sprintf(#d3_rdw, "source %d", c); ip = d3_Rdf(2, #d3_rdw); xErr = d3_rdErr;
+                    );
+                    ip ? (
+                        memcpy(sp_srcP + c * SP_MAXP * 3, d3_spT, SP_MAXP * 3);
+                        sp_srcN[c] = sz;
+                        sp_srcSpk[c] = 0; // (2026-12-01 : no more an image of the speakers)
+                        sp_defSeq += 1; // (@gfx publishes the layouts again : sp_Gfx)
+                    );
                     un = 0; state = 1;
                 ) : (
                     xErr = 2496; // source : "," or ";" expected after a point
@@ -2590,18 +3055,15 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
                 // "Projector preset" found - Expect a number
                 ((un === 'intg') && (curcod >= 0) && (curcod < proprescnt)) ? (
                     // A preset number
-                    (proprerefs[curcod] === 0) ? (
-                        // The preset number is not yet used. Save a pointer to it
-                        ptaddr = proprerefs + curcod;
-                        tmpwork[0] = curcod; // preset number
-                        ptconfs = tmpwork+1;
-                        // create an "undefined" status
-                        memset(ptconfs, Undef, projsize);
-                        ptpro = ptconfs;
-                        state = 32; un = 0;
-                    ) : (
-                        xErr = 0223; // the preset. number is already used
-                    );
+                    // (2026-12-15) a number already used : read as well, compared at its end ("redefine")
+                    d3_pold = proprerefs[curcod];
+                    ptaddr = proprerefs + curcod;
+                    tmpwork[0] = curcod; // preset number
+                    ptconfs = tmpwork+1;
+                    // create an "undefined" status
+                    memset(ptconfs, Undef, projsize);
+                    ptpro = ptconfs;
+                    state = 32; un = 0;
                 ) : (
                     // syntax error
                     xErr = 0224;
@@ -2717,13 +3179,26 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
                 i = projsize;
                 while (tmpwork[i] === Undef) (i -= 1;);
                 tmpwork[i+1] = endmark; i+= 2; // needed size
-                px = mSL_Dyn_Alloc(i, 'prop', 0);
-                // we can save the entry
-                (px != 0) ? (
-                    ptaddr[0] = px;
-                    // copy the entry in the area
-                    memcpy(px, tmpwork, i);
+                // (2026-12-15) a number already used, and different : the rule of "redefine" (Replace : the former freed)
+                c = 1;
+                d3_pold ? (
+                    ((d3_pold[-1] >= i) && d3_SameW(d3_pold, tmpwork, i)) ? (c = 0) : (
+                        sprintf(#d3_rdw, "prop %d", tmpwork[0]);
+                        c = d3_Rdf(1, #d3_rdw);
+                        xErr = d3_rdErr;
+                    );
                 );
+                c ? (
+                    px = mSL_Dyn_Alloc(i, 'prop', 0);
+                    // we can save the entry
+                    (px != 0) ? (
+                        ptaddr[0] = px;
+                        // copy the entry in the area
+                        memcpy(px, tmpwork, i);
+                        d3_pold ? mSL_Dyn_Free(d3_pold);
+                    );
+                );
+                d3_pold = 0;
                 state = 1;
                 //===34===//
 
@@ -3039,7 +3514,14 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
                 ptconfs[0] = -1; // stop marker
                 px[0] = ptconfs - px ;
                 sz = ptconfs - tmpwork +1;
-                px = mSL_Dyn_Alloc(sz, 'actn', 0);
+                // (2026-12-15) a command defined before, and different : the rule of "redefine"
+                ip = 1;
+                (((pt = ptaddr[0]) > 0) && !((pt[-1] >= sz) && d3_SameW(pt, tmpwork, sz))) ? (
+                    sprintf(#d3_rdw, "actions %d, command %d", li, c + 1);
+                    ip = d3_Rdf(6, #d3_rdw);
+                    xErr = d3_rdErr;
+                );
+                px = ip ? mSL_Dyn_Alloc(sz, 'actn', 0) : 0;
                 (px != 0) ? (
                     ptaddr[0] = px;
                     // copy the entry in the area
@@ -3133,7 +3615,9 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
                     );
                 ) :
                 ((un === 'strg') && (px === tmpwork) && (hpl_tgt < 0)) ? (
-                    ((hlk = hpl_Find(curcod)) < 0) ? (hlk = hpl_New(curcod));
+                    // (2026-12-15) d3_hpEx : it existed (compared at its end, "redefine")
+                    d3_hpEx = ((hlk = hpl_Find(curcod)) >= 0);
+                    !d3_hpEx ? (hlk = hpl_New(curcod));
                     (hlk < 0) ? (
                         xErr = 2469; // hppos : too many named layouts
                     ) : (
@@ -3154,12 +3638,12 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
                     un = 0; ip = 0; state = 67;
                 ) :
                 ((un === 'char') && (curcod === ';')) ? (
-                    xErr = hpl_End(tmpwork, (px - tmpwork) / 6);
+                    xErr = d3_HplEnd(tmpwork, (px - tmpwork) / 6);
                     un = 0; state = 1;
                 ) :
                 ((un === 'feof') || ((un === 'idnt') && (d3_IsKeyword(curcod) || (curcod === ed_tkEdit)))) ? (
                     // the end of the words, or the next keyword (read again by the state 1)
-                    xErr = hpl_End(tmpwork, (px - tmpwork) / 6);
+                    xErr = d3_HplEnd(tmpwork, (px - tmpwork) / 6);
                     state = 1;
                 ) : (
                     // syntax error
@@ -3253,14 +3737,14 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
                 ) :
                 ((un === 'char') && (curcod === ';')) ? (
                     px += 6;
-                    xErr = hpl_End(tmpwork, (px - tmpwork) / 6);
+                    xErr = d3_HplEnd(tmpwork, (px - tmpwork) / 6);
                     un = 0;
                     state = 1;
                 ) :
                 ((un === 'feof') || ((un === 'idnt') && (d3_IsKeyword(curcod) || (curcod === ed_tkEdit)))) ? (
                     // the end of the words, or the next keyword (read again by the state 1)
                     px += 6;
-                    xErr = hpl_End(tmpwork, (px - tmpwork) / 6);
+                    xErr = d3_HplEnd(tmpwork, (px - tmpwork) / 6);
                     state = 1;
                 ) : (
                     // syntax error
@@ -3361,14 +3845,21 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
                     un = 0; state = 64;
                 ) :
                 ((un === 'char') && (curcod === ';')) ? (
-                    memcpy(sp_trP + c * SP_MAXTRJ * 3, sp_trTmp, ip);
-                    sp_trN[c] = floor(ip / 3); sp_trC[c] = i;
-                    // its name (characters as numbers, see sp_NmSet)
-                    pt = sp_trNm + c * SP_NMLEN;
-                    sz = (px >= 0) ? min(SP_NMLEN - 1, strlen(px)) : 0;
-                    sum = 0; loop(sz, pt[sum] = str_getchar(px, sum, 'cu'); sum += 1;);
-                    pt[sz] = 0;
-                    sp_libSeq += 1; // (the paths built again : sp_Gfx)
+                    // (2026-12-15) defined before, and different : the rule of "redefine"
+                    sum = 1;
+                    ((sp_trN[c] > 0) && d3_TrjDiff(c, ip, i, px)) ? (
+                        sprintf(#d3_rdw, "trajectory %d", c + 1); sum = d3_Rdf(3, #d3_rdw); xErr = d3_rdErr;
+                    );
+                    sum ? (
+                        memcpy(sp_trP + c * SP_MAXTRJ * 3, sp_trTmp, ip);
+                        sp_trN[c] = floor(ip / 3); sp_trC[c] = i;
+                        // its name (characters as numbers, see sp_NmSet)
+                        pt = sp_trNm + c * SP_NMLEN;
+                        sz = (px >= 0) ? min(SP_NMLEN - 1, strlen(px)) : 0;
+                        sum = 0; loop(sz, pt[sum] = str_getchar(px, sum, 'cu'); sum += 1;);
+                        pt[sz] = 0;
+                        sp_libSeq += 1; // (the paths built again : sp_Gfx)
+                    );
                     un = 0; state = 1;
                 ) : (
                     xErr = 2473; // trajectory : "," or ";" expected after a point
@@ -3477,6 +3968,11 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
 
 
     );
+    // (2026-12-15) "redefine Cancel" (an element already defined, and different) : the configuration as it was before
+    // the load (the snapshot ; cg_Restore, as at the opening of a project : the projectors choose their configurations again)
+    (xErr === 0) ? (xErr = d3_EndChecks()); // (the curves, the metas, the user modules : "redefine")
+    (d3_rdErr && d3_snap) ? ( cg_rsWhy = 1; cg_Restore(); cg_rsWhy = 0; );
+    d3_snap = 0; d3_cfold = 0; d3_pold = 0; d3_gIn = 0; d3_hpEx = 0;
     // the blocks Edit read without error (and the configuration too) : staged for the editors ; (2026-11-24) the curves set,
     // the MetaSurfaces staged (ms_Frame) ; an error : nothing of them
     ((xErr === 0) && (ed_tberr === 0) && (crv_tbError === 0)) ? (
