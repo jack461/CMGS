@@ -18,7 +18,13 @@ def doexport2(*args):
                 if "com.sun.star.text.Bibliography" not in x.getSupportedServiceNames():
                     x.update()
         if c.get("fodt"): doc.storeToURL(uno.systemPathToFileUrl(c["fodt"]), (pv("FilterName", "OpenDocument Text Flat XML"),))
-        if c.get("pdf"): doc.storeToURL(uno.systemPathToFileUrl(c["pdf"]), (pv("FilterName", "writer_pdf_Export"),))
+        if c.get("pdf"):
+            # (2026-12-15) the author's PDF settings of LibreOffice (registrymodifications.xcu), given explicitly : a
+            # headless export with a temporary profile used the defaults (JPEG images, other sizes)
+            fd = tuple(pv(k, v) for k, v in (("IsSkipEmptyPages", False), ("Quality", 95), ("SelectPdfVersion", 17),
+                                              ("UseLosslessCompression", True)))
+            uno.invoke(doc, "storeToURL", (uno.systemPathToFileUrl(c["pdf"]), (pv("FilterName", "writer_pdf_Export"),
+                pv("FilterData", uno.Any("[]com.sun.star.beans.PropertyValue", fd)))))
         doc.close(True)
         log("OK")
     except Exception:

@@ -7,7 +7,7 @@ lang: fr-FR
 
 ## Lire un message d'erreur
 
-Les plug-ins de CMGS vérifient autant que possible les données et les opérations qu'on leur confie. Lorsqu'un
+Les plugins de CMGS vérifient autant que possible les données et les opérations qu'on leur confie. Lorsqu'un
 problème est détecté, ils le signalent par un **code d'erreur**, un nombre de quatre chiffres, accompagné le plus
 souvent d'un message, dans le journal (module *System Log*), sous la forme :
 
@@ -20,8 +20,8 @@ module *Play Control* du Game Master).
 
 Chaque code est **unique** dans l'ensemble des sources de CMGS : on peut le chercher tel quel dans ce chapitre, et le
 développeur peut le retrouver dans le code. Les codes sont classés ici par ordre numérique ; la colonne « Application »
-indique le plug-in qui le produit (« tous » : les bibliothèques communes, en particulier le langage mSL, présentes dans
-tous les plug-ins).
+indique le plugin qui le produit (« tous » : les bibliothèques communes, en particulier le langage mSL, présentes dans
+tous les plugins).
 
 **Erreurs de scripts.** Une erreur de **compilation** est signalée avec le numéro de la ligne et la position dans la
 ligne où le compilateur s'est arrêté. Une erreur d'**exécution** arrête le processus qui l'a commise, et lui seul
@@ -231,6 +231,25 @@ plus utilisés : ils concernaient les anciens fichiers de configuration séparé
 | 0871 | Game Master, Interstys | Module défini par un script (`gui`) : description incorrecte. |
 | 0880 | Game Master, Interstys | Module défini par un script (`gui`) : description incorrecte. |
 | 0881 | Game Master, Interstys | Module défini par un script (`gui`) : description incorrecte. |
+| 0882 | Espaces | `settings(data( UserModule ... ))` : un nom est attendu après UserModule ("nom", non vide). |
+| 0883 | Espaces | `settings(data( UserModule ... ))` : une valeur hors de sa plage (columns 1 à 16, lines 1 à 16, bind : le numéro de l’objet, conf 1 à 4095), une clé qui ne s’applique pas à l’élément (cells, roles, lines : pad ; label, fmt, min, max, default : slider, dial, value ; conf, init : diffusion), une clé avant tout élément, ou un élément lié deux fois. |
+| 0884 | Espaces | `settings(data( UserModule ... ))` : un "texte" est attendu après la clé (un mot de plus de 8 caractères s’écrit entre guillemets). |
+| 0885 | Espaces | `settings(data( UserModule ... ))` : bind : un objet de l’application est attendu (Espaces : Projector n), puis un de ses réglages permis pour cet élément (status, mode : pad, value ; volume, morph, blur, delay : slider, dial, value ; config : value, diffusion ; une diffusion peut n’en nommer aucun). |
+| 0886 | Espaces | `settings(data( UserModule ... ))` : un module trop grand (64 éléments, 4096 caractères au plus), ou trop de modules dans les mêmes settings. |
+| 0887 | Espaces | `settings(data( UserModule ... ))` : un élément incomplet (un pad sans ses cases ; une diffusion sans bind). |
+| 0888 | Espaces | Module utilisateur : pas de mémoire pour lui, ou 255 modules utilisateurs déjà définis. |
+| 0889 | Espaces | `settings(data( UserModule ... ))` : le nom d’un élément a 8 caractères au plus, et n’est pas celui d’un autre élément du module. |
+| 0890 | Espaces | `settings(data( UserModule ... ))` : le texte d’une diffusion (`init`, ou la matrice identité) n’est pas une diffusion des entrées sur les sorties de la piste (« 1 > 1 ; 2 > 2, 3 0.5 »), ou aucun numéro de configuration n’est libre. |
+| 0891 | Espaces | `umod(...)` : une commande est attendue en premier argument (`` `set ``, `` `get ``, `` `apply ``, `` `on ``, `` `handler ``, `` `run ``, `` `power ``). |
+| 0892 | Espaces | `umod(..., module ...)` : aucun module utilisateur de ce nom ("nom"), de cet identifiant (1 à 255) ou de ce numéro (257 à 511). |
+| 0893 | Espaces | `` umod(`on ...) ``, `` umod(`handler ...) `` : une fonction (ou 0 pour la retirer) est attendue en dernier argument ; un geste s’écrit `` `left ``, `` `right ``, `` `Alt_left ``, `` `Shift_left ``, `` `Cmd_left ``, `` `Cmd_Shift_Alt_right `` ... ou `` `key `` (une ligne tapée). |
+| 0894 | Espaces | `umod(...)` : pas de mémoire pour les valeurs et les fonctions du module, ou plus de 32 fonctions `` `on `` dans un module. |
+| 0895 | Espaces | `umod(..., module, élément ...)` : le module n’a pas d’élément de ce nom (le nom donné à l’élément dans sa description, par exemple `` `diff ``). |
+| 0896 | Espaces | `` umod(`set, module, élément, valeur) `` : quatre arguments ; un nombre pour un pad, un slider, un dial, une valeur ; un séparateur n’a pas de valeur. |
+| 0897 | Espaces | `` umod(`apply, module, élément) `` : l’élément n’est pas une diffusion. |
+| 0898 | Espaces | Module utilisateur : une fonction donnée par `` umod(`on ...) `` ou `` umod(`handler ...) `` n’a pas pu être lancée (pas de processus libre, ou une erreur dans ses arguments) ; le System Log donne l’erreur. |
+| 0899 | Espaces | Module utilisateur : son script (`script "fichier"`) est introuvable ; cherché tel quel s’il contient un « / », sinon dans le dossier Data du projet, puis dans REAPER/Data/CMGS. |
+| 0900 | Espaces | `` umod(`power, module [, on]) `` : le module n’a pas de bouton On/Off (`power` dans sa description), ou on n’est pas un nombre (0 : Off). |
 
 ## Codes 1000 à 1999
 
@@ -285,9 +304,10 @@ plus utilisés : ils concernaient les anciens fichiers de configuration séparé
 | 1631 | tous | `poke` : arguments ou adresse incorrects. |
 | 1632 | tous | `settings` (ou `table`) appelé sans argument. |
 | 1633 | tous | `settings` : plus de 1024 arguments (utiliser un bloc `data`). |
-| 1640 | tous | `settings(data( GUI ... ))` : une clé est attendue (theme, shade, size, style, tabs, variant, fonts, palette, hue, chroma, light, danger, hover, disabled, fadetime, tabcount, adjust, ucolor, assign, ptext, bold, ftext, fbold, fwidth, gapx, gapy, corners, fade, extend, select, contrast, frame, radius, thick, color, opacity, defaults, default, restore) ; après default (le défaut de l'utilisateur), size et tabcount ne sont pas acceptés, ni restore (theme l'est depuis le 2026-11-28). |
+| 1634 | tous | Écriture `` t[`clé] = v `` dans une table associative : la clé n’y est pas (un bloc ne s’agrandit pas ; prévoir la paire à sa création). |
+| 1640 | tous | `settings(data( GUI ... ))` : une clé est attendue (theme, shade, size, style, tabs, variant, fonts, palette, hue, chroma, light, danger, hover, disabled, fadetime, title, tcolor, tstyle, tfont, fontlist, mframe, mradius, mthick, mcolor, mlight, tabcount, adjust, ucolor, assign, ptext, bold, ftext, fbold, fwidth, gapx, gapy, corners, fade, extend, select, contrast, frame, radius, thick, color, opacity, defaults, default, restore) ; après default (le défaut de l'utilisateur), size et tabcount ne sont pas acceptés, ni restore (theme l'est depuis le 2026-11-28). |
 | 1641 | tous | `settings(data( GUI ... ))` : une valeur hors de sa plage. |
-| 1642 | tous | `settings(data( GUI ... ))` : une valeur parmi celles de la clé est attendue (frame : None, Rect, Round ; color : Cell, Lighter, Darker, Grey ; extend, bold, fbold : Off, On ; style : Classic, Soft ; tabs : Style, Always, Hover ; variant : Std, Faded, Text, Outline ; palette : Theme, Mono, Analog, Complement, Spectrum, Muted, Pastel, Contrast ; danger : Red, Palette ; adjust : un rôle (Action, Choice, Navigation, Value, Object, State, Danger, Alert, Information, Empty, ou Identity suivi d'une lettre A ... P), une palette ou reset ; theme : 0 ... 11 ou un nom entre guillemets, "Light Blue" (ou "Default"), "Black", "Tron", "Light Cyan", "Orange", "Blue", "Dark Cyan", "Dark Green", "Dark Red", "Light Amber", "Neon Green", "Light Magenta"). |
+| 1642 | tous | `settings(data( GUI ... ))` : une valeur parmi celles de la clé est attendue (frame : None, Rect, Round ; color : Cell, Lighter, Darker, Grey ; extend, bold, fbold : Off, On ; tcolor : Border, Accent, Text ; tstyle : Std, Bold, Italic, BoldItalic ; tfont : Std, le numéro d'une police de la liste ou son nom entre guillemets (liste pleine : 16) ; fontlist : des noms de polices entre guillemets (16 au plus) ou Std ; mframe : Auto, None, Rect, Round ; mcolor : Border, Accent, Text, Grey ; style : Classic, Soft ; tabs : Style, Always, Hover ; variant : Std, Faded, Text, Outline ; palette : Theme, Mono, Analog, Complement, Spectrum, Muted, Pastel, Contrast ; danger : Red, Palette ; adjust : un rôle (Action, Choice, Navigation, Value, Object, State, Danger, Alert, Mute, Solo, Off, Information, Empty, ou Identity suivi d'une lettre A ... P), une palette ou reset ; theme : 0 ... 11 ou un nom entre guillemets, "Light Blue" (ou "Default"), "Black", "Tron", "Light Cyan", "Orange", "Blue", "Dark Cyan", "Dark Green", "Dark Red", "Light Amber", "Neon Green", "Light Magenta"). |
 | 1643 | tous | `settings(data( GUI tabcount n ))` : moins d'onglets refusé, pas assez d'onglets vides (seuls les onglets sans module ni affichage live sont supprimés : les derniers d'abord, puis ceux du milieu) ; rien n'est changé. |
 | 1644 | ScriptMaster, FilePlayer | `settings(data( Layout ... ))` : une clé est attendue (Clear, Tabs, Tab, Height, Current, Dump) ; après Tab n : name, panes, widths, live, pane1 ... pane4 ; live : On ou Off. |
 | 1645 | ScriptMaster, FilePlayer | `settings(data( Layout ... ))` : un nombre hors de sa plage (Tab, Tabs, Current : 1 ... 16 ; panes : 1 ... 4 ; widths : 1 ... 100000 ; Height : 0 ... 100000). |
@@ -401,22 +421,36 @@ plus utilisés : ils concernaient les anciens fichiers de configuration séparé
 | 2426 | Espaces | hppos : la position d'un haut-parleur sort du cadre (frame a b : [a, b] ; Metres : [0, X] × [0, Y] × [0, Z] ; sans frame : [−5, 5]) ; le log donne le haut-parleur. |
 | 2427 | Espaces | hppos : trop d'entrées. |
 | 2428 | Espaces | hppos : mémoire insuffisante pour les positions. |
+| 2429 | Espaces | Meta : un nom entre guillemets est attendu (Meta, param, output, preset). |
+| 2430 | Espaces | Meta : un mot ou une valeur n’est pas celui attendu (block, link, param, output, preset, End ; LFO, Random, Math ; « > » ; un nombre). |
+| 2431 | Espaces | Meta : trop de blocs (16), de lignes de paramètres (16), de sorties (8), d’entrées d’un bloc (4) ou de métas lus avant l’image suivante (4). |
+| 2432 | Espaces | Meta : ce n’est pas l’étiquette d’un bloc déclaré avant (block). |
+| 2433 | Espaces | Meta : ce n’est pas un réglage du bloc (link, param). |
+| 2434 | Espaces | Meta : aucun méta libre (16 au plus), ou pas assez de blocs libres dans la réserve (64). |
+| 2435 | Espaces | Meta, export : le script CMGS-auxiliary.eel ne tourne pas, est trop ancien ou est occupé, le texte est trop long, ou le fichier n’a pas pu être écrit. |
+| 2436 | Espaces | `settings(data( MetaSurface ... meta ... ))` : un numéro de méta (1 à 16) ou un « nom » est attendu. |
+| 2437 | Espaces | MetaSurface : aucun méta de ce nom (clé meta des settings) ; le bloc Meta « nom » … End doit être lu avant ou dans les mêmes settings. |
 | 2438 | Espaces | D3_config : l’argument n’est pas une liste de mots (data(…)). |
 | 2439 | Espaces | Couleur attendue, de 0 à 0xFFFFFF (bgcolor). |
 | 2440 | Espaces | Fichier de configuration non trouvé. |
 | 2441 | Espaces | `settings(data( MetaSurface n ... ))` : un numéro de MetaSurface (1 à 32) est attendu. |
 | 2443 | Espaces | `settings(data( MetaSurface ... ))` : une valeur hors de sa plage (réglages, zone, place, glide, cycle, depth). |
-| 2444 | Espaces | `settings(data( MetaSurface ... ))` : un mot de la liste de la clé est attendu (surface Rect, Disk ; rule Fixed, Distance ; brush Mouse, Path ; mode Once, Loop, Back, Reverse ; speed Path, Points ; chain AB, ABC, ABCD ; flip None, X, Y, XY ; dyn Linear, Quad, Cubic, Quartic, Quintic, Exp, Circle, Sine, Elastic, Bounce). |
+| 2444 | Espaces | `settings(data( MetaSurface ... ))` : un mot de la liste de la clé est attendu (surface Rect, Disk ; rule Fixed, Distance ; edge Fade, Full (ou un nombre de 0 à 1) ; brush Mouse, Path ; mode Once, Loop, Back, Reverse ; speed Path, Points ; chain AB, ABC, ABCD ; flip None, X, Y, XY ; dyn Linear, Quad, Cubic, Quartic, Quintic, Exp, Circle, Sine, Elastic, Bounce). |
 | 2445 | Espaces | `settings(data( MetaSurface ... name ... ))` : un « texte » est attendu. |
 | 2446 | Espaces | `settings(data( MetaSurface ... zone ... ))` : plus de 32 configurations. |
-| 2447 | Espaces | `settings(data( MetaSurface ... ))` : dyn, modrot, modspeed, modmix : Curve n (1 à 64) ou Curve "nom" (une courbe du projet, ou d’un bloc Curve placé avant) est attendu. |
-| 2448 | Espaces | `settings(data( MetaSurface ... A ... ))` : une trajectoire est attendue après A, B, C ou D (None, Circle, Square, Star, Spiral, Central, Edit A à D, T1 à T128). |
+| 2447 | Espaces | `settings(data( MetaSurface ... ))`, `settings(data( Space ... ))` : dyn, modrot, modspeed, modmix : Curve n (1 à 64) ou Curve "nom" (une courbe du projet, ou d’un bloc Curve placé avant) est attendu. |
+| 2448 | Espaces | `settings(data( MetaSurface ... A ... ))` : une trajectoire est attendue après A, B, C ou D (Space : A à H ; None, Circle, Square, Star, Spiral, Central, Edit A à D, T1 à T128). |
 | 2449 | Espaces | `settings(data( MetaSurface ... ))` : place ou flip sans A, B, C, D ou path avant. |
 | 2450 | Espaces | MetaSurface, export : aucune MetaSurface utilisée, le script CMGS-auxiliary.eel ne tourne pas, est trop ancien ou est occupé, ou le texte est trop long : rien n’est écrit. |
 | 2451 | Espaces | MetaSurface, export : le fichier n’a pas pu être écrit. |
 | 2452 | Espaces | `` trajectory(`xyz, t, a [, `closed]) `` ou `` trajectory(`xy, t, a [, `closed]) `` : les arguments ; t, un numéro de trajectoire (1 à 128) ou un nom (31 caractères au plus, sans guillemet) ; le quatrième, closed ou open. |
 | 2453 | Espaces | `trajectory(...)` : le troisième argument, un bloc (malloc, array, data), de 1 à 4096 points (3 nombres par point en mode xyz, 2 en mode xy), les coordonnées de −10 à 10. |
 | 2454 | Espaces | `trajectory(...)` : un nouveau nom, mais aucune trajectoire vide (128 trajectoires). |
+| 2455 | Espaces | `settings(data( SoundBrush n ... ))` : un numéro de Sound Brush (1 à 32) est attendu. |
+| 2456 | Espaces | `settings(data( SoundBrush ... ))` : une clé des MetaSurfaces qu’une Sound Brush n’a pas (zone, aspect, surface, band, stretch, rule, edge). |
+| 2457 | Espaces | `settings(data( SoundBrush ... inputs ... ))` ou `outputs` : une permutation est attendue, des numéros de 1 à 128 tous différents. |
+| 2458 | Espaces | Sound Brush, export : aucune Sound Brush utilisée, le script CMGS-auxiliary.eel ne tourne pas, est trop ancien ou est occupé, le texte est trop long, ou le fichier n’a pas pu être écrit : rien n’est écrit. |
+| 2459 | Espaces | Hppos use : cette disposition des haut-parleurs n’est pas définie (hppos "nom" … ; d’abord). |
 | 2460 | Espaces | Projet : des enregistrements de la configuration trop grands, perdus au chargement. |
 | 2461 | Espaces | Configurations, copie ou renumérotation : un numéro de source (1 à 255) ou de diffusion (1 à 4094) est attendu. |
 | 2462 | Espaces | Configurations : ce numéro est déjà utilisé : supprimer d’abord la source ou la diffusion. |
@@ -426,6 +460,7 @@ plus utilisés : ils concernaient les anciens fichiers de configuration séparé
 | 2466 | Espaces | Configurations : pas de mémoire pour la copie. |
 | 2467 | Espaces | Export (Configurations, Trajectories) : le script CMGS-auxiliary.eel ne tourne pas, est trop ancien (à relancer), ou est occupé : rien n’est écrit. |
 | 2468 | Espaces | Export (Configurations, Trajectories) : le texte est trop long : rien n’est écrit. |
+| 2469 | Espaces | Hppos : trop de dispositions nommées des haut-parleurs (8 au plus). |
 | 2470 | Espaces | Numéro de trajectoire attendu, de 1 à 128 (trajectory). |
 | 2471 | Espaces | « nom », closed, open ou « : » attendu (trajectory). |
 | 2472 | Espaces | Coordonnée attendue, de −10 à 10 (trajectory ; ou plus de 4096 points). |
@@ -453,7 +488,8 @@ plus utilisés : ils concernaient les anciens fichiers de configuration séparé
 | 2495 | Espaces | Coordonnée attendue, entre −1 et 1 (source). |
 | 2496 | Espaces | « , » ou « ; » attendu (source). |
 | 2497 | Espaces | Space (préset) : la source n’est pas déclarée. |
-| 2498 | Espaces | Space (préset) : un numéro de source est attendu. |
+| 2498 | Espaces | Space (préset) : un numéro de source (ou Mono) est attendu. |
+| 2499 | Espaces | Source n : speakers : deux numéros de haut-parleurs, de 1 à 128, le premier au plus égal au second, sont attendus (ou aucun : tous les haut-parleurs). |
 | 2501 | Espaces | Conf Editor : la configuration n’est pas définie (chargement, Add, Subtract). |
 | 2502 | Espaces | Conf Editor : un numéro de configuration entre 1 et 4094 est attendu (Save as, Rename). |
 | 2503 | Espaces | Conf Editor : (plus utilisé depuis le 2026-11-21 : une matrice vide est enregistrée comme une configuration sans source). |
@@ -461,6 +497,19 @@ plus utilisés : ils concernaient les anciens fichiers de configuration séparé
 | 2505 | Espaces | Conf Editor : le ring est plein (64 configurations) : en retirer une d’abord. |
 | 2506 | Espaces | Conf Editor : plus de numéro libre pour une nouvelle configuration. |
 | 2507 | Espaces | Conf Editor : un facteur entre 0.1 et 10 (ou entre -20 dB et +20 dB) est attendu (cellule 3, Other value). |
+| 2510 | Espaces | `settings(data( Reverb X ... ))` : une réverbération A, B, C, D (ou 1 à 4) est attendue après Reverb. |
+| 2511 | Espaces | `settings(data( Reverb ... ))` : une valeur hors de sa plage (les réglages, ceux des curseurs du module ; return, send, dry : des dB ou Off ; channels 1 à 128 ; nearest 1 à 8 ; depth −100 à 100). |
+| 2512 | Espaces | `settings(data( Reverb ... ))` : un mot de la liste de la clé est attendu (on On, Off ; preset Salle, Cathedrale, Boite, Gel, Respire, Nuage, Spirale ; matrix Householder, Hadamard, Ring, Mesh ; loop Decay, Freeze, Grow ; tailmode Normal, Gate, Swell ; delays Geometric, Linear, Harmonic, Equal, Random ; law Default, Add, Scale, Oct, dB ; uni On, Off). |
+| 2513 | Espaces | `settings(data( Reverb ... ))` : après mod, une entrée est attendue (Decay, Damping, Size ; Dry p, Send p) ; après send, dry, mod Dry, mod Send, un numéro de projecteur de 1 à 24. |
+| 2514 | Espaces | `settings(data( Reverb ... mod ... ))` : une source est attendue : B1 à B64 (ou 1 à 64), None ou Off. |
+| 2515 | Espaces | Reverb, export : le script CMGS-auxiliary.eel ne tourne pas, est trop ancien ou est occupé, le texte est trop long, ou le fichier n’a pas pu être écrit. |
+| 2520 | Espaces | `settings(data( Listener X ... ))` : un point d’écoute A, B, C, D (ou 1 à 4) est attendu après Listener. |
+| 2521 | Espaces | `settings(data( Listener ... ))` : une valeur hors de sa plage (channel 1 à 128 ou Auto ; level −60 à 24 dB ; at, room : des mètres, room 0,5 à 1000 ; yaw, roll −180 à 180 ; pitch −90 à 90 ; spacing 0 à 2 m ; angle 0 à 90 ; directivity 0 à 1 ; width 0 à 2 ; mindist 0,1 à 5 m ; outside 0, 1, 2 ou 4). |
+| 2522 | Espaces | `settings(data( Listener ... ))` : un mot de la liste de la clé est attendu (output Off, Stereo ; mode Replace, Add ; mute On, Off ; pair AB, XY, ORTF, NOS, Blumlein, MS, Mono ; delays Real, Aligned ; gain Distance, None ; outside Off, On). |
+| 2523 | Espaces | Listener, export : le script CMGS-auxiliary.eel ne tourne pas, est trop ancien ou est occupé, le texte est trop long, ou le fichier n’a pas pu être écrit. |
+| 2524 | Espaces | `settings(data( Space n ... ))` : un projecteur 1 à 16 est attendu après Space. |
+| 2525 | Espaces | `settings(data( Space ... ))` : une valeur hors de sa plage (at, place x y z −4 à 4 ; size, place size 0,05 à 10 ; les angles −360 à 360 ; reach 0 à 3 ; level −120 à 12 dB ; rolloff 1 à 24 ; mix, spread 0 à 1 ; radius 0,05 à 1,5 ; glide 1 à 300 s ; speed −240 à 240 ; roomsize 1 à 2 ; space 1 à 255, None ou Mono), ou place sans trajectoire (A à H) ni path avant lui. |
+| 2526 | Espaces | `settings(data( Space ... ))` : un mot de la liste de la clé est attendu (mode Trajectory, Direct, Move ; attached, anim, limit On, Off ; law Equal, Radius, DBAP ; chain AB, ABC ... ABCDEFGH, AA ; pace Path, Points ; dyn Linear, Quad, Cubic, Quartic, Quintic, Exp, Circle, Sine, Elastic, Bounce ; frame Absolute, Trajectory). |
 | 2601 | Interstys | Numéro de lecteur (Reader) invalide. |
 | 2602 | Interstys | Numéro d'enregistreur (Writer) invalide. |
 | 2603 | Interstys | Lecteur non défini, ou pas en mode délai. |
@@ -503,6 +552,7 @@ plus utilisés : ils concernaient les anciens fichiers de configuration séparé
 | 2741 | Interstys | Lien MIDI : options incompatibles (pickup, pas, courbe, vitesse) pour ce mode. |
 | 2742 | Interstys | Lien MIDI : « rate » n'est possible que pour un cc (bouton, fader), pas pour une note. |
 | 2743 | Interstys | Lien MIDI : une cible Bank (Prev, Next ou n) est dans toutes les banques : pas de « bank n ». |
+| 2744 | Interstys | Table : « mod ... perchannel » : seule l'entrée Desync d'un reader a cette option. |
 | 2750 | Interstys | Table : un nom de bloc est attendu (Line, Writer, Reader, Effect, Global, Control, Curve, Algorithm, Instance, Set, Dump, Check, Free, Display, Remove, Clear, Export, Tab…). |
 | 2751 | Interstys | Table : « Line », « Writer », « Reader » ou « Effect » attendu. |
 | 2752 | Interstys | Table : identificateur incorrect (un numéro ou un nom). |
@@ -520,7 +570,7 @@ plus utilisés : ils concernaient les anciens fichiers de configuration séparé
 | 2766 | Interstys | Table : mémoire insuffisante pour cet élément. |
 | 2767 | Interstys | Table : cette clé n'a pas de sens pour ce type d'effet. |
 | 2768 | Interstys | Table : la sortie de l'effet est aussi sa source. |
-| 2769 | Interstys | Table : fichier : le dossier du projet est inconnu (script auxiliaire). |
+| 2769 | Interstys | Table : fichier : le dossier du projet est inconnu (script auxiliaire, ou déposer le .RPP de la session sur l’application). |
 | 2770 | Interstys | Table : le fichier ne peut pas être ouvert. |
 | 2771 | Interstys | Fichier son : le fichier ne peut pas être ouvert. |
 | 2772 | Interstys | Fichier son : nombre de canaux (1 à 128) ou fréquence (2 400 à 384 000 Hz) hors limites. |

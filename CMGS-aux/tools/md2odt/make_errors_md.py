@@ -17,12 +17,29 @@ def cell(t):
     # a code span with a symbol inside, `op(`sym, ...)` (set(`pval, …), thread(`new, …), curve(`samples, …) ...) : a
     # double backquote around it (2026-11-25 : any operation)
     t = re.sub(r'`(\w+\(`[^)]*\))`', r'`` \1 ``', t)
-    # (2026-11-19) a lone backquote (2303 : "` suivi d'un caractère") would open a code span over the next rows ;
-    # (2026-11-22) only when the backquotes are odd in count : the closing one of `settings(data( GUI ... ))` is followed
-    # by a space too
-    if t.count('`') % 2 == 1:
-        t = re.sub(r'(?<![`\w])`(?=\s)', r'\\`', t, count=1)
-    return t.replace('|', '\\|')
+    # (2026-12-15) the other backquotes, from left to right : `` ... `` kept ; a backquote opens a code span only if the
+    # next one closes it (after a non-space, before a non-word character or the end : `umod(...)`, `power`) ; else
+    # an mSL symbol (`set, `on, `diff) shown as code, `` `set `` ; a lone backquote not before a word (2303 : "` suivi
+    # d'un caractère") escaped. (Before : an odd count of backquotes broke the table, 0891 0894.)
+    out, i, n = [], 0, len(t)
+    while i < n:
+        if t.startswith('``', i):
+            j = t.find('``', i + 2)
+            j = n if j < 0 else j + 2
+            out.append(t[i:j]); i = j
+        elif t[i] == '`':
+            j = t.find('`', i + 1)
+            if j > i + 1 and not t[j - 1].isspace() and (j + 1 == n or not (t[j + 1].isalnum() or t[j + 1] == '_')):
+                out.append(t[i:j + 1]); i = j + 1
+            else:
+                m = re.match(r'`\w+', t[i:])
+                if m:
+                    out.append('`` %s ``' % m.group(0)); i += len(m.group(0))
+                else:
+                    out.append('\\`'); i += 1
+        else:
+            out.append(t[i]); i += 1
+    return ''.join(out).replace('|', '\\|')
 
 secs = [(100, 999, 'Codes 0100 à 0999'), (1000, 1999, 'Codes 1000 à 1999'), (2000, 2999, 'Codes 2000 à 2999'),
         (3000, 4999, 'Codes 3000 à 4999'), (5000, 9999, 'Codes 6000 à 9999')]

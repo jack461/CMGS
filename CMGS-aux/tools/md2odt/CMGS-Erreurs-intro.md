@@ -7,7 +7,7 @@ lang: fr-FR
 
 ## Lire un message d'erreur
 
-Les plug-ins de CMGS vérifient autant que possible les données et les opérations qu'on leur confie. Lorsqu'un
+Les plugins de CMGS vérifient autant que possible les données et les opérations qu'on leur confie. Lorsqu'un
 problème est détecté, ils le signalent par un **code d'erreur**, un nombre de quatre chiffres, accompagné le plus
 souvent d'un message, dans le journal (module *System Log*), sous la forme :
 
@@ -20,13 +20,13 @@ module *Play Control* du Game Master).
 
 Chaque code est **unique** dans l'ensemble des sources de CMGS : on peut le chercher tel quel dans ce chapitre, et le
 développeur peut le retrouver dans le code. Les codes sont classés ici par ordre numérique ; la colonne « Application »
-indique le plug-in qui le produit (« tous » : les bibliothèques communes, en particulier le langage mSL, présentes dans
-tous les plug-ins).
+indique le plugin qui le produit (« tous » : les bibliothèques communes, en particulier le langage mSL, présentes dans
+tous les plugins).
 
 **Erreurs de scripts.** Une erreur de **compilation** est signalée avec le numéro de la ligne et la position dans la
 ligne où le compilateur s'est arrêté. Une erreur d'**exécution** arrête le processus qui l'a commise, et lui seul
 (sauf en mode de mise au point, après `` call(`errLock, 1); `` : voir le § 13.3). Un script peut signaler lui-même une
-erreur par la fonction `error(n)` : le code affiché est alors **10000 + n**. Dans la console mSL (§ 8.6), `? n`
+erreur par la fonction `error(n)` : le code affiché est alors **10000 + n**. Dans la console mSL (§ 8.6), `? n`
 donne l'explication de l'erreur n et le détail de sa dernière occurrence (l'identificateur en cause, le mot refusé…).
 
 **Erreurs internes.** Les erreurs marquées « erreur interne » ou « erreur système » ne devraient pas se produire :
