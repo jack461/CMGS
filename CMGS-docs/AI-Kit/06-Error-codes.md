@@ -65,6 +65,9 @@ settings blocks (hppos, Edit, MetaSurface, Sound Brush, Space, Listener ...).
 - **0505** (tous) Écran « Live » : rien à afficher (avertissement interne).
 - **0621** (Espaces, Game Master, Interstys, ScriptMaster) `set(`pval, …)` : ce paramètre appartient à une autre application (il n'est donc pas modifié).
 - **0710** (Espaces) Matrices : libération d’une matrice qui n’était pas utilisée : erreur interne.
+- **0872** (Espaces) `settings(data( UserModule ... menu ... ))` : menu Configurations est attendu, et le module a besoin d'une diffusion liée à un projecteur (`diffusion ... bind Projector n`).
+- **0873** (Espaces) Module utilisateur, Save as new configuration... : un numéro de 1 à 4094 non défini est attendu (Replace configuration remplace une configuration existante), ou un nom qui n'est pas celui d'une autre configuration.
+- **0874** (Espaces) Module utilisateur, menu Configurations : aucun numéro de configuration libre, ou pas de mémoire.
 - **0882** (Espaces) `settings(data( UserModule ... ))` : un nom est attendu après UserModule ("nom", non vide).
 - **0883** (Espaces) `settings(data( UserModule ... ))` : une valeur hors de sa plage (columns 1 à 16, lines 1 à 16, bind : le numéro de l’objet, conf 1 à 4095), une clé qui ne s’applique pas à l’élément (cells, roles, lines : pad ; label, fmt, min, max, default : slider, dial, value ; conf, init : diffusion), une clé avant tout élément, ou un élément lié deux fois.
 - **0884** (Espaces) `settings(data( UserModule ... ))` : un "texte" est attendu après la clé (un mot de plus de 8 caractères s’écrit entre guillemets).
@@ -74,7 +77,7 @@ settings blocks (hppos, Edit, MetaSurface, Sound Brush, Space, Listener ...).
 - **0888** (Espaces) Module utilisateur : pas de mémoire pour lui, ou 255 modules utilisateurs déjà définis.
 - **0889** (Espaces) `settings(data( UserModule ... ))` : le nom d’un élément a 8 caractères au plus, et n’est pas celui d’un autre élément du module.
 - **0890** (Espaces) `settings(data( UserModule ... ))` : le texte d’une diffusion (`init`, ou la matrice identité) n’est pas une diffusion des entrées sur les sorties de la piste (« 1 > 1 ; 2 > 2, 3 0.5 »), ou aucun numéro de configuration n’est libre.
-- **0891** (Espaces) `umod(...)` : une commande est attendue en premier argument (`set, `get, `apply, `on, `handler, `run, `power).
+- **0891** (Espaces) `umod(...)` : une commande est attendue en premier argument (`set, `get, `apply, `on, `handler, `run, `power, `show).
 - **0892** (Espaces) `umod(..., module ...)` : aucun module utilisateur de ce nom ("nom"), de cet identifiant (1 à 255) ou de ce numéro (257 à 511).
 - **0893** (Espaces) `umod(`on ...)`, `umod(`handler ...)` : une fonction (ou 0 pour la retirer) est attendue en dernier argument ; un geste s’écrit `left, `right, `Alt_left, `Shift_left, `Cmd_left, `Cmd_Shift_Alt_right ... ou `key (une ligne tapée).
 - **0894** (Espaces) `umod(...)` : pas de mémoire pour les valeurs et les fonctions du module, ou plus de 32 fonctions `on dans un module.

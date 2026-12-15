@@ -313,6 +313,13 @@ End
 
 Header keys: `short "text"` (8 characters), `script "file.mSL"` (a script run with the module), `columns n` (1 ... 16),
 `remove`, `power [On|Off]` (an On/Off button: Off puts its projectors Off, On gives their states back).
+`menu Configurations`: a right click in the module (on its title or its diffusions; not on its pads, sliders, dials) opens a menu: **Load
+a configuration** (its weights into the matrix of the module's first diffusion bound to a projector), **Save as new
+configuration...** (the matrix saved under a number and / or a name asked: `120`, `Large`, `120 Large`), **Replace
+configuration** (an existing configuration takes the weights of the matrix, its name kept). The module needs a
+`diffusion ... bind Projector n` (error 0872); Espaces does it all, no script needed.
+`show`: when the description is dropped (or run), the module opens in the current tab (unless already there); put
+it in tutorials and examples, so that the user sees the module at once. `` umod(`show, "Module") `` does it from a script.
 
 Elements, top to bottom, each `kind [name] ["text"] keys`; **names: 8 characters at most**, unique in the module:
 
@@ -342,6 +349,7 @@ Scripts drive a user module with `umod`:
 | `umod(`handler, "Module", f)` | the function of all interactions without their own |
 | `umod(`run, "Module")` | runs its script again |
 | `umod(`power, "Module" [, on])` | reads (1 On, 0 Off) or sets its On/Off button |
+| `umod(`show, "Module")` | opens the module in the current tab (1; 0: no room) |
 
 Errors 0882 ... 0897, 0900.
 

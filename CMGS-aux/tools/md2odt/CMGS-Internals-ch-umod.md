@@ -276,6 +276,380 @@ Le menu Studio reçoit un sous-menu « User » : les modules définis, par place
 module de construction sur une place libre) et « Import… » (une description déposée). Un module utilisateur peut être
 mis dans n'importe quel panneau, dans plusieurs, et retiré par « Remove unused modules » quand il n'est plus défini.
 
+### Le menu d'un module : menu Configurations (2026-12-15)
+
+Une ligne de l'en-tête, `menu Configurations`, donne au module un menu du clic droit (sur son titre ou ses diffusions ; pas sur ses pads, curseurs, potentiomètres) : **Load a configuration** (une configuration de la liste : ses poids passent dans la configuration propre de la première diffusion du module liée à un projecteur, que le projecteur reçoit, sauf si le module est Off), **Save as new configuration…** (la matrice du module sous un numéro et / ou un nom demandés : « 120 », « Large », « 120 Large » ; un nom seul prend un numéro libre), **Replace configuration** (une configuration existante prend les poids du module, son nom est gardé).
+
+L'hôte fait tout, sans script : le mot 13 de l'en-tête du module vaut 1 (`umd_hd[13]`), `umd_CfMenu` construit le menu (les configurations par `umd_HostConfItems`, en sous-menus de 100 au-delà de 40), la demande passe par `control.prompt` et `umd_CfPrompted` (appelée par `umd_Frame`) ; la définition passe par `umd_HostDiffSet`. Erreurs 0872 (un autre mot que Configurations, ou pas de diffusion liée), 0873 (la réponse : un numéro hors de 1 à 4094 ou déjà défini, un nom pris), 0874 (plus de numéro libre, plus de mémoire). Test Ex-3028 ; tutoriel `Tuto-03-Projecteur-1-Menu.mSL`.
+
+Le mot `show` de l'en-tête ouvre le module dans l'onglet courant quand sa description est déposée ou exécutée (sauf si un panneau de l'onglet le montre déjà) : il est ajouté au panneau affiché le moins rempli ; un onglet « live » ou plein : l'onglet suivant, montré (`umd_ShowK`). Pas au chargement du projet : les panneaux sauvés suffisent. `` umod(`show, "nom") `` fait de même depuis un script. Les tutoriels `Tuto-01` à `Tuto-03` l'utilisent.
+
+## Projet : le script attaché au module (2026-12-15)
+
+### Le besoin
+
+Un module utilisateur a deux aspects : sa **structure** (la description `UserModule … End` : les éléments, leurs
+liaisons, sa présentation) et son **comportement** (un script : les réactions aux interactions, et les opérations pour
+lesquelles il a été écrit). Un module qui ne fait que présenter autrement des réglages existants n'a pas de script : il
+est complet tel quel. Pour les autres, le script doit voyager avec le module : dans le projet, dans un préset REAPER
+d'Espaces, dans un export. Aujourd'hui seule sa **référence** (`script "fichier"`) est gardée : un préset emporté dans
+un autre projet, ou un fichier déplacé, laisse un module « mort ».
+
+### Les décisions de l'auteur
+
+1. **Où vit le script** : un script sous `<CMGS>/` (`REAPER/Data/CMGS`, ses sous-dossiers compris) est gardé par sa
+   référence relative : une mise à jour de la bibliothèque (ReaPack) profite à tous les projets. **Tout autre script**,
+   le dossier `Data` du projet compris, est **copié** dans une structure attachée au module et sauvée avec lui ; cette
+   copie fait foi.
+2. **Le rechargement** depuis le fichier d'origine est **explicite** : une entrée du menu du module, à la demande de
+   l'utilisateur (typiquement en mise au point).
+3. **L'indicateur** est donné par Espaces à une **fonction du script**, appelée avec un événement.
+4. **L'export** garde aussi le script : une section exportée rechargée met le script du module dans la situation
+   « loaded ».
+
+### Le texte du script et son origine
+
+- À la définition du module (sa description déposée ou exécutée, avec `script "fichier"`, ou le fichier qui lui donne ses
+  fonctions : `umd_AutoScript`), Espaces lit le fichier une fois : hors de `<CMGS>/`, son texte est copié dans un bloc de
+  la mémoire dynamique (type `'umsc'`), avec son **origine** (le chemin complet, ou `<Project>/…`) ; le module garde
+  l'adresse de ce bloc.
+- Le texte est rangé à raison de 3 octets par mot (exacts en simple précision : la sauvegarde ne les altère pas) ; une
+  limite de 64 Ko par script ; au-delà, une erreur, et le module garde sa seule référence (comme aujourd'hui).
+- Un script copié doit se suffire à lui-même : ses dépendances (les fichiers qu'il charge à son tour) ne sont pas
+  copiées ; elles doivent être sous `<CMGS>/`. Une ligne du log le rappelle quand le script en charge.
+- Un script sous `<CMGS>/` n'est pas copié : à l'ouverture du projet, il est relu depuis son fichier ; introuvable, le
+  module est « mort » (rouge sous son titre, comme aujourd'hui).
+
+### La compilation depuis la mémoire
+
+Le script copié est compilé depuis son texte, sans fichier : l'hôte compile aujourd'hui un fichier (`doMslCompile`) ;
+la console compile déjà des lignes en mémoire et le presse-papier entier (Cmd+E). L'étape 1 généralise ce chemin :
+compiler un texte en mémoire comme un fichier (ses messages d'erreur nommés par le module : « Projecteur 1 (script) :
+ligne 12 … »). Le fil lancé est celui du module (`umd_sSt`, `umd_LnPoll` : son état connu, « non compilé » montré sous
+le titre).
+
+### La fonction de démarrage
+
+Le script déclare sa fonction de démarrage comme les autres réactions du module, sur un pseudo-élément `start` (comme
+`power`) :
+
+```
+umod(`on, "Projecteur 1", `start, function (ev) (
+    (ev[`val] === `new) ? ( ... construire, initialiser l'état ... ) :
+    (ev[`val] === `loaded) ? ( ... relire l'état gardé (umod(`kept ...)) ... ) :
+    (ev[`val] === `reload) ? ( ... le script a changé : garder ou refaire l'état ... );
+));
+```
+
+Espaces l'appelle **une fois**, dans un fil à part, **après la fin du code principal du script** (quand ce code a fini
+de déclarer ses fonctions), avec `` ev[`val] `` :
+
+| Valeur | Quand |
+|---|---|
+| `` `new `` | la description déposée ou exécutée : une définition fraîche (première définition, ou redéfinition qui change la description) |
+| `` `loaded `` | l'ouverture du projet, un préset REAPER chargé, une section exportée rechargée (`restore`) |
+| `` `reload `` | « Reload script from file » (le menu du module) |
+
+Un script sans fonction `start` fonctionne comme aujourd'hui (son code principal s'exécute à chaque lancement).
+
+**Le code principal relancé** : à l'ouverture du projet, le script copié s'exécute de nouveau en entier ; s'il contient
+la description du module (`settings(data( UserModule … End ))`, le cas des tutoriels), celle-ci est **identique** à
+celle qui est installée : une redéfinition identique ne change rien (ni les valeurs propres ni l'état ne sont effacés,
+pas d'événement `` `new ``). Seule une description différente est une redéfinition.
+
+### L'état sauvé
+
+Le tas mSL ne peut pas être sauvé (des adresses, des fonctions, des fils en cours) : l'état qui doit survivre est
+**explicite**.
+
+- **Les valeurs propres** des éléments sans `bind` (curseurs, potentiomètres, pads, valeurs : `umd_Own`) sont sauvées
+  avec le module ; elles sont rendues avant l'appel de `start`.
+- **Un dictionnaire par module** : `` umod(`keep, module, clé, valeur) `` (la clé : un symbole ou une chaîne ; la valeur :
+  un nombre ou une chaîne ; 0 sans valeur : la clé retirée), `` umod(`kept, module, clé [, défaut]) ``. Des limites
+  (256 clés, des chaînes de 1024 caractères au plus) et une erreur au-delà.
+- Les réglages liés à Espaces (projecteurs, configurations, Morph…) sont restaurés par Espaces lui-même.
+- La règle pour l'auteur d'un script : **ce qui doit survivre va dans `keep`** ; à `` `loaded ``, il le relit.
+
+### Le menu du module
+
+Le menu du clic droit (sur le titre du module, ses diffusions) existe dès que le module a un script ou
+`menu Configurations` ; ses entrées de script :
+
+- **Reload script from file** : le fichier d'origine relu (le chemin gardé ; introuvable : une erreur, la copie reste) ;
+  la copie remplacée, le script recompilé, ses fonctions remplacées, `start` appelée avec `` `reload `` (l'état gardé) ;
+- **Write script to file…** : la copie écrite dans un fichier (une origine perdue, un projet reçu d'un autre) ;
+- une ligne non cliquable : l'origine (« copie de /…/Mon-module.mSL », « <CMGS>/Scripts/… »).
+
+### La sauvegarde dans le projet
+
+L'enregistrement `'umd1'` passe à la version 2 (son mot 2) : après le bloc de chaque module, ses valeurs propres, son
+dictionnaire et la copie de son script (0 mot sans copie). Un projet de version 1 se lit comme aujourd'hui. Un préset
+REAPER d'Espaces passe par @serialize : il emporte le tout.
+
+### L'export
+
+L'export des réglages (le module Settings, l'export de session) reçoit une partie `umod` : pour chaque module, sa
+description, puis
+
+```
+UserModule "Projecteur 1"  power Off  menu Configurations  restore
+    …ses éléments…
+    origin  "/Users/…/Mon-module.mSL"
+    source  "…le texte du script, en morceaux…"
+    keep    `gain 0.5   keep `nom "Large"
+    own     volume 0.8
+End
+```
+
+- `restore` : la description rechargée est une **restauration** : son script reçoit `` `loaded `` (pas `` `new ``),
+  avec l'état écrit dans la description ;
+- `source "…"` : le texte du script, en plusieurs chaînes mises bout à bout (une chaîne mSL a une longueur limitée) ;
+  à vérifier : l'échappement des guillemets et des fins de ligne dans une chaîne mSL, sinon un codage du texte ;
+- un script sous `<CMGS>/` s'exporte par sa référence (`script "<CMGS>/…"`), sans `source`.
+
+### Les étapes proposées
+
+1. La compilation d'un texte en mémoire (le chemin de la console généralisé), ses erreurs nommées par le module.
+2. La copie du script à la définition (bloc `'umsc'`, l'origine), la compilation depuis la copie à l'ouverture du
+   projet ; `'umd1'` version 2 ; un test de chargement d'un ancien projet.
+3. La fonction `start` (`` `new ``, `` `loaded ``) ; la redéfinition identique sans effet.
+4. L'état : les valeurs propres sauvées, `` umod(`keep) `` / `` umod(`kept) `` ; un test Ex-30xx.
+5. Le menu : Reload script from file (`` `reload ``), Write script to file…, l'origine.
+6. L'export (partie `umod`, `restore`, `source`, `keep`, `own`) et son rechargement en `` `loaded ``.
+7. Le tutoriel `Tuto-02` récrit avec `start` et `keep` ; les manuels (général FR + EN, AI-Kit) ; les erreurs.
+
+## Projet : modules utilisateurs et méta-algorithmes, une convergence (2026-12-15)
+
+*Réflexion ouverte, à la demande de l'auteur : elle ne fait pas partie de la version 1.0 et sera relue à tête reposée.
+Elle part de deux constats : le module utilisateur a besoin d'une sémantique (aujourd'hui confiée au script, § 17.4), et
+le méta-algorithme (chapitre « Modulations, méta-algorithmes et réverbération ») en apporte une, avec une interface
+figée. Renvois : ce chapitre-là, le chapitre « Du patch au méta : Interstys », et § 17.4 (le script attaché).*
+
+### L'intuition
+
+Le méta et le module utilisateur répondent à la même demande : **donner à l'utilisateur une poignée sur un ensemble de
+réglages**, sous un nom et dans une forme qu'il a choisis. Le méta y répond par le **sens** (des paramètres qui pilotent
+plusieurs cibles dans des plages choisies, des presets, des blocs qui calculent) avec une **présentation fixe**
+(Meta-Set : un pad, un fader par paramètre). Le module utilisateur y répond par la **présentation** (une mise en page
+déclarée : pads, curseurs, potentiomètres, diffusions, textes) avec un **sens minimal** (chaque élément lié à un seul
+réglage) que le script complète.
+
+D'où la proposition : ne pas voir le méta comme un autre genre de module, mais comme **le kit de la sémantique** des
+modules utilisateurs ; et le module utilisateur comme **le kit de la présentation** des métas. Chacun garde son rôle ;
+ils se rejoignent sur des notions communes (la cible, le paramètre, le preset) au lieu de les dupliquer.
+
+### Ce qui existe de part et d'autre (au 15 décembre 2026)
+
+**Le méta d'Espaces** (`Espaces-Meta`, `Espaces-Algo`, la lecture dans `Espaces-Set-Table`, erreurs 2429 … 2433) :
+
+- une réserve de 64 blocs (LFO, Random, Math), calculés à chaque bloc audio dans @block (`mb_Block`) ; leurs sorties sont
+  des sources de modulation (MetaSurface, Sound Brush, entrées d'autres blocs) ;
+- 16 métas ; un méta a des **lignes** : un nom, une cible (un bloc et l'un de ses réglages : `mb_ValK`), un min, un max,
+  un défaut ; les lignes **du même nom** forment un **paramètre**, qui a une position u dans [0, 1] (la cible vaut
+  min + u (max − min), géométrique pour un réglage logarithmique, arrondie pour un entier : `ma_Val`) ;
+- 32 presets (les positions des paramètres), 8 sorties nommées, 4 entrées (une source extérieure branchée sur un bloc) ;
+- la forme mSL `Meta "nom" block … link … param "Vitesse" > l1 rate 0.05 2 0.2 … output … preset … End` ;
+- l'édition : Meta-Block A … H (un bloc chacun), Meta-Edit A … D (un méta chacun : ses lignes, ses sorties, ses
+  entrées, son graphe) ; la commande : Meta-Set A … D (le méta, ses presets, un fader par paramètre) ;
+- sauvés avec le projet : `'mbk1'` (les blocs), `'mta1'` (les métas).
+
+Prévu mais pas fait : des cibles hors des blocs (un réglage de projecteur, de réverbération, de Sound Brush…), la
+MetaSurface de presets, la couche commune `mSL_Meta` (préfixe `mta_`), le méta d'Interstys (des effets au lieu de
+blocs, plusieurs instances).
+
+**Le module utilisateur** (`mSL_UserModules`, les fonctions `umd_Host…` d'Espaces) :
+
+- une description `UserModule "nom" … End` : en-tête (`short`, `script`, `columns`, `power`, `menu Configurations`,
+  `show`), puis des éléments (texte, pad, curseur, potentiomètre, valeur, séparateur, diffusion) ;
+- `bind` : un objet de l'hôte et l'un de ses réglages (Espaces : `Projector n` et `status`, `mode`, `volume`, `morph`,
+  `blur`, `delay`, `config` ; `umd_BindObj`, `umd_BindSet`) ; sans `bind`, une valeur propre ;
+- les réactions : `` umod(`on) ``, `` umod(`handler) `` (des fonctions mSL, dans des fils) ; `` umod(`set|`get|`apply) `` ;
+- le bouton On/Off, le menu des configurations, l'ouverture au dépôt ; le projet du script attaché (§ 17.4).
+
+### Les recoupements, notion par notion
+
+| Notion | Le méta | Le module utilisateur | Vers une notion commune |
+|---|---|---|---|
+| La cible | un réglage d'un bloc (`mb_ValK`) | un réglage d'un objet de l'hôte (`umd_BindSet`) | **une table des cibles de l'hôte**, qui contient les deux |
+| La valeur | une position u dans [0, 1], projetée sur la plage de chaque cible | la valeur du réglage, dans sa plage propre | le paramètre a une position ; l'élément montre le paramètre |
+| Le regroupement | un paramètre = les lignes du même nom (plusieurs cibles) | un élément = une cible | **le paramètre**, qu'un élément montre |
+| Les états mémorisés | les presets (positions des paramètres) | les configurations (matrices d'une diffusion), par le menu | une **liste nommée** commune : Load, Save as new, Replace |
+| La présentation | Meta-Set, figée | la description, libre | le module utilisateur ; Meta-Set en devient un cas **généré** |
+| Le calcul | des blocs dans @block, en continu | aucun ; le script, en mSL dans @gfx | le méta reste le **moteur** ; le script reste la **logique** |
+| Les entrées, les sorties | entrées extérieures, sorties nommées (sources de modulation) | aucune | le module montre celles de son méta |
+| La forme écrite | `Meta … End` | `UserModule … End` | deux blocs de settings qui se **référencent** |
+| L'édition | Meta-Edit, Meta-Block | la description ; plus tard le User Editor | deux éditeurs, l'un du sens, l'autre de la forme |
+
+### Ce qui les distingue : ne pas tout fusionner
+
+- **Le temps.** Un méta calcule en continu, à chaque bloc audio ; un script réagit par événements, dans @gfx, avec la
+  latence d'un affichage. Une modulation ne doit pas passer par un script ; une séquence d'opérations (charger, attendre,
+  enchaîner) ne doit pas passer par des blocs.
+- **La nature.** Un méta est un **processus** (il produit des signaux) ; un module est une **commande** (il montre et
+  modifie). Un méta sans module reste utile (piloté par une MetaSurface, par MIDI, par un autre méta) ; un module sans
+  méta aussi (le relooking de réglages existants, le cas de « Projecteur 1 »).
+- **La multiplicité.** Dans Espaces, un méta est unique ; dans Interstys, un méta aura plusieurs instances. Un module
+  utilisateur est unique (un identifiant) mais peut être montré dans plusieurs panneaux. Un module qui référence un méta
+  d'Interstys devra donc nommer une **instance**.
+
+La convergence porte donc sur les **notions** (cible, paramètre, preset, liste nommée) et sur la **présentation**, pas
+sur les moteurs.
+
+### Le modèle proposé : des couches, toutes facultatives
+
+1. **Les cibles** : ce que l'hôte offre à régler (une table par application).
+2. **Les paramètres** : un nom, une plage, une échelle, un défaut, une unité, une ou plusieurs cibles.
+3. **Les listes nommées** : les presets des paramètres, les configurations des diffusions.
+4. **Le moteur** : un méta (ses blocs, ses connexions, ses entrées, ses sorties).
+5. **La présentation** : la description du module (ses éléments, chacun lié à une cible ou à un paramètre).
+6. **Le comportement** : le script, pour ce qui n'est pas déclaratif.
+
+Un module utilisateur est une présentation (5) qui s'appuie sur tout ou partie des autres couches. « Projecteur 1 » :
+5 sur 1, avec 3 (les configurations). Meta-Set : 5 généré sur 2, 3 et 4. Un module « composé » : 5 sur 2 (ses propres
+paramètres, qui pilotent des réglages de plusieurs projecteurs), sans moteur et sans script.
+
+### La table des cibles de l'hôte
+
+La pièce commune, et le premier travail. Chaque application déclare ses objets et leurs réglages ; pour chaque réglage :
+
+- son **nom** (un mot, comme les clés des settings : `volume`, `rate`, `decay`) ;
+- sa **plage**, son **échelle** (linéaire, logarithmique, entière, une liste de mots), son **unité** (dB, Hz, ms, %) ;
+- sa **lecture** et son **écriture** (des fonctions de l'hôte, appelées dans @gfx comme aujourd'hui `ma_Apply` et les
+  liaisons des modules) ;
+- ses **éléments permis** (un réglage à états, comme `status`, se montre par un pad ; un réglage continu par un
+  curseur), comme le masque de `umd_BindSet` aujourd'hui ;
+- s'il peut être **modulé en continu** (une cible de méta qui suit un bloc à chaque bloc audio) ou seulement **posé**
+  (une valeur écrite à chaque changement).
+
+Une cible s'écrit `Objet n réglage` (`Projector 1 volume`, `Reverb A decay`, `SoundBrush 2 brush`, `Listener B z`) ;
+dans un méta, ses blocs gardent leurs noms locaux (`l1 rate`) ; depuis un module, un bloc d'un méta s'écrit
+`Meta "Houle" l1 rate`. `umd_BindObj` / `umd_BindSet` deviennent la déclaration de cette table ; `mb_ValK` devient
+l'entrée de l'objet `Block`.
+
+Une difficulté à regarder : les cibles des métas sont écrites dans @gfx et lues par @block ; une cible « modulée en
+continu » hors des blocs (le volume d'un projecteur qui suit un LFO) doit être appliquée dans @block, avec un lissage,
+comme les modulateurs des MetaSurfaces le font déjà pour leurs propres réglages.
+
+### Le paramètre, notion commune
+
+Un paramètre : un nom (8 caractères au plus), une plage, une échelle, un défaut, une unité, une position u dans
+[0, 1], et une ou plusieurs cibles, chacune avec sa propre plage (éventuellement inversée : « Chaleur » qui baisse une
+fréquence). La même notion sert :
+
+- **dans un méta**, comme aujourd'hui ;
+- **dans un module**, sans méta : la description déclare ses paramètres, et ses éléments s'y lient :
+
+```
+UserModule "Ensemble"  menu Presets  show
+    param  niveau  range -40 6  unit dB  default 0
+                   > Projector 1 volume   > Projector 2 volume -46 0
+    param  flou    range 0 1  default 0
+                   > Projector 1 blur   > Projector 2 blur 0 0.5
+    slider  niveau  bind param niveau
+    dial    flou    bind param flou
+    value   v       bind param niveau
+End
+```
+
+- **depuis un module, ceux d'un méta** : `slider v bind Meta "Houle" Vitesse`.
+
+Plusieurs éléments peuvent montrer le même paramètre (un curseur et sa valeur) ; un paramètre bouge par n'importe quelle
+source (un élément, un preset, une MetaSurface, MIDI, un script) et tous ses éléments suivent.
+
+**Une syntaxe à aligner.** Il en existe déjà trois : celle qui est écrite
+(`param "Vitesse" > l1 rate 0.05 2 0.2`, une ligne par cible, le nom répété), celle du projet d'Espaces
+(`param "Vitesse" 0.05 2 log 0.2 > l1 rate`) et celle du projet d'Interstys (la même, avec `list`). La forme à clés
+ci-dessus (`range`, `scale`, `default`, `unit`, puis les cibles `>`) les unit ; la forme écrite resterait acceptée.
+
+### Les listes nommées : presets et configurations
+
+Les presets d'un méta (des positions de paramètres) et les configurations d'une diffusion (des matrices) ont la même
+vie : une liste numérotée et nommée, Load, Save as new (un numéro et / ou un nom), Replace, Rename, Delete. Le menu
+Configurations d'un module utilisateur (« Le menu d'un module », plus haut) en est la première interface ; `menu Presets` serait la seconde, sur la
+même mise en œuvre (la demande, les sous-menus par centaines, les erreurs 0873 / 0874 généralisées).
+
+Où vivent les presets : ceux d'un méta lui appartiennent (un module qui le montre montre les siens) ; ceux d'un module à
+paramètres propres appartiennent au module. Un preset ne garde que des positions ; il ne dépend donc pas des plages des
+cibles, qu'on peut retoucher sans le perdre.
+
+La **MetaSurface de presets** (prévue au chapitre des méta-algorithmes) devient alors générale : elle pilote les
+paramètres de n'importe quel module ou méta, en mélangeant ses presets.
+
+### Le moteur : un méta pour un module
+
+Deux degrés :
+
+- **la référence** (d'abord) : l'en-tête du module nomme un méta (`meta "Houle"`) ; le module montre et pilote ses
+  paramètres, ses presets, choisit les sources de ses entrées, et peut montrer ses sorties (leur valeur, un petit graphe).
+  Le méta reste unique, partageable entre plusieurs modules, et s'édite dans Meta-Edit ;
+- **la possession** (plus tard, à discuter) : la description du module contient son méta ; le méta naît et meurt avec
+  le module, s'exporte avec lui. Plus simple pour l'utilisateur (un seul objet), plus délicat pour la réserve des blocs
+  et les références croisées.
+
+### Meta-Set devient un module généré
+
+Un méta **génère** la description d'un module utilisateur : un pad (le preset courant, le précédent, le suivant, Save,
+Save as new), un curseur par paramètre (son nom, son unité), une ligne pour ses entrées. Le module généré est un module
+utilisateur ordinaire : l'utilisateur peut l'exporter, le relooker (le réordonner, changer un curseur en potentiomètre,
+ajouter un bouton On/Off, une diffusion). Meta-Set A … D resterait quelque temps pour les projets existants, puis serait
+retiré. Meta-Edit et Meta-Block restent les outils de construction du moteur, à côté du futur User Editor pour la
+présentation.
+
+### Le comportement : ce qui reste au script
+
+Avec les paramètres et les listes nommées, une bonne part de ce qu'on demanderait à un script devient déclarative : un
+réglage qui en pilote plusieurs, des plages et des échelles, des presets, des modulations (par les blocs). Il reste au
+script ce qui est **séquentiel ou conditionnel** : enchaîner des opérations, attendre, réagir à un événement par une
+suite d'actions, construire des réglages par calcul.
+
+Deux conséquences pour le projet du § 17.4 :
+
+- **les événements portent sur les paramètres**, pas sur les éléments : `` umod(`on, M, `param, `niveau, f) `` reçoit
+  chaque changement de `niveau`, quelle qu'en soit la source ; le script suit le sens du module, pas ses widgets ;
+- **l'état sauvé diminue** : les positions des paramètres et les presets sont sauvés nativement ; `` umod(`keep) `` ne
+  garde que l'état propre au script.
+
+### Les autres applications
+
+La table des cibles est la seule partie propre à chaque hôte. Le module utilisateur (`mSL_UserModules`) est déjà
+générique, à ses fonctions d'hôte près ; le méta est prévu générique (`mSL_Meta`). Avec la convergence, Interstys aurait
+ses modules utilisateurs (ses cibles : les clés des tables de ses effets, readers, writers, lignes ; un méta = une
+instance d'`Algorithm` à paramètres déclarés), puis peut-être le Game Master (les réglages envoyés aux lecteurs).
+
+### Les questions ouvertes
+
+1. **Référence ou possession** du méta par le module ? (proposé : la référence d'abord)
+2. **Les paramètres propres d'un module** sans méta : sont-ils un « méta sans blocs » (rangé dans la liste des métas,
+   édité par Meta-Edit) ou une partie du module ? Le premier unifie davantage ; le second est plus simple à expliquer.
+3. **La syntaxe** du paramètre : la forme à clés proposée convient-elle, et faut-il garder la forme écrite aujourd'hui ?
+4. **Meta-Set** : le remplacer par des modules générés, et quand ?
+5. **Les cibles modulées en continu** hors des blocs : lesquelles en ont besoin (volume, flou, position d'une source) ?
+6. **Les noms** : « méta », « méta-algorithme », « module », « module utilisateur », « paramètre », « preset »,
+   « configuration » ; un vocabulaire commun aux manuels avant d'écrire le code.
+7. **L'ordre** par rapport au § 17.4 : la table des cibles et les paramètres d'abord (ils réduisent ce que le script
+   aura à faire), le script attaché ensuite ?
+
+### Pour la version 1.0 : rien à changer, des points de cohérence
+
+Rien de ce projet n'entre dans la 1.0. Pour qu'elle reste cohérente avec cette direction :
+
+- le manuel n'appelle pas Meta-Set un « module utilisateur » (vérifié) ; les commentaires d'`Espaces-Algo` le font
+  (« the user modules Meta-Set A … D ») : à renommer en « the command modules » pour éviter la confusion ;
+- la syntaxe `param` écrite aujourd'hui reste valide dans toute évolution (compatibilité des fichiers des utilisateurs) ;
+- `menu Configurations` est déjà la forme générale (`menu` suivi d'un mot) : `menu Presets` s'y ajoutera sans rien
+  casser.
+
+### Un chemin possible (après la 1.0)
+
+1. La table des cibles d'Espaces (projecteurs, réverbérations, Listener, Sound Brush, MetaSurface, blocs), et
+   `umd_BindObj` / `umd_BindSet` / `mb_ValK` réécrits par-dessus.
+2. Les cibles des métas étendues à toute la table (posées d'abord ; modulées en continu ensuite).
+3. Le paramètre dans les modules (`param … > …`, `bind param`), la syntaxe unifiée.
+4. Les listes nommées communes, `menu Presets`.
+5. `meta "nom"` dans l'en-tête d'un module ; la génération d'un module depuis un méta ; le retrait de Meta-Set.
+6. Les événements sur les paramètres ; le script attaché (§ 17.4).
+7. La couche commune `mSL_Meta` ; Interstys.
+
 ## Projet : le module User Editor
 
 Un module, « User Editor », construit un module utilisateur à la souris ; le module construit s'affiche à côté et se
