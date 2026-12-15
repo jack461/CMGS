@@ -156,6 +156,8 @@ spatial projectors (Space A shows projector 1 by default, Space B projector 2...
 - **Edit A ... D**: editors of 3D points (loudspeakers, sources, trajectories). **Curves A ... D**: envelopes and
   waveforms used by the dynamics and the modulators.
 - **User modules**: modules described by a script (`UserModule ... End`), bound to the settings of the projectors.
+- **Bass**: the bass manager, set from `hppos` (loudspeakers marked `Sub`): the loudspeakers high-passed, their bass
+  sent to the subwoofers (Linkwitz-Riley), before the output limiters.
 - **VU meter A ... D**, **Limiter A ... D**: meters and limiters on the inputs or outputs.
 
 Everything set by a script, and by the mouse, is saved with the REAPER project.
@@ -298,7 +300,7 @@ diffusions 1 ... 4095, scenes and groups 1 ... 16, projector presets 0 ... 511, 
 | `prop n ( ... )` | projector preset `n` (0 ... 511), see section 2 |
 | `pload p n ;` | loads preset `n` into projector `p` (1 ... 16) |
 | `hppos ... ;` | loudspeaker positions, see section 3 |
-| `source n : k < x y z, ... ;` | spatial source `n`, see section 4 |
+| `source n "name" : k < x y z, ... ;` | spatial source `n` (the name is optional), see section 4 |
 | `source n : speakers [first last] ;` | a source made of the loudspeaker positions |
 | `trajectory n [ "name" ] [closed|open] : x y z, x y z, ... ;` | trajectory `n` (1 ... 128) of the library; points -10 ... 10, at most 1024 |
 | `pad n1 ... n16` | the 16 diffusions of the AKAI APCmini pad |
@@ -368,8 +370,9 @@ hppos frame Metres size 8 6 3
 - `frame a b` : the coordinates are in [a, b] on the three axes (`frame 0 1`, `frame -1 1`); `frame Metres` (or
   `Meters`) : in metres, in [0, X] x [0, Y] x [0, Z], with `size` required. Without `frame`: coordinates in [-5, 5].
 - `size X Y Z` : the real dimensions of the room in metres (the spatial laws then use the real proportions).
-- `Off` after a position: an inactive loudspeaker (ignored by spatial laws). `hppos 4 Off, 12 Off ;` changes only the
-  activation. `hppos clear ;` empties the layout first. Declarations add up otherwise.
+- `Off` after a position: an inactive loudspeaker (ignored by spatial laws). `Sub`: a subwoofer (ignored by spatial
+  laws; it receives the LFE points of the sources and, with the block `Bass`, the bass of the loudspeakers).
+  `hppos 4 Off, 12 Off, 25 Sub ;` changes only the activation. `hppos clear ;` empties the layout first. Declarations add up otherwise.
 - Coordinates must stay inside the frame (error 2426).
 - Named layouts: `hppos "Studio" frame ... ;` defines a layout named Studio (8 at most); `hppos use "Studio" ;` makes it
   the layout in use.
@@ -382,7 +385,10 @@ source 250 : speakers ;                      // a source whose points are the lo
 ```
 
 Source `n` (1 ... 255); point `k` (1 ... 128) receives channel `k` of the projector; x y z from -1 to 1. A point not
-given stays at the centre. The projector gets its source from a preset (`space n`, `space Mono`) or from a `Space` block.
+given stays at the centre. A name may follow the number (`source 206 "5.1" : ...`). `k < LFE` instead of the coordinates:
+an LFE channel, sent to the loudspeakers marked `Sub` in `hppos` (silent without them). The file
+`CMGS-data/Diffusions/Formats-standard.mSL` declares the usual formats as sources 201 ... 243 (2.0 ... 7.1, Atmos 5.1.2 ...
+9.1.6, Auro 9.1 ... 13.1, 22.2, octophonies A, B, C). The projector gets its source from a preset (`space n`, `space Mono`) or from a `Space` block.
 
 ## 5. Blocks
 
@@ -478,6 +484,30 @@ End
 | `room X Y Z` | room size, 0.5 ... 1000 m |
 
 Errors 2520 ... 2522.
+
+### Bass: the bass manager (the last stage before the output limiters)
+
+```
+Bass  on On  freq 80  order LR4  law Distance  sub 0  lfe 0  lfelp Off
+End
+```
+
+The loudspeakers marked `Sub` in `hppos` (16 at most) are the subwoofers; each active loudspeaker is high-passed at
+`freq`, its bass goes to the subwoofers (summed per subwoofer, then low-passed once: Linkwitz-Riley, flat sum); what the
+subwoofer outputs already carry (LFE) is kept. Off by default; nothing done without `Sub`. One block, no letter.
+
+| Key | Values |
+|---|---|
+| `on` | `On`, `Off` |
+| `freq` | crossover 20 ... 400 Hz (80 usual) |
+| `order` | `LR2` (12 dB/oct), `LR4` (24), `LR8` (48) |
+| `law` | `Nearest` (the nearest subwoofer), `Distance` (all, 1/d, constant power; default), `All` (all, equally) |
+| `sub` | gain of the bass sent to the subwoofers, -40 ... 20 dB |
+| `lfe` | gain of what the subwoofer outputs already carry, -40 ... 20 dB (cinema LFE: +10) |
+| `lfelp` | low-pass of the LFE: `Off`, or 20 ... 400 Hz (120 usual) |
+
+Advise a separate Limiter module for the subwoofer outputs (the limiters are linked: a shared one pumps with the bass).
+Errors 2527, 2528.
 
 ### Edit X: the point editors A ... D (paths, loudspeaker or source layouts drawn by hand)
 
@@ -643,6 +673,7 @@ The user can also add a module by hand: Shift + right clic in the window, Studio
 | `Reverb A` ... `Reverb D` | the four reverbs; projector sends and dry levels |
 | `VU meter A` ... `VU meter D` | level meters of the outputs |
 | `Limiter A` ... `Limiter D` | output limiters (recommended with reverbs and many sources) |
+| `Bass` | the bass manager: On/Off, order, law, LFE low-pass, Check (the assignments in the log), Export; crossover, Sub and LFE gains |
 
 ## System
 
@@ -849,7 +880,7 @@ Families: 02xx the configuration (conf, scene, group, prop, actions); 08xx user 
 language (compilation, execution) and the shared rubrics (Layout, GUI, Curve); 24xx and 25xx the Espaces
 settings blocks (hppos, Edit, MetaSurface, Sound Brush, Space, Listener ...).
 
-- **0202** (Espaces) Table de diffusion : le numéro de diffusion est déjà utilisé.
+- **0202** (Espaces) Settings : cette configuration est déjà définie, et différente ; le chargement est annulé (règle redefine Cancel, par défaut pour conf ; voir redefine Warn, Keep, Replace).
 - **0203** (Espaces) Table de diffusion : erreur de syntaxe dans une déclaration de diffusion.
 - **0204** (Espaces) Table de diffusion : numéro de canal incorrect ou manquant dans une diffusion.
 - **0206** (Espaces) Table de diffusion : le caractère « > » est attendu.
@@ -868,7 +899,7 @@ settings blocks (hppos, Edit, MetaSurface, Sound Brush, Space, Listener ...).
 - **0219** (Espaces) Table de diffusion : mode incorrect (opmod).
 - **0220** (Espaces) Table de diffusion : délai aléatoire incorrect (rdelay).
 - **0222** (Espaces) Table de diffusion : numéro de scène attendu.
-- **0223** (Espaces) Table de diffusion : le numéro de préset est déjà utilisé.
+- **0223** (Espaces) Settings : ce préset (prop) est déjà défini, et différent ; le chargement est annulé (règle redefine Cancel, par défaut pour prop ; voir redefine Warn, Keep, Replace).
 - **0224** (Espaces) Table de diffusion : numéro de préset ou parenthèse attendus après prop.
 - **0225** (Espaces) Table de diffusion : numéro de préset ou parenthèse attendus après prop.
 - **0226** (Espaces) Table de diffusion : déclaration incorrecte dans un préset.
@@ -886,13 +917,15 @@ settings blocks (hppos, Edit, MetaSurface, Sound Brush, Space, Listener ...).
 - **0239** (Espaces) Table de diffusion : numéro de couleur attendu (color).
 - **0240** (Espaces) Table de diffusion : numéro de couleur attendu (color).
 - **0250** (Espaces) Table de diffusion : numéro de haut-parleur (1 à 128), frame, size ou « ; » attendu (hppos).
-- **0251** (Espaces) Table de diffusion : « < », On ou Off attendu après un numéro de haut-parleur (hppos).
+- **0251** (Espaces) Table de diffusion : « < », On, Off ou Sub attendu après un numéro de haut-parleur (hppos).
 - **0252** (Espaces) Table de diffusion : position x attendue, un nombre (hppos ; le cadre est vérifié à la fin : 2426).
 - **0253** (Espaces) Table de diffusion : position y attendue, un nombre (hppos ; le cadre est vérifié à la fin : 2426).
 - **0254** (Espaces) Table de diffusion : position z attendue, un nombre (hppos ; le cadre est vérifié à la fin : 2426).
-- **0255** (Espaces) Table de diffusion : On, Off, « , » ou « ; » attendu (hppos).
+- **0255** (Espaces) Table de diffusion : On, Off, Sub, « , » ou « ; » attendu (hppos).
 - **0256** (Espaces) Table de diffusion : la configuration est trop grande (plus de 34 000 mots ; conf).
 - **0259** (Espaces) Table de diffusion : invert : une diffusion déclarée avant (et pas celle-ci) est attendue.
+- **0264** (Espaces) Settings, redefine : Cancel, Warn, Keep ou Replace est attendu (précédé ou non d'un genre : conf, prop, source, trajectory, hppos, group, actions, Curve, Meta, UserModule).
+- **0265** (Espaces) Settings : cet élément (source, trajectoire, disposition hppos, groupe, action, courbe, Meta, module utilisateur) est déjà défini, et différent ; règle redefine Cancel (annulation du chargement) ou Warn (l'ancien est gardé).
 - **0269** (Espaces) Table de diffusion : état inconnu de l'analyseur (erreur interne).
 - **0297** (Espaces) Table de diffusion : caractère inattendu.
 - **0298** (Espaces) Table de diffusion : mot-clé inconnu.
@@ -1146,9 +1179,9 @@ settings blocks (hppos, Edit, MetaSurface, Sound Brush, Space, Listener ...).
 - **2490** (Espaces) Edit, settings : une valeur hors de sa plage (coordonnées, courbures, On / Off).
 - **2491** (Espaces) Edit, settings : plus de 128 points.
 - **2492** (Espaces) Numéro de source attendu, de 1 à 255 (source).
-- **2493** (Espaces) « : » attendu après le numéro (source).
+- **2493** (Espaces) « "nom" » ou « : » attendu après le numéro (source).
 - **2494** (Espaces) Numéro de point attendu, de 1 à 128, suivi de « < » (source ; ou plus de 128 points).
-- **2495** (Espaces) Coordonnée attendue, entre −1 et 1 (source).
+- **2495** (Espaces) Coordonnée attendue, entre −1 et 1, ou LFE à la place des trois coordonnées (source).
 - **2496** (Espaces) « , » ou « ; » attendu (source).
 - **2497** (Espaces) Space (préset) : la source n’est pas déclarée.
 - **2498** (Espaces) Space (préset) : un numéro de source (ou Mono) est attendu.
@@ -1166,6 +1199,7 @@ settings blocks (hppos, Edit, MetaSurface, Sound Brush, Space, Listener ...).
 - **2513** (Espaces) `settings(data( Reverb ... ))` : après mod, une entrée est attendue (Decay, Damping, Size ; Dry p, Send p) ; après send, dry, mod Dry, mod Send, un numéro de projecteur de 1 à 24.
 - **2514** (Espaces) `settings(data( Reverb ... mod ... ))` : une source est attendue : B1 à B64 (ou 1 à 64), None ou Off.
 - **2515** (Espaces) Reverb, export : le script CMGS-auxiliary.eel ne tourne pas, est trop ancien ou est occupé, le texte est trop long, ou le fichier n’a pas pu être écrit.
+- **2516** (Espaces) Scenes, Type a number... : un numéro de configuration dans [0, 4094] est attendu (0 : l'item vidé ; un numéro non défini est gardé, marqué « n ? »).
 - **2520** (Espaces) `settings(data( Listener X ... ))` : un point d’écoute A, B, C, D (ou 1 à 4) est attendu après Listener.
 - **2521** (Espaces) `settings(data( Listener ... ))` : une valeur hors de sa plage (channel 1 à 128 ou Auto ; level −60 à 24 dB ; at, room : des mètres, room 0,5 à 1000 ; yaw, roll −180 à 180 ; pitch −90 à 90 ; spacing 0 à 2 m ; angle 0 à 90 ; directivity 0 à 1 ; width 0 à 2 ; mindist 0,1 à 5 m ; outside 0, 1, 2 ou 4).
 - **2522** (Espaces) `settings(data( Listener ... ))` : un mot de la liste de la clé est attendu (output Off, Stereo ; mode Replace, Add ; mute On, Off ; pair AB, XY, ORTF, NOS, Blumlein, MS, Mono ; delays Real, Aligned ; gain Distance, None ; outside Off, On).
@@ -1173,6 +1207,9 @@ settings blocks (hppos, Edit, MetaSurface, Sound Brush, Space, Listener ...).
 - **2524** (Espaces) `settings(data( Space n ... ))` : un projecteur 1 à 16 est attendu après Space.
 - **2525** (Espaces) `settings(data( Space ... ))` : une valeur hors de sa plage (at, place x y z −4 à 4 ; size, place size 0,05 à 10 ; les angles −360 à 360 ; reach 0 à 3 ; level −120 à 12 dB ; rolloff 1 à 24 ; mix, spread 0 à 1 ; radius 0,05 à 1,5 ; glide 1 à 300 s ; speed −240 à 240 ; roomsize 1 à 2 ; space 1 à 255, None ou Mono), ou place sans trajectoire (A à H) ni path avant lui.
 - **2526** (Espaces) `settings(data( Space ... ))` : un mot de la liste de la clé est attendu (mode Trajectory, Direct, Move ; attached, anim, limit On, Off ; law Equal, Radius, DBAP ; chain AB, ABC ... ABCDEFGH, AA ; pace Path, Points ; dyn Linear, Quad, Cubic, Quartic, Quintic, Exp, Circle, Sine, Elastic, Bounce ; frame Absolute, Trajectory).
+- **2527** (Espaces) `settings(data( Bass ... ))` : une valeur hors de sa plage (freq 20 à 400 Hz ; sub, lfe −40 à 20 dB ; lfelp 20 à 400 Hz ou Off).
+- **2528** (Espaces) `settings(data( Bass ... ))` : un mot de la liste de la clé est attendu (on On, Off ; order LR2, LR4, LR8 ; law Nearest, Distance, All).
+- **2529** (Espaces) Bass, export : le script CMGS-auxiliary.eel ne tourne pas, est trop ancien ou est occupé, le texte est trop long, ou le fichier n’a pas pu être écrit.
 - **3001** (tous) Compilateur : marqueur perdu (erreur système possible).
 - **3301** (tous) Erreur dans une instruction `import`.
 - **3303** (tous) Compilateur : code manquant.

@@ -124,6 +124,7 @@ function d3_IsKeyword(w)
     (w === rvt_kRev) || // (2026-12-03 : the blocks Reverb)
     (w === lst_kLsn) || // (2026-12-05 : the blocks Listener)
     (w === spt_kSpace) || // (2026-12-10 : the blocks Space, the spatial projectors)
+    (w === bst_kBass) || // (2026-12-15 : the block Bass, the bass manager)
     (w === umd_kUM); // (2026-12-12 : the user modules, mSL_UserModules)
 );
 
@@ -1282,6 +1283,68 @@ function spt_Stage(ok) local(i)
 );
 
 /*
+    (2026-12-15, the user) The block "Bass" of the settings : the bass manager (Espaces-Bass), as written by the module
+    Bass (step 2) :
+
+        Bass  on On  freq 80  order LR4  law Distance  sub 0  lfe 0  lfelp Off
+        End
+
+    Bass, then keys in any order, up to the first word that is not one of them (End : the end of the block) : on On|Off ;
+    freq Hz (20 ... 400, the crossover) ; order LR2|LR4|LR8 ; law Nearest|Distance|All (the low parts toward the speakers
+    marked Sub of hppos) ; sub dB (-40 ... 20, the sum of the low parts) ; lfe dB (-40 ... 20, what the outputs of the Sub
+    already carry ; the cinema : 10) ; lfelp Off|Hz (20 ... 400, a low-pass of the LFE). Read in a work area (bst_w : pairs
+    value, given), merged without error into the area staged (bst_s, bst_rdy), applied by bm_SetApply (@gfx,
+    Espaces-Bass). Errors 2527 ... 2528. Only globals here : the size is a literal (BM_S = 8, Espaces-Bass).
+*/
+bst_w = make_array(2 * 8); bst_s = make_array(2 * 8); bst_rdy = 0; bst_use = 0;
+bst_kBass = mSL_symbol("Bass");
+bst_kOn = mSL_symbol("on"); bst_kFq = mSL_symbol("freq"); bst_kOrd = mSL_symbol("order"); bst_kLaw = mSL_symbol("law");
+bst_kSub = mSL_symbol("sub"); bst_kLfe = mSL_symbol("lfe"); bst_kLp = mSL_symbol("lfelp");
+// an item given in the work area (the words of bm_ed : 0 on, 1 freq, 2 order, 3 law, 4 sub, 5 lfe, 6 lfelp)
+function bst_Put(n, x) ( bst_w[2 * n] = x; bst_w[2 * n + 1] = 1; );
+// a word of the list (n texts separated by |) : its rank ; -1 and an error otherwise
+function bst_Enum(key, list, n) local(w, i, k)
+(
+    w = ed_Tb_Next(); k = -1; i = 0;
+    while ((k < 0) && (i < n)) ( rvt_Nth(list, i, #rvt_t); (mSL_symbol(#rvt_t) === w) ? (k = i); i += 1; );
+    (k < 0) ? (
+        sprintf(#ed_tbw, "Bass : %s : %s is not one of %s", key, (w === ed_tbEnd) ? "(the end)" : mSL_edit_value(#ed_tbv, w), list);
+        ed_Tb_Err(2528, #ed_tbw);
+    );
+    k;
+);
+// A block Bass (its word read) : read in the work area ; returns 0, or -1
+function bst_Tb() local(w, x, go)
+(
+    !bst_use ? ( memset(bst_w, 0, 2 * 8); bst_use = 1; );
+    go = 1;
+    while (go && (ed_tberr === 0)) (
+        w = ed_Tb_Peek();
+        (w === bst_kOn) ? ( ed_Tb_Next(); ((x = bst_Enum("on", "Off|On", 2)) >= 0) ? bst_Put(0, x); ) :
+        (w === bst_kFq) ? ( ed_Tb_Next(); bst_Put(1, ed_Tb_NumC("freq", 20, 400, 2527)); ) :
+        (w === bst_kOrd) ? ( ed_Tb_Next(); ((x = bst_Enum("order", "LR2|LR4|LR8", 3)) >= 0) ? bst_Put(2, x); ) :
+        (w === bst_kLaw) ? ( ed_Tb_Next(); ((x = bst_Enum("law", "Nearest|Distance|All", 3)) >= 0) ? bst_Put(3, x); ) :
+        (w === bst_kSub) ? ( ed_Tb_Next(); bst_Put(4, ed_Tb_NumC("sub", -40, 20, 2527)); ) :
+        (w === bst_kLfe) ? ( ed_Tb_Next(); bst_Put(5, ed_Tb_NumC("lfe", -40, 20, 2527)); ) :
+        (w === bst_kLp) ? (
+            ed_Tb_Next();
+            (ed_Tb_Peek() === ed_tkOff) ? ( ed_Tb_Next(); bst_Put(6, 0); ) : bst_Put(6, ed_Tb_NumC("lfelp", 20, 400, 2527));
+        ) :
+        ((w === kxw_end) || (w === mta_kEnd)) ? ( ed_Tb_Next(); go = 0; ) : (go = 0);
+    );
+    (ed_tberr === 0) ? 0 : -1;
+);
+// After the analysis : the work area merged into the area staged (bst_rdy : bm_SetApply), without error ; else forgotten
+function bst_Stage(ok) local(i)
+(
+    (bst_use && ok) ? (
+        i = 0; loop(8, bst_w[2 * i + 1] ? ( bst_s[2 * i] = bst_w[2 * i]; bst_s[2 * i + 1] = 1; ); i += 1;);
+        bst_rdy = 1;
+    );
+    bst_use = 0;
+);
+
+/*
     hppos (2026-11-18) : the positions of the speakers, written in the frame the most convenient for the person who
     describes the installation, its real dimensions, the activation of each speaker :
 
@@ -1350,15 +1413,16 @@ local(a, n, i)
 );
 // the speakers in the log : their count, the frame, the size, the inactive ones
 function hp_Log()
-local(i, n, off)
+local(i, n, off, sb)
 (
-    n = off = 0;
+    n = off = sb = 0;
     (HP_Positions > 0) ? (
         i = 0;
         while (i < HP_Positions[-1]) (
             ((HP_Positions[i] >= 1) && (HP_Positions[i] <= 128)) ? (
                 n += 1;
                 (hp_Act[HP_Positions[i]] === 0) ? off += 1;
+                (hp_Act[HP_Positions[i]] === 2) ? sb += 1; // (2026-12-15 : Sub)
             );
             i += 4;
         );
@@ -1371,6 +1435,7 @@ local(i, n, off)
     ) : (
         sprintf(#hp_w, "hppos : %d speakers, frame %s, size %s, %d inactive", n, hp_FrText(#hp_w2, hp_Geo), #hp_w3, off);
     );
+    (sb > 0) ? (sprintf(#hp_w2, ", %d Sub", sb); strcat(#hp_w, #hp_w2););
     mSL_log(SysLogBox, #hp_w);
 );
 
@@ -1673,6 +1738,12 @@ local(i, b, n, k, p, pp)
             memcpy(cg_tmp + 1, sp_srcP + i * SP_MAXP * 3, 3 * sp_srcN[i]);
             cg_Rec(5, i, cg_tmp, 1 + 3 * sp_srcN[i]);
         );
+        // (2026-12-15) 14 its name and its LFE points, when it has one of them (an older project : none)
+        (((sp_srcN[i] > 0) || (sp_srcSpk[i] > 0)) && ((sp_srcNm[i * SP_NML] > 0) || sp_SrcLfe(i))) ? (
+            memcpy(cg_tmp, sp_srcNm + i * SP_NML, SP_NML);
+            memcpy(cg_tmp + SP_NML, sp_srcL + i * SP_MAXP, SP_MAXP);
+            cg_Rec(14, i, cg_tmp, SP_NML + SP_MAXP);
+        );
         i += 1;
     );
     cg_Rec(11, 0, sp_srcSpk, SP_NSRC); // (2026-12-01 : the sources that are images of the speakers)
@@ -1755,6 +1826,11 @@ local(pos, kd, idx, n, body, b, pp, j, v, nc, np, ns)
         ) :
         ((kd === 13) && (n >= 1)) ? (
             hpl_cur = ((body[0] >= 0) && (body[0] < HPL_N)) ? body[0] : -1; // (its layout : already in records 4 and 9)
+        ) :
+        ((kd === 14) && (idx >= 1) && (idx < SP_NSRC) && (n >= SP_NML)) ? (
+            // (2026-12-15) the name and the LFE points of the source idx
+            memcpy(sp_srcNm + idx * SP_NML, body, SP_NML);
+            memcpy(sp_srcL + idx * SP_MAXP, body + SP_NML, min(SP_MAXP, n - SP_NML));
         ) :
         (kd === 11) ? (
             memcpy(sp_srcSpk, body, min(n, SP_NSRC)); // (2026-12-01 : their points, record 5, are already those of the speakers)
@@ -2128,6 +2204,15 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
                         // applied by lsn_SetApply, see Espaces-Listener)
                         ed_tbtbl = tbl; ed_tbn = itc; ed_tbptr = ptr;
                         lst_Tb();
+                        ptr = ed_tbptr;
+                        xErr = ed_tberr;
+                        un = 0;
+                    ) :
+                    (curcod === bst_kBass) ? (
+                        // (2026-12-15) a block "Bass ... End" (bst_Tb : the settings of the bass manager ; staged, applied
+                        // by bm_SetApply, see Espaces-Bass)
+                        ed_tbtbl = tbl; ed_tbn = itc; ed_tbptr = ptr;
+                        bst_Tb();
                         ptr = ed_tbptr;
                         xErr = ed_tberr;
                         un = 0;
@@ -2846,6 +2931,7 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
                 // 2026-11-10) ; expect the number of the source
                 ((un === 'intg') && (curcod >= 1) && (curcod < SP_NSRC)) ? (
                     c = curcod; un = 0; state = 22;
+                    memset(d3_spN, 0, SP_NML); // (2026-12-15 : no name)
                 ) : (
                     xErr = 2492; // source : a number in [1, 255] is expected
                 );
@@ -2856,12 +2942,17 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
 
 
                 //===22===//
-                // source : expect ":"
+                // source : expect ":" ; (2026-12-15) before it, "name" (optional)
+                (un === 'strg') ? (
+                    sp_NmPut(d3_spN, curcod);
+                    un = 0;
+                ) :
                 ((un === 'char') && (curcod === ':')) ? (
                     un = 0; px = tmpwork; sz = 0; state = 23;
                     sp_skM = 0; // (2026-12-01 : not yet an image of the speakers)
+                    memset(d3_spL, 0, SP_MAXP); // (2026-12-15 : no LFE point)
                 ) : (
-                    xErr = 2493; // source : ":" expected after its number
+                    xErr = 2493; // source : "name" or ":" expected after its number
                 );
                 //===22===//
 
@@ -2880,6 +2971,7 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
                     && (ptr < itc) && (mSL_value_type(tbl[ptr]) === 'char') && (mSL_v_val === '<')) ? (
                     ptr += 1;
                     px[0] = curcod; px += 1; sz = max(sz, curcod);
+                    d3_spL[curcod - 1] = 0;
                     i = 0; un = 0; state = 24;
                 ) : (
                     xErr = 2494; // source : a point number in [1, 128] followed by "<" is expected (or too many points)
@@ -2891,13 +2983,19 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
 
 
                 //===24===//
-                // source : expect the coordinates x, y, z of the point, in [-1, 1]
+                // source : expect the coordinates x, y, z of the point, in [-1, 1] ; (2026-12-15) or LFE : an LFE point
+                // (at 0 0 0 ; out of the spatial law, to the speakers marked Sub)
+                ((un === 'idnt') && (curcod === kxw_LFE) && (i === 0)) ? (
+                    d3_spL[px[-1] - 1] = 1;
+                    px[0] = px[1] = px[2] = 0; px += 3;
+                    un = 0; state = 30;
+                ) :
                 (((un === 'intg') || (un === 'numb')) && (curcod >= -1) && (curcod <= 1)) ? (
                     px[0] = curcod; px += 1; i += 1;
                     un = 0;
                     (i >= 3) ? (state = 30);
                 ) : (
-                    xErr = 2495; // source : a coordinate in [-1, 1] is expected
+                    xErr = 2495; // source : a coordinate in [-1, 1] is expected, or LFE
                 );
                 //===24===//
 
@@ -3003,11 +3101,13 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
                     ((un === 'char') && (curcod === ';') && (sp_skN !== 1) && (sp_skF <= sp_skL)) ? (
                         // (2026-12-15) defined before, and different : the rule of "redefine"
                         ip = 1;
-                        (((sp_srcN[c] > 0) || sp_srcSpk[c]) && (sp_srcSpk[c] !== sp_skF + 256 * sp_skL)) ? (
+                        (((sp_srcN[c] > 0) || sp_srcSpk[c]) && ((sp_srcSpk[c] !== sp_skF + 256 * sp_skL) ||
+                            !d3_SameW(sp_srcNm + c * SP_NML, d3_spN, SP_NML))) ? (
                             sprintf(#d3_rdw, "source %d", c); ip = d3_Rdf(2, #d3_rdw); xErr = d3_rdErr;
                         );
                         ip ? (
                             sp_srcSpk[c] = sp_skF + 256 * sp_skL;
+                            memcpy(sp_srcNm + c * SP_NML, d3_spN, SP_NML); // (2026-12-15)
                             sp_SrcSpk(c);
                             sprintf(#hp_w, "source %d : the image of the speakers %d ... %d, %d points", c, sp_skF, sp_skL, sp_srcN[c]);
                             mSL_log(SysLogBox, #hp_w);
@@ -3032,11 +3132,14 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
                     );
                     ip = 1;
                     (((sp_srcN[c] > 0) || sp_srcSpk[c]) &&
-                        !((sp_srcN[c] === sz) && !sp_srcSpk[c] && d3_SameW(sp_srcP + c * SP_MAXP * 3, d3_spT, SP_MAXP * 3))) ? (
+                        !((sp_srcN[c] === sz) && !sp_srcSpk[c] && d3_SameW(sp_srcP + c * SP_MAXP * 3, d3_spT, SP_MAXP * 3) &&
+                        d3_SameW(sp_srcL + c * SP_MAXP, d3_spL, SP_MAXP) && d3_SameW(sp_srcNm + c * SP_NML, d3_spN, SP_NML))) ? (
                         sprintf(#d3_rdw, "source %d", c); ip = d3_Rdf(2, #d3_rdw); xErr = d3_rdErr;
                     );
                     ip ? (
                         memcpy(sp_srcP + c * SP_MAXP * 3, d3_spT, SP_MAXP * 3);
+                        memcpy(sp_srcL + c * SP_MAXP, d3_spL, SP_MAXP); // (2026-12-15)
+                        memcpy(sp_srcNm + c * SP_NML, d3_spN, SP_NML);
                         sp_srcN[c] = sz;
                         sp_srcSpk[c] = 0; // (2026-12-01 : no more an image of the speakers)
                         sp_defSeq += 1; // (@gfx publishes the layouts again : sp_Gfx)
@@ -3656,19 +3759,20 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
 
 
                 //===55===//
-                // hppos : "<" (its position follows), or On | Off (only its activation)
+                // hppos : "<" (its position follows), or On | Off | Sub (only its activation ; 2026-12-15 : Sub, a speaker
+                // for the LFE points of the sources, out of the spatial laws : hp_Act 2)
                 ((un === 'char') && (curcod === '<')) ? (
                     px[5] = 1;
                     un = 0;
                     state = 56;
                 ) :
-                ((un === 'idnt') && ((curcod === kxw_On) || (curcod === kxw_Off))) ? (
-                    px[4] = (curcod === kxw_On) ? 1 : 0;
+                ((un === 'idnt') && ((curcod === kxw_On) || (curcod === kxw_Off) || (curcod === kxw_Sub))) ? (
+                    px[4] = (curcod === kxw_On) ? 1 : (curcod === kxw_Sub) ? 2 : 0;
                     un = 0;
                     state = 59;
                 ) : (
                     // syntax error
-                    xErr = 0251; // "<" missing
+                    xErr = 0251; // "<", On, Off or Sub missing
                 );
                 //===55===//
 
@@ -3725,9 +3829,9 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
 
 
                 //===59===//
-                // hppos : On | Off (the activation of this speaker), "," (the next entry) or ";" (the end : hp_End)
-                ((un === 'idnt') && ((curcod === kxw_On) || (curcod === kxw_Off))) ? (
-                    px[4] = (curcod === kxw_On) ? 1 : 0;
+                // hppos : On | Off | Sub (the activation of this speaker), "," (the next entry) or ";" (the end : hp_End)
+                ((un === 'idnt') && ((curcod === kxw_On) || (curcod === kxw_Off) || (curcod === kxw_Sub))) ? (
+                    px[4] = (curcod === kxw_On) ? 1 : (curcod === kxw_Sub) ? 2 : 0;
                     un = 0;
                 ) :
                 ((un === 'char') && (curcod === ',')) ? (
@@ -3983,6 +4087,7 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
         rvt_Stage(1); // (2026-12-03 : the reverbs, see Espaces-Reverb)
         lst_Stage(1); // (2026-12-05 : the listeners, see Espaces-Listener)
         spt_Stage(1); // (2026-12-10 : the spatial projectors, see Espaces-Spatial)
+        bst_Stage(1); // (2026-12-15 : the bass manager, see Espaces-Bass)
         umd_Stage(1); // (2026-12-12 : the user modules, see mSL_UserModules)
     ) : (
         crv_TbReset();
@@ -3990,6 +4095,7 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
         rvt_Stage(0);
         lst_Stage(0);
         spt_Stage(0);
+        bst_Stage(0);
         umd_Stage(0);
     );
     xErr; // 0, or the first error (an error of a block Edit too)

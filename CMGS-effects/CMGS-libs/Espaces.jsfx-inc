@@ -965,6 +965,13 @@ sp_defSeq = 0;
 // (2026-12-01) the sources that are an image of the speakers ("source n : speakers [first [last]] ;") : first + 256 * last
 // (0 : an ordinary source) ; their points are made again from the speakers at each change of these (sp_SrcSpk)
 sp_srcSpk = make_array(SP_NSRC);
+// (2026-12-15, the user : the standard formats) the name of each source ("source n "name" : ...", SP_NML characters, 0 :
+// the end ; the quotes and | replaced as in cf_NewW), and its LFE points ("k < LFE" : sp_srcL[s * SP_MAXP + k - 1] = 1 ;
+// their coordinates 0 0 0 : at the centre of the group ; the spatial law leaves them out, they go to the speakers of
+// hppos marked Sub, see sp_Gains ; a point of an image of the speakers made from a Sub speaker is one too)
+SP_NML = 32;
+sp_srcNm = make_array(SP_NSRC * SP_NML);
+sp_srcL = make_array(SP_NSRC * SP_MAXP);
 // (2026-12-01) the named layouts of the speakers ("hppos "name" ... ;", "hppos use "name" ;", see hpl_ in Espaces-Set-Table) :
 // HPL_N layouts, each its name (characters), its positions (as HP_Positions : 4 words per speaker number), the count of
 // their words, its frame and size (hp_Geo, 8 words) then its activations (hp_Act, 129) ; the active one is in HP_Positions,
@@ -998,6 +1005,7 @@ d3_pold = 0;    // the block of the preset being read when its number was alread
 d3_gold = make_array(16); d3_gIn = 0;   // a group before "group n" (compared at its end)
 d3_hpS = make_array(1 + HPL_PW + HPL_GW); d3_hpG = make_array(8 + 129); d3_hpEx = 0; // a named layout before hppos
 d3_spT = make_array(SP_MAXP * 3);       // the points of a source being read
+d3_spN = make_array(SP_NML); d3_spL = make_array(SP_MAXP); // (2026-12-15) the name and the LFE points of the source read
 d3_cfold = 0;   // the block of the configuration being read when its number was already defined (0 : a new one)
 d3_snap = 0;    // a snapshot of the configurations taken before the load (cg_WriteAll into cg_stg) : Cancel restores it
 sincos = make_array(sincossize); // sin/cos area
@@ -1533,12 +1541,14 @@ local(f, l, c, i, n, k, m, q)
     f = sp_srcSpk[s] % 256; l = floor(sp_srcSpk[s] / 256); k = 0;
     q = sp_srcP + s * SP_MAXP * 3;
     memset(q, 0, SP_MAXP * 3);
+    memset(sp_srcL + s * SP_MAXP, 0, SP_MAXP);
     ((f >= 1) && (HP_Positions > 0)) ? (
         c = HP_Positions[-1]; m = hp_Old();
         i = 0;
         while ((i < c) && (k < SP_MAXP)) (
             n = HP_Positions[i];
-            ((n >= f) && (n <= l)) ? (hp_Cube(i, m, q + 3 * k); k += 1;);
+            // (2026-12-15) a speaker marked Sub : an LFE point (to the Sub speakers, out of the law)
+            ((n >= f) && (n <= l)) ? (hp_Cube(i, m, q + 3 * k); sp_srcL[s * SP_MAXP + k] = (hp_Act[n] === 2); k += 1;);
             i += 4;
         );
     );
@@ -1560,6 +1570,46 @@ local(s)
         s += 1;
     );
     sp_defSeq += 1;
+);
+// (2026-12-15) The name of the source s into dst (empty : none) ; returns dst
+function sp_SrcName(s, dst)
+local(a, i, c)
+(
+    strcpy(dst, "");
+    ((s > 0) && (s < SP_NSRC)) ? (
+        a = sp_srcNm + s * SP_NML;
+        i = 0;
+        while ((i < SP_NML) && ((c = a[i]) > 0)) ( sprintf(#sp_nmch, "%c", c); strcat(dst, #sp_nmch); i += 1; );
+    );
+    dst;
+);
+// the name of the source s set from the string nm (0 : none) into the words at a (SP_NML) ; the quotes become ', | becomes
+// / (as cf_NewW : they would end the name in an export, cut a menu)
+function sp_NmPut(a, nm)
+local(n, i, c)
+(
+    memset(a, 0, SP_NML);
+    n = (nm != 0) ? min(SP_NML - 1, strlen(nm)) : 0;
+    i = 0;
+    loop(n,
+        c = str_getchar(nm, i, 'cu');
+        a[i] = (c === '"') ? 39 : (c === '|') ? '/' : c;
+        i += 1;
+    );
+);
+// " (name)" or "" for the menus and the texts, into dst
+function sp_SrcLabel(s, dst)
+(
+    (strlen(sp_SrcName(s, #sp_nmw)) > 0) ? sprintf(dst, "  %s", #sp_nmw) : strcpy(dst, "");
+    dst;
+);
+// the count of the LFE points of the source s
+function sp_SrcLfe(s)
+local(k, c)
+(
+    c = 0; k = 0;
+    ((s > 0) && (s < SP_NSRC)) ? loop(sp_srcN[s], sp_srcL[s * SP_MAXP + k] ? (c += 1); k += 1;);
+    c;
 );
 HP_Tagets = make_array(129);
 HP_Power = make_array(129);
@@ -1840,6 +1890,7 @@ local (sik, pp)
     // the sources of the spatial projectors (their numbers in the projectors stay : a source defined again is used)
     memset(sp_srcN, 0, SP_NSRC);
     memset(sp_srcSpk, 0, SP_NSRC);
+    memset(sp_srcNm, 0, SP_NSRC * SP_NML); memset(sp_srcL, 0, SP_NSRC * SP_MAXP); // (2026-12-15)
     memset(hpl_def, 0, HPL_N); hpl_cur = -1; // (2026-12-01 : the named layouts of the speakers)
     // (2026-11-18) the speakers too (hppos : their positions, frame, size, activations ; before, "clear" kept them)
     HP_Positions = 0;
@@ -1912,6 +1963,8 @@ kxw_closed = mSL_symbol("closed");
 kxw_open = mSL_symbol("open");
 kxw_bgcolor = mSL_symbol("bgcolor");
 kxw_On = mSL_symbol("On");
+kxw_Sub = mSL_symbol("Sub"); // (2026-12-15) hppos : a speaker for the LFE points of the sources (not in the spatial laws)
+kxw_LFE = mSL_symbol("LFE"); // (2026-12-15) "source n : k < LFE" : an LFE point (to the Sub speakers)
 kxw_frame = mSL_symbol("frame");   // hppos (2026-11-18) : the frame of the coordinates (Espaces-Set-Table, hp_End)
 kxw_size = mSL_symbol("size");     // hppos : the real dimensions of the cube, in metres
 kxw_Metres = mSL_symbol("Metres"); kxw_Meters = mSL_symbol("Meters"); // hppos frame Metres : the coordinates in metres
@@ -3235,6 +3288,9 @@ function pns_Host_Modules(itdsp)
     // modules are saved)
     blockScenes = (itdsp += 1);
     blockDispNames[blockScenes] = "Scenes";
+    // the module "Bass" (2026-12-15, see Espaces-Bass : the bass manager ; after "Scenes" : the numbers of the modules are saved)
+    blockBass = (itdsp += 1);
+    blockDispNames[blockBass] = "Bass";
     pns_GrpCnt = 10;
     pns_RmU = 1; // (2026-12-08) the item "Remove unused modules" of the Studio menu (mSL_Panes ; d3_RmUnused)
     pns_UDel = 1; // (2026-12-14) the item "Delete a user module" (Action ; mSL_UserModules, umd_DelMenu)
@@ -3293,6 +3349,8 @@ crv_trjHost = 1; // (2026-11-29 : the curves and the trajectories of the modules
 <? include("CMGS-libs/Espaces-Reverb.jsfx-inc"); ?>
 // (2026-12-05) the listening points, the modules "Listener A" ... "D" (see Espaces-Listener ; after Reverb : rvb_Menu, RVB_K)
 <? include("CMGS-libs/Espaces-Listener.jsfx-inc"); ?>
+// (2026-12-15) the bass manager, the last stage before the limiters (see Espaces-Bass ; after Set-Table : bst_s, bst_rdy)
+<? include("CMGS-libs/Espaces-Bass.jsfx-inc"); ?>
 
 // The modules "Global", "Projector A" ... "H" and "Projectors" : the settings of the projectors (part 2 : after sliderevent)
 <? prv_part = 1; include("CMGS-libs/Espaces-Projectors.jsfx-inc"); ?>
@@ -3352,6 +3410,7 @@ fm_Init();
         Metas           Meta "name" ... End : the meta-algorithms (ma_XpMark, ma_XpBody)
         Reverbs         Reverb A ... D : their settings, the sends and the dry of the projectors (rvb_XText)
         Listeners       Listener A ... D (lsn_XText)
+        Bass            Bass ... End : the bass manager (bm_XText)
         Background      bgcolor : the colors of the background, when they were set
     The session : all of them ; the profile (the stable environment) : Clear, the place, the diffusion, Background, Layout,
     GUI ; the selection by default : all but Clear.
@@ -3483,6 +3542,7 @@ function scr_HostPart(tag, kind) local(i, q)
     ) :
     (tag === 'rvb') ? ( esp_xBody = 1; i = 0; loop(RVB_N, rvb_XText(i); i += 1;); esp_xBody = 0; ) :
     (tag === 'lsn') ? ( esp_xBody = 1; i = 0; loop(LSN_N, lsn_XText(i); i += 1;); esp_xBody = 0; ) :
+    (tag === 'bas') ? ( esp_xBody = 1; bm_XText(); esp_xBody = 0; ) : // (2026-12-15 : the bass manager)
     (tag === 'bgc') ? ( sprintf(#esp_xl, "settings(data( bgcolor 0x%06X 0x%06X ; ));", cg_bg1, cg_bg2); xpt_Line(#esp_xl); );
 );
 // (2026-12-08) no item of its own in the menu Action (see mSL_Settings)
@@ -3760,6 +3820,7 @@ scr_PartAdd('sbr', "Sound Brushes", "Meta", i__p);
 scr_PartAdd('mta', "Metas", "Meta", i__p);
 scr_PartAdd('rvb', "Reverbs", "Effects", i__p);
 scr_PartAdd('lsn', "Listeners", "Effects", i__p);
+scr_PartAdd('bas', "Bass", "Effects", i__p); // (2026-12-15 : the bass manager, see Espaces-Bass)
 scr_PartAdd('bgc', "Background", "Interface", i__a);
 
 // Default configuration : the tabs of pns_Init, 1 empty pane each (no module shown by default : 2026-11-10 ; 2026-12-12, the
@@ -5538,6 +5599,8 @@ fm_Block();
 rvb_Block();
 // the listening points : the speakers and the settings staged by @gfx, the targets, the ramps (2026-12-05, see Espaces-Listener)
 lsn_Block();
+// the bass manager : its configuration published by @gfx (2026-12-15, see Espaces-Bass)
+bm_Block();
 // (2026-12-05) the taps of the levels asked by the views Space A ... D (see lvt_smp in @init) ; a tap turned on starts
 // from silence
 b__i = 0; b__t = time_precise();
@@ -6294,6 +6357,8 @@ lvt_on[0] ? ( s__lk = 0; loop(actchout, lvt_smp[s__lk] = max(lvt_smp[s__lk], abs
 // (2026-12-03) the reverbs : each one on its bus, its wet signal to the outputs (see Espaces-Reverb)
 rvb_Sample();
 s__t3 = time_precise(); cpu_acc[2] += s__t3 - s__t2; // the cost of the reverbs
+// (2026-12-15) the bass manager : the speakers high-passed, their low parts to the speakers marked Sub (see Espaces-Bass)
+bm_Sample();
 
 // the modules "Limiter", "VU meter" on the outputs (see GM-Meters-Modules)
 fm_act ? fm_Sample(1, outputs, actchout);
@@ -6424,8 +6489,10 @@ lsn_Serialize();
 scr_Serialize();
 // the user modules (2026-12-12, see mSL_UserModules : their descriptions ; older projects end before it)
 umd_Serialize();
-// the projectors taken by the user modules (2026-12-14 : their state before them ; the last record : older projects end before it)
+// the projectors taken by the user modules (2026-12-14 : their state before them ; older projects end before it)
 d3u_TkSerialize();
+// the bass manager (2026-12-15, see Espaces-Bass ; the last record : older projects end before it)
+bm_Serialize();
 
 
 @gfx
@@ -8277,6 +8344,7 @@ function d3_ClearAll() local(v, i, e)
     rvb_Init(); rvb_spQ = 0; memset(rvb_spB, 0, RVB_N);
     // the listeners (lsn_Init : their outputs off), the meters (fm_Defaults turns the VU meter A on : off)
     lsn_Init();
+    bm_Init(); // (2026-12-15 : the bass manager Off)
     fm_Defaults(); i = 0; loop(FM_NM, fm_st[i * FM_SW + fm_sOn] = 0; i += 1;);
     // the spatial settings, the trajectories (no source : prv_ClearAll)
     i = 0; loop(SP_NP, sp_Default(i); i += 1;);
@@ -8374,6 +8442,9 @@ function show_Module(igb)
     (igb === blockScenes) ? (
         show_Scenes_Pad(blockScenes); // (the module "Scenes", 2026-12-15, Espaces-Scenes)
     ) :
+    (igb === blockBass) ? (
+        show_Bass_Pad(blockBass); // (the module "Bass", 2026-12-15, Espaces-Bass)
+    ) :
     pns_IsUser(igb) ? (
         umd_Show(igb); // (the user modules, 2026-12-12, mSL_UserModules)
     );
@@ -8412,6 +8483,8 @@ rvb_Gfx();
 mb_RvbReq(); // (2026-12-03 : the LFO of the preset Spirale, see Espaces-Meta)
 // the listening points : the room, the speakers, their settings staged (2026-12-05, see Espaces-Listener)
 lsn_Gfx();
+// the bass manager : the speakers, the Sub, the settings staged (2026-12-15, see Espaces-Bass)
+bm_Gfx();
 // the module "Settings" : a blank instance (its profile), the prompt of the name closed, an export written (2026-12-05)
 scr_Frame();
 // the user modules : those loaded with the project, those staged by the settings ; the Studio menu (2026-12-12, see

@@ -39,6 +39,7 @@ The user can also add a module by hand: Shift + right clic in the window, Studio
 | `Reverb A` ... `Reverb D` | the four reverbs; projector sends and dry levels |
 | `VU meter A` ... `VU meter D` | level meters of the outputs |
 | `Limiter A` ... `Limiter D` | output limiters (recommended with reverbs and many sources) |
+| `Bass` | the bass manager: On/Off, order, law, LFE low-pass, Check (the assignments in the log), Export; crossover, Sub and LFE gains |
 
 ## System
 

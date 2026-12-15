@@ -1,0 +1,579 @@
+/*
+    Espaces-Bass.jsfx-inc  (2026-12-15, the user : MCBM-128 as the last stage of Espaces, set from hppos)
+
+    The bass manager of Espaces : after the reverbs, before the modules Limiter / VU meter of the outputs (CMGS-Internals,
+    chapter "Le gestionnaire de graves d'Espaces"). Set automatically from the speakers of hppos : the speakers marked Sub
+    (hp_Act 2) are the subwoofers ; each active speaker (hp_Act 1, on an output in use) is high-passed at the crossover
+    frequency, its low part goes to the subwoofers by a law : Nearest (the nearest one), Distance (all of them, in 1 / d,
+    normalized in power), All (all of them, equally, normalized in power). The low parts are summed per subwoofer first,
+    then low-passed once per subwoofer (the filters are linear : the same as low-passing each speaker, for N + S filters
+    instead of 2 N). Linkwitz-Riley crossovers as MCBM-128 : LR2 (two 1st order sections, the low part inverted), LR4 (two
+    Butterworth sections), LR8 (four sections) ; the high and the low parts sum flat. What the outputs of the subwoofers
+    already carry (the LFE points of the sources, a direct routing) is kept, times the LFE gain, low-passed if asked (lfelp,
+    two Butterworth sections). The speakers Off, the outputs without position, are not touched. No subwoofer : nothing done.
+
+    The settings (bm_ed, saved : record 'bas1', the last one) : on (0 Off, 1 On), the frequency (Hz), the order (0 LR2, 1
+    LR4, 2 LR8), the law (0 Nearest, 1 Distance, 2 All), the gain of the subwoofers (dB : the sum of the low parts), the gain
+    of the LFE (dB : what their outputs already carry), the low-pass of the LFE (Hz, 0 : none). Default Off : a project is
+    unchanged until it is turned on (settings block "Bass ... End", see bst_Tb in Espaces-Set-Table).
+
+    The threads : @gfx (bm_Gfx, at each run, even when the window is closed) builds the configuration when the speakers,
+    the outputs in use, the rate or the settings change, into the buffer not in use (bm_cfg, 2 x BM_W words), then
+    publishes it (bm_pend) ; @block (bm_Block) takes it (bm_act ; the states of the filters cleared when their structure
+    changes) ; @sample (bm_Sample) filters.
+
+    Included after Espaces-Listener. Prefix bm_ (functions, arrays), BM_ (constants).
+*/
+
+BM_NS = 16;             // subwoofers at most
+BM_S = 8;               // words of the settings
+BM_On = 0; BM_Fq = 1; BM_Ord = 2; BM_Law = 3; BM_SubG = 4; BM_LfeG = 5; BM_LfeLp = 6;
+// the configuration published (one buffer) : 0 on, 1 the sections, 2 the sign of the low part, 3 the speakers, 4 the
+// subwoofers, 5 their gain, 6 the gain of the LFE, 7 the low-pass of the LFE (0 / 1) ; 8 ... 27 the high-pass sections
+// (b0 b1 b2 a1 a2 each), 28 ... 47 the low-pass ones, 48 ... 57 the low-pass of the LFE ; from BM_SO the outputs of the
+// subwoofers (0 ...) ; from BM_MO the speakers : the output, then the weights toward the BM_NS subwoofers
+BM_SO = 64; BM_MO = BM_SO + BM_NS; BM_MW = 1 + BM_NS;
+BM_W = BM_MO + 128 * BM_MW;
+BM_FMin = 20; BM_FMax = 400;
+
+bm_ed = make_array(BM_S);       // the settings (@gfx, saved)
+bm_cfg = make_array(2 * BM_W);  // the configurations published
+bm_act = 0; bm_pend = 0;        // the buffer in use (@block), the one published (@gfx)
+bm_zh = make_array(128 * 8);    // (@sample) the states of the high-pass filters (per output : 4 sections x 2)
+bm_zl = make_array(BM_NS * 8);  // the states of the low-pass filters (per subwoofer)
+bm_zf = make_array(BM_NS * 4);  // the states of the low-pass of the LFE (per subwoofer)
+bm_acc = make_array(BM_NS);     // the low parts summed per subwoofer
+bm_pos = make_array(128 * 4);   // (@gfx) the positions of the speakers (cube, hp_Cube), their output, their kind
+bm_wq = make_array(4);          // (@gfx) the weights of the distances (hp_Weights)
+bm_hdr = make_array(4);         // (bm_Serialize)
+bm_hHP = -1; bm_hSeq = -1; bm_out = -1; bm_sr = -1; bm_chg = 1; // (@gfx) the state built
+bm_nM = 0; bm_nS = 0; bm_lOn = 0; // (@gfx) the speakers and subwoofers of the last configuration built, on when logged
+strcpy(#bm_t, ""); strcpy(#bm_w, "");
+
+function bm_Init()
+(
+    memset(bm_ed, 0, BM_S);
+    bm_ed[BM_On] = 0; bm_ed[BM_Fq] = 80; bm_ed[BM_Ord] = 1; bm_ed[BM_Law] = 1;
+    bm_ed[BM_SubG] = 0; bm_ed[BM_LfeG] = 0; bm_ed[BM_LfeLp] = 0;
+    bm_chg = 1;
+);
+bm_Init();
+
+// The settings kept in their ranges
+function bm_Keep() local(e)
+(
+    e = bm_ed;
+    e[BM_On] = e[BM_On] ? 1 : 0;
+    e[BM_Fq] = max(BM_FMin, min(BM_FMax, e[BM_Fq]));
+    e[BM_Ord] = max(0, min(2, e[BM_Ord]|0));
+    e[BM_Law] = max(0, min(2, e[BM_Law]|0));
+    e[BM_SubG] = max(-40, min(20, e[BM_SubG]));
+    e[BM_LfeG] = max(-40, min(20, e[BM_LfeG]));
+    e[BM_LfeLp] = (e[BM_LfeLp] <= 0) ? 0 : max(BM_FMin, min(BM_FMax, e[BM_LfeLp]));
+);
+
+// A section of filter (b0 b1 b2 a1 a2) at d : low-pass (hp 0) or high-pass (hp 1) at the frequency f ; q 0 : a 1st order
+// section, else a 2nd order one of this Q (as mkLop, mkHip of MCBM-128)
+function bm_Sec(d, f, q, hp) local(w, cs, al, a0, k)
+(
+    f = max(10, min(f, 0.45 * srate));
+    (q == 0) ? (
+        k = tan($pi * f / srate);
+        hp ? ( d[0] = 1 / (1 + k); d[1] = - d[0]; ) : ( d[0] = d[1] = k / (1 + k); );
+        d[2] = 0; d[3] = (k - 1) / (k + 1); d[4] = 0;
+    ) : (
+        w = 2 * $pi * f / srate; cs = cos(w); al = sin(w) / (2 * q); a0 = 1 + al;
+        hp ? ( d[0] = d[2] = (1 + cs) / 2 / a0; d[1] = -(1 + cs) / a0; ) : ( d[0] = d[2] = (1 - cs) / 2 / a0; d[1] = (1 - cs) / a0; );
+        d[3] = -2 * cs / a0; d[4] = (1 - al) / a0;
+    );
+);
+
+// The order and the law as texts
+function bm_OrdName(v, s) ( strcpy(s, (v === 0) ? "LR2" : (v === 2) ? "LR8" : "LR4"); s; );
+function bm_LawName(v, s) ( strcpy(s, (v === 0) ? "Nearest" : (v === 2) ? "All" : "Distance"); s; );
+
+// (@gfx) The configuration built into the buffer b : the speakers, the subwoofers, the weights, the filters
+function bm_Build(b) local(c, e, i, n, m, k, nm, ns, q1, q2, s, d, x, y, z, j, best, bd, p, wx, wy, wz)
+(
+    c = bm_cfg + b * BM_W; e = bm_ed;
+    memset(c, 0, BM_W);
+    // the speakers and the subwoofers of hppos, on the outputs in use, in the cube (hp_Cube) ; the real proportions
+    nm = ns = 0; k = 0;
+    (HP_Positions > 0) ? (
+        n = HP_Positions[-1]; m = hp_Old();
+        i = 0;
+        while ((i < n) && (k < 128)) (
+            p = HP_Positions[i];
+            ((p >= 1) && (p <= min(128, actchout)) && ((hp_Act[p] === 1) || ((hp_Act[p] === 2) && (ns < BM_NS)))) ? (
+                hp_Cube(i, m, bm_pos + 4 * k);
+                bm_pos[4 * k + 3] = (hp_Act[p] === 2) ? -p : p; // (a subwoofer : negative)
+                (hp_Act[p] === 2) ? (c[BM_SO + ns] = p - 1; ns += 1;) : (nm += 1);
+                k += 1;
+            );
+            i += 4;
+        );
+    );
+    hp_Weights(bm_wq); wx = bm_wq[0]; wy = bm_wq[1]; wz = bm_wq[2];
+    bm_nM = nm; bm_nS = ns;
+    c[0] = (e[BM_On] && (ns > 0) && (nm > 0)) ? 1 : 0;
+    // the filters (Linkwitz-Riley)
+    (e[BM_Ord] === 0) ? ( c[1] = 2; c[2] = -1; q1 = q2 = 0; ) :
+    (e[BM_Ord] === 1) ? ( c[1] = 2; c[2] = 1; q1 = q2 = 0.7071067812; ) :
+                        ( c[1] = 4; c[2] = 1; q1 = 0.5411961001; q2 = 1.3065629649; );
+    j = 0;
+    loop(4,
+        bm_Sec(c + 8 + 5 * j, e[BM_Fq], (j & 1) ? q2 : q1, 1);
+        bm_Sec(c + 28 + 5 * j, e[BM_Fq], (j & 1) ? q2 : q1, 0);
+        j += 1;
+    );
+    c[5] = 10 ^ (e[BM_SubG] / 20); c[6] = 10 ^ (e[BM_LfeG] / 20);
+    c[7] = (e[BM_LfeLp] > 0) ? 1 : 0;
+    c[7] ? ( bm_Sec(c + 48, e[BM_LfeLp], 0.7071067812, 0); bm_Sec(c + 53, e[BM_LfeLp], 0.7071067812, 0); );
+    // the speakers and their weights toward the subwoofers
+    c[3] = nm; c[4] = ns;
+    m = c + BM_MO; i = 0;
+    loop(k,
+        (bm_pos[4 * i + 3] > 0) ? (
+            m[0] = bm_pos[4 * i + 3] - 1;
+            x = bm_pos[4 * i]; y = bm_pos[4 * i + 1]; z = bm_pos[4 * i + 2];
+            (e[BM_Law] === 2) ? (
+                j = 0; loop(ns, m[1 + j] = 1 / sqrt(ns); j += 1;);
+            ) : (
+                // the distances to the subwoofers (in the order of c[BM_SO ...] : the negative entries of bm_pos)
+                s = 0; j = 0; best = 0; bd = 10^30; p = 0;
+                loop(k,
+                    (bm_pos[4 * p + 3] < 0) ? (
+                        d = sqrt(sqr((bm_pos[4 * p] - x) * wx) + sqr((bm_pos[4 * p + 1] - y) * wy) + sqr((bm_pos[4 * p + 2] - z) * wz));
+                        (d < bd) ? (bd = d; best = j;);
+                        m[1 + j] = 1 / max(0.05, d); s += sqr(m[1 + j]);
+                        j += 1;
+                    );
+                    p += 1;
+                );
+                (e[BM_Law] === 0) ? (
+                    j = 0; loop(ns, m[1 + j] = (j === best) ? 1 : 0; j += 1;);
+                ) : (
+                    s = (s > 0) ? 1 / sqrt(s) : 0;
+                    j = 0; loop(ns, m[1 + j] *= s; j += 1;);
+                );
+            );
+            m += BM_MW;
+        );
+        i += 1;
+    );
+);
+
+// (@gfx) A line of the log : the state of the bass manager
+function bm_Log() local(e, i)
+(
+    e = bm_ed;
+    !e[BM_On] ? strcpy(#bm_t, "Bass : Off") : (bm_nS === 0) ? strcpy(#bm_t, "Bass : On, but no speaker marked Sub (hppos) : nothing done") : (
+        sprintf(#bm_t, "Bass : On, %g Hz %s, law %s, sub %g dB, LFE %g dB%s : %d speakers -> %d Sub (", e[BM_Fq],
+            bm_OrdName(e[BM_Ord], #bm_w), bm_LawName(e[BM_Law], #bm_w2), e[BM_SubG], e[BM_LfeG],
+            (e[BM_LfeLp] > 0) ? sprintf(#bm_w3, ", LFE low-pass %g Hz", e[BM_LfeLp]) : "", bm_nM, bm_nS);
+        i = 0; loop(bm_nS, sprintf(#bm_w, "%s%d", i ? " " : "", bm_cfg[(1 - bm_act) * BM_W + BM_SO + i] + 1); strcat(#bm_t, #bm_w); i += 1;);
+        strcat(#bm_t, ")");
+    );
+    mSL_log(SysLogBox, #bm_t);
+);
+
+// (@gfx) The blocks Bass of the settings (bst_s, bst_rdy : see bst_Tb in Espaces-Set-Table) applied
+function bm_SetApply() local(i, t)
+(
+    bst_rdy ? (
+        bst_rdy = 0;
+        t = 0; i = 0;
+        loop(BM_S, bst_s[2 * i + 1] ? (bm_ed[i] = bst_s[2 * i]; t += 1;); i += 1;);
+        memset(bst_s, 0, 2 * BM_S);
+        (t > 0) ? (
+            bm_Keep(); bm_chg = 1; prv_dirty = 1; prv_dirtyT = time_precise();
+            sprintf(#bm_t, "Bass : read from settings (%d keys)", t); mSL_log(SysLogBox, #bm_t);
+        );
+    );
+);
+
+// (@gfx, at each run) a change of the speakers, of the outputs in use, of the rate, of the settings : the configuration
+// built again and published (when @block took the former one)
+function bm_Gfx()
+(
+    bm_SetApply();
+    ((HP_Positions !== bm_hHP) || (hp_Seq !== bm_hSeq) || (actchout !== bm_out) || (srate !== bm_sr) || bm_chg) ? (
+        (bm_pend === bm_act) ? (
+            bm_Build(1 - bm_act);
+            // (the log : while on, and when turned off)
+            (bm_ed[BM_On] || bm_lOn) ? bm_Log(); bm_lOn = bm_ed[BM_On];
+            bm_hHP = HP_Positions; bm_hSeq = hp_Seq; bm_out = actchout; bm_sr = srate; bm_chg = 0;
+            bm_pend = 1 - bm_act;
+        );
+    );
+);
+
+// (@block) the configuration published taken ; the states of the filters cleared when their structure changes
+function bm_Block() local(a, b)
+(
+    (bm_pend !== bm_act) ? (
+        a = bm_cfg + bm_act * BM_W; b = bm_cfg + bm_pend * BM_W;
+        ((a[0] !== b[0]) || (a[1] !== b[1]) || (a[7] !== b[7])) ? (
+            memset(bm_zh, 0, 128 * 8); memset(bm_zl, 0, BM_NS * 8); memset(bm_zf, 0, BM_NS * 4);
+        );
+        bm_act = bm_pend;
+    );
+);
+
+// (@sample, after the reverbs) the speakers high-passed, their low parts summed per subwoofer, low-passed, added to what
+// the subwoofers carry (times the LFE gain, low-passed if asked)
+function bm_Sample() local(c, nsec, nm, ns, m, o, x, y, a, z, h, j)
+(
+    c = bm_cfg + bm_act * BM_W;
+    c[0] ? (
+        nsec = c[1]; nm = c[3]; ns = c[4];
+        memset(bm_acc, 0, ns);
+        m = c + BM_MO;
+        loop(nm,
+            o = m[0]; x = outputs[o];
+            y = x; z = bm_zh + 8 * o; h = c + 8;
+            loop(nsec,
+                a = h[0] * y + z[0];
+                z[0] = h[1] * y - h[3] * a + z[1];
+                z[1] = h[2] * y - h[4] * a;
+                y = a; h += 5; z += 2;
+            );
+            outputs[o] = y;
+            j = 0; loop(ns, bm_acc[j] += x * m[1 + j]; j += 1;);
+            m += BM_MW;
+        );
+        j = 0;
+        loop(ns,
+            o = c[BM_SO + j];
+            x = outputs[o] * c[6];
+            c[7] ? (
+                z = bm_zf + 4 * j; h = c + 48;
+                loop(2,
+                    a = h[0] * x + z[0];
+                    z[0] = h[1] * x - h[3] * a + z[1];
+                    z[1] = h[2] * x - h[4] * a;
+                    x = a; h += 5; z += 2;
+                );
+            );
+            y = bm_acc[j]; z = bm_zl + 8 * j; h = c + 28;
+            loop(nsec,
+                a = h[0] * y + z[0];
+                z[0] = h[1] * y - h[3] * a + z[1];
+                z[1] = h[2] * y - h[4] * a;
+                y = a; h += 5; z += 2;
+            );
+            outputs[o] = x + y * c[2] * c[5];
+            j += 1;
+        );
+    );
+);
+
+// The settings saved with the project : record 'bas1' (the last one : older projects end before it)
+function bm_Serialize()
+(
+    (file_avail(0) >= 0) ? (
+        (file_avail(0) > 0) ? (
+            memset(bm_hdr, 0, 4);
+            load_mem(0, bm_hdr, 4);
+            ((bm_hdr[0] === 'bas1') && (bm_hdr[1] === BM_S)) ? (
+                load_mem(0, bm_ed, BM_S);
+                bm_Keep(); bm_chg = 1;
+                mSL_log(SysLogBox, "The bass manager loaded");
+            );
+        );
+    ) : (
+        bm_hdr[0] = 'bas1'; bm_hdr[1] = BM_S; bm_hdr[2] = bm_hdr[3] = 0;
+        save_mem(0, bm_hdr, 4);
+        save_mem(0, bm_ed, BM_S);
+    );
+);
+
+/*
+    (2026-12-15, step 2) The module "Bass" : a pad (the state, the order, the law, the low-pass of the LFE, Check, Export,
+    the speakers and the Sub, Action), a text (the state, the speakers sent to each Sub : those whose weight is the
+    largest toward it), the sliders (the crossover, the gain of the Sub, the gain of the LFE). Check : the assignments in
+    the log (each speaker, its weights), what hppos and the outputs leave aside. Export : settings(data( Bass ... End ))
+    as a script in the folder Data of the project (error 2529).
+*/
+BM_PSIZ = 8;
+BM_TL = 4;                      // the lines of the Sub in the text, at most
+pad_BAS = make_jpad(ui_jpad_ty_act | ui_jpad_mk_labs | ui_jpad_mk_colors, 1, 8, BM_PSIZ);
+ui_jpad_label(pad_BAS, "Bass", 0);
+pad_BAS_Labs = pad_BAS + pad_BAS[ui_jpad_labs];
+pad_BAS_Colrs = pad_BAS + pad_BAS[ui_jpad_clrs];
+i__k = 0; loop(BM_PSIZ, pad_BAS_Colrs[i__k] = Col_Inactive; pad_BAS_Labs[i__k] = ""; i__k += 1;);
+bm_LpList = "Off|60|80|100|120|150|200";
+bm_LpN = 7;
+bm_LpV = make_array(8); bm_LpV[0] = 0; bm_LpV[1] = 60; bm_LpV[2] = 80; bm_LpV[3] = 100; bm_LpV[4] = 120; bm_LpV[5] = 150; bm_LpV[6] = 200;
+bm_xLog = 0;                    // 1 : the text of the settings to the log (Settings -> log)
+bm_seen = make_array(129);      // (bm_Check) the outputs that have a position
+strcpy(#bm_mnu, ""); strcpy(#bm_it, ""); strcpy(#bm_st, ""); strcpy(#bm_l1, ""); strcpy(#bm_x1, ""); strcpy(#bm_x2, "");
+strcpy(#bm_xf, ""); strcpy(#bm_tl0, ""); strcpy(#bm_tl1, ""); strcpy(#bm_tl2, ""); strcpy(#bm_tl3, ""); strcpy(#bm_tl4, "");
+
+function bm_Dirty() ( bm_chg = 1; prv_dirty = 1; prv_dirtyT = time_precise(); );
+// the configuration built last (published, or in use)
+function bm_Cfg() ( bm_cfg + bm_pend * BM_W; );
+// the Sub (0 ...) toward which the speaker m (its words in the configuration) sends the most
+function bm_Dom(m, ns) local(j, b, v)
+(
+    b = 0; v = -1; j = 0;
+    loop(ns, (m[1 + j] > v) ? ( v = m[1 + j]; b = j; ); j += 1;);
+    b;
+);
+// The line of the Sub j into dst : "Sub 25 : 1 2 3 ..." (the speakers whose weight is the largest toward it) ; the law
+// All : one line for all of them
+function bm_SubLine(j, dst) local(c, m, n, k, o)
+(
+    c = bm_Cfg(); n = 0;
+    sprintf(dst, "Sub %d :", c[BM_SO + j] + 1);
+    m = c + BM_MO; k = 0;
+    loop(c[3],
+        (bm_Dom(m, c[4]) === j) ? (
+            (strlen(dst) < 200) ? ( sprintf(#bm_it, " %d", m[0] + 1); strcat(dst, #bm_it); ) :
+                (n === 0) ? ( strcat(dst, " ..."); n = 1; );
+            k += 1;
+        );
+        m += BM_MW;
+    );
+    (k === 0) ? strcat(dst, " none") : ( sprintf(#bm_it, "  (%d)", k); strcat(dst, #bm_it); );
+    dst;
+);
+// The line of the text i (0 : the state ; 1 ... : the Sub) into dst
+function bm_TextLine(i, dst) local(c, e, j)
+(
+    c = bm_Cfg(); e = bm_ed;
+    (i === 0) ? (
+        (bm_nS === 0) ? strcpy(dst, "No speaker marked Sub in hppos (n < x y z Sub) : nothing done.") :
+        (bm_nM === 0) ? strcpy(dst, "No active speaker on the outputs in use : nothing done.") :
+        sprintf(dst, "%s : %d speakers %s at %g Hz (%s), their lows to %d Sub (%s).", e[BM_On] ? "On" : "Off", bm_nM,
+            e[BM_On] ? "high-passed" : "would be high-passed", e[BM_Fq], bm_OrdName(e[BM_Ord], #bm_x1), bm_nS,
+            bm_LawName(e[BM_Law], #bm_x2));
+    ) : (
+        j = i - 1;
+        (e[BM_Law] === 2) ? (
+            (j === 0) ? (
+                strcpy(dst, "Sub"); j = 0;
+                loop(bm_nS, sprintf(#bm_it, " %d", c[BM_SO + j] + 1); strcat(dst, #bm_it); j += 1;);
+                sprintf(#bm_it, " : all the %d speakers, equally.", bm_nM); strcat(dst, #bm_it);
+            ) : strcpy(dst, "");
+        ) : (
+            ((i === BM_TL) && (bm_nS > BM_TL)) ? sprintf(dst, "... and %d Sub more (Check : all of them in the log)", bm_nS - BM_TL + 1) :
+                bm_SubLine(j, dst);
+        );
+    );
+    dst;
+);
+// the number of lines of the text
+function bm_TextN() ( ((bm_nS === 0) || (bm_nM === 0)) ? 1 : (bm_ed[BM_Law] === 2) ? 2 : 1 + min(BM_TL, bm_nS); );
+
+// Check : the assignments in the log ; what hppos and the outputs leave aside
+function bm_Check() local(c, e, i, n, p, a, nOn, nSub, nOff, nBey, nOver, nNo, m, j, k, ns)
+(
+    c = bm_Cfg(); e = bm_ed;
+    sprintf(#bm_l1, "Bass : check : %s, %g Hz %s, law %s, sub %g dB, LFE %g dB, LFE low-pass %s", e[BM_On] ? "On" : "Off",
+        e[BM_Fq], bm_OrdName(e[BM_Ord], #bm_x1), bm_LawName(e[BM_Law], #bm_x2), e[BM_SubG], e[BM_LfeG],
+        (e[BM_LfeLp] > 0) ? sprintf(#bm_it, "%g Hz", e[BM_LfeLp]) : "Off");
+    mSL_log(SysLogBox, #bm_l1);
+    // the speakers of hppos
+    nOn = nSub = nOff = nBey = nOver = 0; memset(bm_seen, 0, 129);
+    (HP_Positions > 0) ? (
+        n = HP_Positions[-1]; i = 0;
+        while (i < n) (
+            p = HP_Positions[i];
+            ((p >= 1) && (p <= 128)) ? (
+                bm_seen[p] = 1; a = hp_Act[p];
+                (p > actchout) ? ( (a > 0) ? (nBey += 1); ) :
+                (a === 1) ? (nOn += 1) : (a === 2) ? ( (nSub < BM_NS) ? (nSub += 1) : (nOver += 1); ) : (nOff += 1);
+            );
+            i += 4;
+        );
+    );
+    nNo = 0; p = 1; loop(min(128, actchout), !bm_seen[p] ? (nNo += 1); p += 1;);
+    sprintf(#bm_l1, "Bass : %d outputs in use : %d speakers On, %d Sub, %d Off (not touched), %d outputs without position (not touched)",
+        actchout, nOn, nSub, nOff, nNo);
+    mSL_log(SysLogBox, #bm_l1);
+    (nBey > 0) ? ( sprintf(#bm_l1, "Bass : %d speakers of hppos beyond the outputs in use (%d) : left aside", nBey, actchout); mSL_log(SysLogBox, #bm_l1); );
+    (nOver > 0) ? ( sprintf(#bm_l1, "Bass : %d Sub beyond %d : not used as Sub, not touched", nOver, BM_NS); mSL_log(SysLogBox, #bm_l1); );
+    (nSub === 0) ? mSL_log(SysLogBox, "Bass : no speaker marked Sub in hppos (n < x y z Sub) : nothing done") :
+    (nOn === 0) ? mSL_log(SysLogBox, "Bass : no active speaker : nothing done") : (
+        // each speaker : its weights toward the Sub (Nearest : its Sub)
+        ns = c[4]; m = c + BM_MO;
+        loop(c[3],
+            sprintf(#bm_l1, "Bass : speaker %d ->", m[0] + 1); k = 0; j = 0;
+            loop(ns,
+                (m[1 + j] > 0) ? (
+                    (e[BM_Law] === 0) ? sprintf(#bm_it, "%s Sub %d", k ? "," : "", c[BM_SO + j] + 1) :
+                        sprintf(#bm_it, "%s Sub %d %.2f", k ? "," : "", c[BM_SO + j] + 1, m[1 + j]);
+                    strcat(#bm_l1, #bm_it); k += 1;
+                );
+                j += 1;
+            );
+            mSL_log(SysLogBox, #bm_l1);
+            m += BM_MW;
+        );
+        !e[BM_On] ? mSL_log(SysLogBox, "Bass : Off : these assignments are not applied (the cell Bass, or the button of the module)");
+    );
+);
+
+// A line of the text of the settings : to the export (xpt_Line), or to the log (bm_xLog 1 : "Settings -> log")
+function bm_XL(str) ( bm_xLog ? mSL_log(SysLogBox, str) : xpt_Line(str); );
+// The text of the settings (settings(data( Bass ... End )))
+function bm_XText() local(e)
+(
+    e = bm_ed;
+    (!bm_xLog && !esp_xBody) ? ( sprintf(#bm_st, "print(\"Bass, exporte le %s.\");", xpt_Date(#bm_x2, 1)); bm_XL(#bm_st); );
+    bm_XL("settings(data(");
+    sprintf(#bm_st, "Bass  on %s  freq %g  order %s  law %s  sub %g  lfe %g  lfelp %s", e[BM_On] ? "On" : "Off", e[BM_Fq],
+        bm_OrdName(e[BM_Ord], #bm_x1), bm_LawName(e[BM_Law], #bm_x2), e[BM_SubG], e[BM_LfeG],
+        (e[BM_LfeLp] > 0) ? sprintf(#bm_it, "%g", e[BM_LfeLp]) : "Off");
+    bm_XL(#bm_st);
+    bm_XL("End");
+    bm_XL("));");
+);
+// The export : the same text, a script in the folder Data of the project
+function bm_Export() local(c)
+(
+    ((c = xpt_Ready()) !== 0) ? (
+        sprintf(#bm_st, "ERR: 2529    Bass : export : %s", (c === 1) ? "no auxiliary script (CMGS-auxiliary.eel)" :
+            (c === 2) ? "the auxiliary script CMGS-auxiliary.eel must be started again (an old version)" : "the auxiliary script is busy : try again");
+        mSL_log(SysLogBox, #bm_st); mSL_ErrNote(2529, #bm_st);
+    ) : (
+        xpt_FileName(#bm_xf, "Bass", "esp", "bass");
+        xpt_Begin();
+        bm_XText();
+        xpt_Ov ? ( strcpy(#bm_st, "ERR: 2529    Bass : export : the text is too long, nothing is written"); mSL_log(SysLogBox, #bm_st); ) : (
+            xpt_Who = 'bas'; xpt_Send(#bm_xf);
+            sprintf(#bm_st, "Bass : export : %s", #bm_xf); mSL_log(SysLogBox, #bm_st);
+        );
+    );
+);
+
+// A choice : the word w of the settings among n names (left the next, Shift the previous, right the menu)
+function bm_Choice(w, title, list, n, ev) local(m, v)
+(
+    v = bm_ed[w]|0;
+    m = (ev & ui_jpad_ev_rmc) ? rvb_Menu(title, list, n, v) : (v + ((mouse_cap & 8) ? n - 1 : 1)) % n;
+    ((m >= 0) && (m !== v)) ? ( bm_ed[w] = m; bm_Dirty(); );
+);
+// The button On/Off, the cell 0
+function bm_PwToggle() ( bm_ed[BM_On] = !bm_ed[BM_On]; bm_Dirty(); );
+// A clic on the cell c of the module
+function bm_Cell(c, ev) local(m, i, v, k)
+(
+    (c === 0) ? bm_PwToggle() :
+    (c === 1) ? bm_Choice(BM_Ord, "#The crossover (Linkwitz-Riley : the speakers and the Sub sum flat)",
+        "LR2 (12 dB / octave, the lows inverted)|LR4 (24 dB / octave)|LR8 (48 dB / octave)", 3, ev) :
+    (c === 2) ? bm_Choice(BM_Law, "#The lows of each speaker toward the Sub",
+        "Nearest (the nearest Sub)|Distance (all of them, in 1 / d, constant power)|All (all of them, equally)", 3, ev) :
+    (c === 3) ? (
+        // the low-pass of the LFE : Off, 60 ... 200 Hz (another value : by the settings)
+        v = bm_ed[BM_LfeLp]; k = 0; i = 1;
+        loop(bm_LpN - 1, (v === bm_LpV[i]) ? (k = i); i += 1;);
+        m = (ev & ui_jpad_ev_rmc) ? rvb_Menu("#The low-pass of the LFE (what the Sub already carry)", bm_LpList, bm_LpN, k) :
+            (k + ((mouse_cap & 8) ? bm_LpN - 1 : 1)) % bm_LpN;
+        ((m >= 0) && (m !== k)) ? ( bm_ed[BM_LfeLp] = bm_LpV[m]; bm_Dirty(); );
+    ) :
+    (c === 4) ? bm_Check() :
+    (c === 5) ? bm_Export() :
+    (c === 7) ? (
+        // Action
+        strcpy(#bm_mnu, "#Bass|Default settings (On / Off kept)|Check (the assignments in the log)||Settings -> log (mSL settings)|Export (mSL settings)");
+        gfx_x = mouse_x; gfx_y = mouse_y;
+        m = gfx_showmenu(#bm_mnu); uix_menu_end(m > 0);
+        (m === 2) ? ( v = bm_ed[BM_On]; bm_Init(); bm_ed[BM_On] = v; bm_Dirty(); ) :
+        (m === 3) ? bm_Check() :
+        (m === 4) ? ( bm_xLog = 1; bm_XText(); bm_xLog = 0; ) :
+        (m === 5) ? bm_Export();
+    );
+);
+
+// a slider : its word, its label
+function bm_SlLab(i)
+(
+    (i === 0) ? "Crossover (the speakers high-passed, the Sub low-passed): %.0f Hz" :
+    (i === 1) ? "Sub (the gain of the lows sent to the Sub): %.1f dB" :
+                "LFE (the gain of what the Sub already carry ; cinema : +10): %.1f dB";
+);
+
+/*
+    The module "Bass" : the pad, the text, the sliders (or dials : the rubric GUI)
+*/
+function show_Bass_Pad(blockId) local(e, h1, ht, hs, hneed, zzmi, zz, nl, i, w, r, df, lo, hi, sl, rn, tn, th)
+(
+    e = bm_ed;
+    nl = ui_jpad_fit(pad_BAS, ui_jpad_modw(3), BM_PSIZ);
+    h1 = uix_jpadHeight(nl);
+    hs = ui_jsl_h(blockId, 3, 6);
+    tn = bm_TextN(); th = ui_texth() + 2;
+    ht = tn * th + 4;
+    hneed = h1 + ht + hs + ui_jd_ctgr + 8;
+    (ui_height() >= hneed) ? (
+        ui_split_top(hneed);
+            zzmi = ui_hover();
+            keepBlockInfos(blockId);
+            zzmi ? (ui_push(); ui_color(Col_Frame); ui_border(); ui_pop(););
+            ui_jpow = e[BM_On] ? 1 : 2;
+            control_group("Bass");
+            ui_jpow_hit ? ( bm_PwToggle(); ui_GFXdoNow |= 4; );
+            ui_pad(0, ui_cg_pad_top, 0, ui_cg_pad_bottom);
+            ui_split_top(h1 + 4);
+                ui_pad(1, 2, 2, 2);
+                mSL_setStrArray(pad_BAS_Labs, BM_PSIZ);
+                (e[BM_On] && (bm_nS === 0)) ? strcpy(pad_BAS_Labs[0], "Bass : On (no Sub)") :
+                    strcpy(pad_BAS_Labs[0], e[BM_On] ? "Bass : On" : "Bass : Off");
+                sprintf(pad_BAS_Labs[1], "Order : %s", bm_OrdName(e[BM_Ord], #bm_x1));
+                sprintf(pad_BAS_Labs[2], "Law : %s", bm_LawName(e[BM_Law], #bm_x1));
+                (e[BM_LfeLp] > 0) ? sprintf(pad_BAS_Labs[3], "LFE low-pass %g Hz", e[BM_LfeLp]) : strcpy(pad_BAS_Labs[3], "LFE low-pass : Off");
+                strcpy(pad_BAS_Labs[4], "Check");
+                strcpy(pad_BAS_Labs[5], "Export (.mSL)");
+                sprintf(pad_BAS_Labs[6], "%d spk -> %d Sub", bm_nM, bm_nS);
+                strcpy(pad_BAS_Labs[7], "Action");
+                i = 0; loop(BM_PSIZ, pad_BAS_Colrs[i] = Col_P1; i += 1;);
+                pad_BAS_Colrs[0] = !e[BM_On] ? Col_P1 : (bm_nS === 0) ? Col_P6 : Color_Limegreen;
+                pad_BAS_Colrs[3] = (e[BM_LfeLp] > 0) ? Col_P2 : Col_P1;
+                pad_BAS_Colrs[4] = pad_BAS_Colrs[5] = Col_P2;
+                pad_BAS_Colrs[6] = (bm_nS === 0) ? Col_P6 : Col_InfoA;
+                pad_BAS_Colrs[7] = Col_InfoA;
+                // the roles : the state (Choice), the order, the law, the low-pass (Choice), Check, Export (Action), the
+                // count (Information), Action
+                ui_jpad_roles_set(pad_BAS, 0, (bm_nS === 0) ? "ccccaawa" : "ccccaaia");
+                d3_Pad_Modes(pad_BAS, pad_BAS_Labs, pad_BAS_Colrs, BM_PSIZ);
+                ui_jpad_mark(pad_BAS, 0, e[BM_On] && (bm_nS > 0), 0);
+                ui_jpad_mark(pad_BAS, 3, e[BM_LfeLp] > 0, 0);
+                ui_jpad_mark(pad_BAS, 4, 0, 0); ui_jpad_mark(pad_BAS, 5, 0, 0);
+                zz = control_jpad(pad_BAS, nl, ui_jfit_nc, 3);
+                (zz > 0) ? (
+                    ui_GFXdoNow |= 4;
+                    (zz & (ui_jpad_ev_lmc | ui_jpad_ev_rmc)) ? bm_Cell(pad_BAS[ui_jpad_last] - 1, zz);
+                );
+            ui_pop();
+            // the text : the state, the speakers sent to each Sub
+            ui_split_top(ht);
+                ui_pad(4, 2, 4, 2);
+                ui_pcolor(ui_jcolor_text);
+                ui_align(0, 0);
+                i = 0;
+                loop(tn,
+                    w = (i === 0) ? #bm_tl0 : (i === 1) ? #bm_tl1 : (i === 2) ? #bm_tl2 : (i === 3) ? #bm_tl3 : #bm_tl4;
+                    bm_TextLine(i, w);
+                    ui_split_top(th); ui_text(w); ui_pop();
+                    i += 1;
+                );
+            ui_pop();
+            // the settings
+            ui_pad(1, 3, 1, 0);
+            ui_jdials_begin(blockId);
+            i = 0;
+            loop(3,
+                w = (i === 0) ? BM_Fq : (i === 1) ? BM_SubG : BM_LfeG;
+                lo = (i === 0) ? BM_FMin : -40; hi = (i === 0) ? BM_FMax : 20;
+                df = (i === 0) ? 80 : 0; sl = (i === 0) ? 7 : 0; rn = (i === 0) ? 1 : 0.1;
+                r = slider_ctl(bm_SlLab(i), e[w], lo, hi, sl, df, rn);
+                (r & 8) ? ( e[w] = df; ) : (r & 1) ? ( e[w] = max(lo, min(hi, uix_jsl_val)); );
+                (r & 9) ? bm_Dirty();
+                i += 1;
+            );
+            ui_jdials_end();
+        ui_pop();
+    );
+);

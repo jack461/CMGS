@@ -26,7 +26,7 @@ diffusions 1 ... 4095, scenes and groups 1 ... 16, projector presets 0 ... 511, 
 | `prop n ( ... )` | projector preset `n` (0 ... 511), see section 2 |
 | `pload p n ;` | loads preset `n` into projector `p` (1 ... 16) |
 | `hppos ... ;` | loudspeaker positions, see section 3 |
-| `source n : k < x y z, ... ;` | spatial source `n`, see section 4 |
+| `source n "name" : k < x y z, ... ;` | spatial source `n` (the name is optional), see section 4 |
 | `source n : speakers [first last] ;` | a source made of the loudspeaker positions |
 | `trajectory n [ "name" ] [closed|open] : x y z, x y z, ... ;` | trajectory `n` (1 ... 128) of the library; points -10 ... 10, at most 1024 |
 | `pad n1 ... n16` | the 16 diffusions of the AKAI APCmini pad |
@@ -96,8 +96,9 @@ hppos frame Metres size 8 6 3
 - `frame a b` : the coordinates are in [a, b] on the three axes (`frame 0 1`, `frame -1 1`); `frame Metres` (or
   `Meters`) : in metres, in [0, X] x [0, Y] x [0, Z], with `size` required. Without `frame`: coordinates in [-5, 5].
 - `size X Y Z` : the real dimensions of the room in metres (the spatial laws then use the real proportions).
-- `Off` after a position: an inactive loudspeaker (ignored by spatial laws). `hppos 4 Off, 12 Off ;` changes only the
-  activation. `hppos clear ;` empties the layout first. Declarations add up otherwise.
+- `Off` after a position: an inactive loudspeaker (ignored by spatial laws). `Sub`: a subwoofer (ignored by spatial
+  laws; it receives the LFE points of the sources and, with the block `Bass`, the bass of the loudspeakers).
+  `hppos 4 Off, 12 Off, 25 Sub ;` changes only the activation. `hppos clear ;` empties the layout first. Declarations add up otherwise.
 - Coordinates must stay inside the frame (error 2426).
 - Named layouts: `hppos "Studio" frame ... ;` defines a layout named Studio (8 at most); `hppos use "Studio" ;` makes it
   the layout in use.
@@ -110,7 +111,10 @@ source 250 : speakers ;                      // a source whose points are the lo
 ```
 
 Source `n` (1 ... 255); point `k` (1 ... 128) receives channel `k` of the projector; x y z from -1 to 1. A point not
-given stays at the centre. The projector gets its source from a preset (`space n`, `space Mono`) or from a `Space` block.
+given stays at the centre. A name may follow the number (`source 206 "5.1" : ...`). `k < LFE` instead of the coordinates:
+an LFE channel, sent to the loudspeakers marked `Sub` in `hppos` (silent without them). The file
+`CMGS-data/Diffusions/Formats-standard.mSL` declares the usual formats as sources 201 ... 243 (2.0 ... 7.1, Atmos 5.1.2 ...
+9.1.6, Auro 9.1 ... 13.1, 22.2, octophonies A, B, C). The projector gets its source from a preset (`space n`, `space Mono`) or from a `Space` block.
 
 ## 5. Blocks
 
@@ -206,6 +210,30 @@ End
 | `room X Y Z` | room size, 0.5 ... 1000 m |
 
 Errors 2520 ... 2522.
+
+### Bass: the bass manager (the last stage before the output limiters)
+
+```
+Bass  on On  freq 80  order LR4  law Distance  sub 0  lfe 0  lfelp Off
+End
+```
+
+The loudspeakers marked `Sub` in `hppos` (16 at most) are the subwoofers; each active loudspeaker is high-passed at
+`freq`, its bass goes to the subwoofers (summed per subwoofer, then low-passed once: Linkwitz-Riley, flat sum); what the
+subwoofer outputs already carry (LFE) is kept. Off by default; nothing done without `Sub`. One block, no letter.
+
+| Key | Values |
+|---|---|
+| `on` | `On`, `Off` |
+| `freq` | crossover 20 ... 400 Hz (80 usual) |
+| `order` | `LR2` (12 dB/oct), `LR4` (24), `LR8` (48) |
+| `law` | `Nearest` (the nearest subwoofer), `Distance` (all, 1/d, constant power; default), `All` (all, equally) |
+| `sub` | gain of the bass sent to the subwoofers, -40 ... 20 dB |
+| `lfe` | gain of what the subwoofer outputs already carry, -40 ... 20 dB (cinema LFE: +10) |
+| `lfelp` | low-pass of the LFE: `Off`, or 20 ... 400 Hz (120 usual) |
+
+Advise a separate Limiter module for the subwoofer outputs (the limiters are linked: a shared one pumps with the bass).
+Errors 2527, 2528.
 
 ### Edit X: the point editors A ... D (paths, loudspeaker or source layouts drawn by hand)
 

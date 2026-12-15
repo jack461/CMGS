@@ -187,6 +187,7 @@ sp_lastPrj = 0;                 // the projector of the last view "Space" drawn 
 sp_lay = make_array(SP_NP * 2 * SP_MAXP * 3);   // the layouts of the sources (x y z)
 sp_layN = make_array(SP_NP * 2);
 sp_layM = make_array(SP_NP * 2);  // (2026-12-10) the layout is that of the source Mono (all the channels into its point)
+sp_layF = make_array(SP_NP * 2 * SP_MAXP); // (2026-12-15) its LFE points (1 : to the Sub speakers, out of the law)
 sp_lAct = make_array(SP_NP);
 sp_lPend = make_array(SP_NP);
 sp_lSrc = make_array(SP_NP);    // (@gfx) the source published, and the sp_defSeq then
@@ -198,6 +199,8 @@ sp_tPend = make_array(SP_NP);
 sp_spk = make_array(2 * 128 * 4);   // the speakers : x y z, output (0 ...)
 sp_spkN = make_array(2);
 sp_spkW = make_array(2 * 3);        // the weights of the distances (hp_Weights : the real proportions of the room)
+sp_sub = make_array(2 * 128);       // (2026-12-15) the speakers marked Sub (hppos) : their outputs (0 ...), for the LFE points
+sp_subN = make_array(2);
 sp_sAct = sp_sPend = 0;
 sp_sHP = -1; sp_sDef = -1; sp_sOut = -1; // (@gfx) the HP_Positions, sp_defSeq and actchout published
 // @block
@@ -365,28 +368,32 @@ local(p, t)
 */
 
 // The speakers of Diffusion (HP_Positions : number, x, y, z), in the cube [-1, 1] as in Space 3D (hp_Cube, by the frame
-// of hppos ; 2026-11-18), only the outputs in use (actchout) and the active speakers (hp_Act) : x y z, output (0 ...) ;
-// the weights of the distances (hp_Weights : the real proportions of the room, sp_Gains)
+// of hppos ; 2026-11-18), only the outputs in use (actchout) and the active speakers (hp_Act 1) : x y z, output (0 ...) ;
+// the weights of the distances (hp_Weights : the real proportions of the room, sp_Gains) ; (2026-12-15) the speakers
+// marked Sub (hp_Act 2) apart : their outputs, for the LFE points of the sources
 function sp_PubSpk()
-local(b, d, c, i, n, m, k)
+local(b, d, c, i, n, m, k, u, j)
 (
     b = 1 - sp_sAct; d = sp_spk + b * 512; k = 0;
+    u = sp_sub + b * 128; j = 0;
     (HP_Positions > 0) ? (
         c = HP_Positions[-1];
         m = hp_Old();
         i = 0;
         while (i < c) (
             n = HP_Positions[i];
-            ((n >= 1) && (n <= min(128, actchout)) && hp_Act[n] && (k < 128)) ? (
+            ((n >= 1) && (n <= min(128, actchout)) && (hp_Act[n] === 1) && (k < 128)) ? (
                 hp_Cube(i, m, d + 4 * k);
                 d[4*k+3] = n - 1;
                 k += 1;
             );
+            ((n >= 1) && (n <= min(128, actchout)) && (hp_Act[n] === 2) && (j < 128)) ? (u[j] = n - 1; j += 1;);
             i += 4;
         );
     );
     hp_Weights(sp_spkW + 3 * b);
     sp_spkN[b] = k;
+    sp_subN[b] = j;
     sp_sPend = b;
 );
 
@@ -398,6 +405,9 @@ local(b, d, n)
     b = 1 - sp_lAct[p]; d = sp_lay + (p * 2 + b) * SP_MAXP * 3;
     n = ((s > 0) && (s < SP_NSRC)) ? sp_srcN[s] : (s === SP_MONO) ? 1 : 0;
     (s === SP_MONO) ? memset(d, 0, 3) : (n > 0) ? memcpy(d, sp_srcP + s * SP_MAXP * 3, n * 3);
+    // (2026-12-15) its LFE points
+    memset(sp_layF + (p * 2 + b) * SP_MAXP, 0, SP_MAXP);
+    ((s > 0) && (s < SP_NSRC) && (n > 0)) ? memcpy(sp_layF + (p * 2 + b) * SP_MAXP, sp_srcL + s * SP_MAXP, n);
     sp_layN[p * 2 + b] = n; sp_layM[p * 2 + b] = (s === SP_MONO);
     sp_lSrc[p] = s; sp_lDef[p] = sp_defSeq;
     sp_lPend[p] = b;
@@ -959,7 +969,8 @@ local(st, w, lay, pos, k, x, y, z, a, sc, fx, fy, fz, rx, ry, rz, ux, uy, uz, l,
 // The gains of the n points of the projector p on the speakers (the law, the reach, the level) : the list of @sample,
 // each gain going from its current value to its target in sp_R samples ; the power sent to each output (sp_hpg)
 function sp_Gains(p, n)
-local(st, law, reach, lv, a, b2, spk, ns, pos, gc, e, hp, i, k, d, dn, s, t, g, x, y, z, c, cnt, mx, att, o, w, wx, wy, wz)
+local(st, law, reach, lv, a, b2, spk, ns, pos, gc, e, hp, i, k, d, dn, s, t, g, x, y, z, c, cnt, mx, att, o, w, wx, wy, wz,
+    lf, sb, nsb)
 (
     st = sp_st + p * SP_SS;
     law = st[sp_fLaw]; reach = max(0, st[sp_fReach]);
@@ -970,6 +981,8 @@ local(st, law, reach, lv, a, b2, spk, ns, pos, gc, e, hp, i, k, d, dn, s, t, g, 
     pos = sp_pos + p * SP_MAXP * 3;
     gc = sp_gc + p * SP_MAXP * 128;
     hp = sp_hpg + p * 128;
+    lf = sp_layF + (p * 2 + sp_lAct[p]) * SP_MAXP; // (2026-12-15) the LFE points, the Sub speakers
+    sb = sp_sub + sp_sAct * 128; nsb = sp_subN[sp_sAct];
     // the current gains (those of the list : the ramps go on from there)
     memset(gc, 0, max(n, sp_gN[p]) * 128);
     e = sp_list + p * SP_LS;
@@ -978,6 +991,23 @@ local(st, law, reach, lv, a, b2, spk, ns, pos, gc, e, hp, i, k, d, dn, s, t, g, 
     e = sp_list + p * SP_LS; cnt = 0;
     i = 0;
     loop(n,
+      lf[i] ? (
+        // (2026-12-15) an LFE point : the same gain on each Sub speaker (in power : 1 in all), at the level of the source ;
+        // no Sub speaker : silent
+        t = (nsb > 0) ? lv / sqrt(nsb) : 0;
+        k = 0;
+        loop(nsb,
+            o = sb[k];
+            c = i * 128 + o;
+            g = gc[c];
+            (((t != 0) || (abs(g) > 0.00001)) && (cnt < SP_LMAX)) ? (
+                e[0] = c; e[1] = g; e[2] = (t - g) / sp_R; e[3] = t;
+                e += 4; cnt += 1;
+                hp[o] += t * t;
+            );
+            k += 1;
+        );
+      ) : (
         x = pos[3*i]; y = pos[3*i+1]; z = pos[3*i+2];
         // the distances to the speakers (in the real proportions of the room), the nearest one
         dn = 1000; k = 0;
@@ -1020,6 +1050,7 @@ local(st, law, reach, lv, a, b2, spk, ns, pos, gc, e, hp, i, k, d, dn, s, t, g, 
             );
             k += 1;
         );
+      );
         i += 1;
     );
     e[0] = -1;
@@ -1113,6 +1144,7 @@ sp_fitScl = 1;          // 1 : the size too
 sp_fitPct = 0;          // the progress (%)
 sp_ftN = sp_ftP = sp_ftK = sp_ftNK = sp_ftCl = sp_ftRot = sp_ftScl = 0;
 sp_fs = make_array(SP_MAXP * 3);    // the source (its layout)
+sp_fi = make_array(SP_MAXP);        // (2026-12-15) the number - 1 of each point of sp_fs in the source (its LFE points left out)
 sp_fe = make_array(128 * 4);        // the speakers (x y z output)
 sp_ft = make_array(SP_MAXP * 3);    // the points transformed (or rotated, sp_FitAlign)
 sp_fa = make_array(SP_MAXP);        // the speaker of each point (index in sp_fe)
@@ -1291,18 +1323,22 @@ local(j, cl, i, tx, ty, tz)
 
 // Start the adaptation of the projector p (0 ...) : its source, the speakers ; 0 if there is nothing to adapt
 function sp_FitStart(p)
-local(st, s, n, k, sx, sy, sz, ex, ey, ez, rs, re, r)
+local(st, s, n, k, sx, sy, sz, ex, ey, ez, rs, re, r, j)
 (
     st = sp_st + p * SP_SS;
     s = 0|serialBlock[Pr7_PrjSpace + p];
-    n = ((s > 0) && (s < SP_NSRC)) ? sp_srcN[s] : 0;
+    // (2026-12-15) the points of the source but its LFE points (they go to the Sub speakers)
+    n = 0; j = 0;
+    ((s > 0) && (s < SP_NSRC)) ? loop(sp_srcN[s],
+        !sp_srcL[s * SP_MAXP + j] ? (memcpy(sp_fs + 3 * n, sp_srcP + s * SP_MAXP * 3 + 3 * j, 3); sp_fi[n] = j; n += 1;);
+        j += 1;
+    );
     ((n <= 0) || (sp_spkN[sp_sPend] <= 0)) ? (
         sprintf(#sp_log, "Space : projector %d : %s, nothing to adapt", p + 1, (n <= 0) ? "no source" : "no speaker (hppos)");
         mSL_log(SysLogBox, #sp_log);
         0;
     ) : (
         sp_ftN = n; sp_ftP = sp_spkN[sp_sPend];
-        memcpy(sp_fs, sp_srcP + s * SP_MAXP * 3, 3 * n);
         memcpy(sp_fe, sp_spk + sp_sPend * 512, 4 * sp_ftP);
         sp_ftCl = st[sp_fClamp]; sp_ftRot = sp_fitRot; sp_ftScl = sp_fitScl;
         // the means, the spreads (rms distances to the means)
@@ -1354,7 +1390,7 @@ local(p, st, i, mx, sh, k, j)
     strcpy(#sp_log, "  point > output (distance) :");
     i = 0;
     loop(sp_ftN,
-        sprintf(#sp_l2, "  %d > %d (%.3f)", i + 1, sp_fe[4 * sp_fa[i] + 3] + 1, sqrt(sp_fd[i]));
+        sprintf(#sp_l2, "  %d > %d (%.3f)", sp_fi[i] + 1, sp_fe[4 * sp_fa[i] + 3] + 1, sqrt(sp_fd[i]));
         strcat(#sp_log, #sp_l2);
         mx = max(mx, sqrt(sp_fd[i]));
         k = 0; j = 0; loop(i, (sp_fa[j] === sp_fa[i]) ? (k = 1); j += 1;);

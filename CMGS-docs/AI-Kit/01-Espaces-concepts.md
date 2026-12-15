@@ -70,6 +70,8 @@ spatial projectors (Space A shows projector 1 by default, Space B projector 2...
 - **Edit A ... D**: editors of 3D points (loudspeakers, sources, trajectories). **Curves A ... D**: envelopes and
   waveforms used by the dynamics and the modulators.
 - **User modules**: modules described by a script (`UserModule ... End`), bound to the settings of the projectors.
+- **Bass**: the bass manager, set from `hppos` (loudspeakers marked `Sub`): the loudspeakers high-passed, their bass
+  sent to the subwoofers (Linkwitz-Riley), before the output limiters.
 - **VU meter A ... D**, **Limiter A ... D**: meters and limiters on the inputs or outputs.
 
 Everything set by a script, and by the mouse, is saved with the REAPER project.
