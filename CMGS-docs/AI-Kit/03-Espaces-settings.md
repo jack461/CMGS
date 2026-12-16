@@ -102,6 +102,12 @@ hppos frame Metres size 8 6 3
 - Coordinates must stay inside the frame (error 2426).
 - Named layouts: `hppos "Studio" frame ... ;` defines a layout named Studio (8 at most); `hppos use "Studio" ;` makes it
   the layout in use.
+- Colors (a way to class the loudspeakers, shown in the 3D views): numbers in a palette of 16 colors (1 ... 16; 0: none).
+  `hpcolor k` (a comma may follow) gives the color k to the loudspeakers that follow, until the next `hpcolor`; a number
+  after the position (or after `On`, `Off`, `Sub`) gives a color to this loudspeaker only: `hppos hpcolor 8, 1 < 0 1 0,
+  2 < 1 1 0, 3 < 1 0 0 11 ;` (1 and 2: color 8; 3: color 11). Without `hpcolor`, a loudspeaker declared again keeps its
+  color; `clear` removes them. Errors 0266, 0267. A script reads or changes them: ``call(`hpcolor, n [, k])``,
+  ``call(`palette, k [, 0xRRGGBB])`` (``call(`palette, 0)``: the palette of CMGS again).
 
 ## 4. Spatial sources (`source`)
 
@@ -331,6 +337,7 @@ Elements, top to bottom, each `kind [name] ["text"] keys`; **names: 8 characters
 | `value name "label"` | a value shown; `label`, `fmt`, `min`, `max`, `default` |
 | `separator` | a line |
 | `diffusion name` | a line where a diffusion is typed, and its matrix; `init "text"`, `conf n` or `conf "name"` |
+| `matrix name` | a matrix of values shown (not edited by the mouse): `rows n cols n` (1 ... 128), `min`, `max` (the color scale, 0 and 1 by default), `fmt "%.2f"`, `scale dB` (min -60, max 0); `bind Projector n` (no setting): the current weights of the projector (its gains 0 ... 1, moving during a morphing), the size of the track; matrices that follow each other are shown side by side |
 | `bind Projector n setting` | binds the element to projector `n`: settings `status`, `mode`, `volume`, `morph`, `blur`, `delay`, `config` |
 
 A pad bound to `status` has its cells in the order Active, Mute, Solo, Off (its value, read by `umod(`get ...)`:
@@ -350,8 +357,26 @@ Scripts drive a user module with `umod`:
 | `umod(`run, "Module")` | runs its script again |
 | `umod(`power, "Module" [, on])` | reads (1 On, 0 Off) or sets its On/Off button |
 | `umod(`show, "Module")` | opens the module in the current tab (1; 0: no room) |
+| `umod(`get, "Module", `mat [, i, j])` | a matrix: a copy of its values (a new block, `m[(i - 1) * cols + j - 1]`), or the cell `i, j` (from 1) |
+| `umod(`set, "Module", `mat, i, j, v)`, `umod(`set, "Module", `mat, m)` | writes a cell, or copies the block `m` (not for a projector: read only) |
+| `umod(`size, "Module", `mat [, rows, cols])` | `array(rows, cols)`, or a new size |
+| `umod(`bind, "Module", `mat, m, rows, cols)` | shows the block `m` of the script: the script writes `m`, the display follows |
+| `umod(`bind, "Module", `mat, `Projector, n)`, `umod(`bind, "Module", `mat, 0)` | shows the current weights of projector `n`; back to its own source |
 
-Errors 0882 ... 0897, 0900.
+Errors 0882 ... 0897, 0900 ... 0902.
+
+The **Target mode** of a projector: a script writes the target matrix, Espaces goes to it sample by sample (as a morphing
+between two configurations); the projector stays in manual mode and ignores the loads of configurations meanwhile.
+
+| Call | Effect |
+|---|---|
+| `call(`target, n, m, rows, cols [, t])` | projector `n` goes to the gains of the block `m` (`m[(i - 1) * cols + j - 1]`: input `i` on output `j`, kept in 0 ... 1) in `t` seconds (by default its Morph; 0: at once) |
+| `call(`target, n, 0)` | releases it: its configuration again, with its Morph |
+| `call(`target, n)` | 1 if a script drives it |
+| `call(`cpu [, k])` | the load of the audio of Espaces, a share of one core (mean over about 0.3 s ; `k` : 0 inputs, 1 projectors, 2 reverbs, 3 outputs, 4 `@block`, -1 the peak of the last second, 5 the step of the interpolations: 1, or 4 ... 128 samples when the audio is loaded) |
+
+A projector driven by a MetaSurface or a Sound Brush refuses it (error 0903). A `matrix` element bound to the projector
+shows its current weights moving toward the target (tutorial `Scripts/Tutorials/Tuto-02-Morphing.mSL`).
 
 **Rule: a user module whose interactions are handled by functions must name its script** (`script "file.mSL"`). The
 description is saved with the project, but the functions given by `umod(`on ...)` and `umod(`handler ...)` are not:

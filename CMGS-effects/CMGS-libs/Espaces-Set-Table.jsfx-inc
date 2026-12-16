@@ -52,6 +52,7 @@ ed_mslTgt = -1; ed_mslT = 0; // set by the drop of an mSL file (Espaces, @gfx) :
 ed_tkEdit = mSL_symbol("Edit");
 ed_tkName = mSL_symbol("name"); ed_tkKind = mSL_symbol("kind"); ed_tkPoint = mSL_symbol("point"); ed_tkBend = mSL_symbol("bend");
 ed_tkClosed = mSL_symbol("closed"); ed_tkSmooth = mSL_symbol("smooth"); ed_tkFree = mSL_symbol("free");
+ed_tkColor = mSL_symbol("color"); ed_tkRoom = mSL_symbol("room"); // (2026-12-16 : the colors of the points ; the size of the room)
 ed_tkOn = mSL_symbol("On"); ed_tkOff = mSL_symbol("Off");
 ed_tkSpk = mSL_symbol("Speakers"); ed_tkSrc = mSL_symbol("Sources"); ed_tkTrj = mSL_symbol("Trajectory");
 ed_tkA = mSL_symbol("A"); ed_tkB = mSL_symbol("B"); ed_tkC = mSL_symbol("C"); ed_tkD = mSL_symbol("D");
@@ -166,6 +167,7 @@ function ed_Tb_Edit() local(w, e, f, pts, p, k)
             (w === ed_tkClosed) ? ( f[2] = ed_Tb_Bool("closed"); f[0] |= 4; ) :
             (w === ed_tkSmooth) ? ( f[3] = ed_Tb_Bool("smooth"); f[0] |= 8; ) :
             (w === ed_tkFree) ? ( f[4] = ed_Tb_Bool("free"); f[0] |= 16; ) :
+            (w === ed_tkRoom) ? ( f[6] = ed_Tb_Num("room", 1, 2); f[0] |= 64; ) : // (2026-12-16)
             (w === ed_tkPoint) ? (
                 // the next point (its number : its rank)
                 (f[5] >= ED_MAXP) ? (
@@ -180,11 +182,18 @@ function ed_Tb_Edit() local(w, e, f, pts, p, k)
                         ed_Tb_Next();
                         p[4] = ed_Tb_Num("bend x", -100, 100); p[5] = ed_Tb_Num("bend y", -100, 100); p[6] = ed_Tb_Num("bend z", -100, 100);
                     );
+                    // (2026-12-16, the user) color Red ... Grey (ed_ColNames of Espaces-Edit, their symbols ed_colTk), or 0 ... 12
+                    (ed_Tb_Peek() === ed_tkColor) ? (
+                        ed_Tb_Next();
+                        w = ed_Tb_Peek(); k = 0;
+                        while ((k < ED_NCOL) && (ed_colTk[k] !== w)) ( k += 1; );
+                        (k < ED_NCOL) ? ( ed_Tb_Next(); p[7] = k; ) : ( p[7] = ed_Tb_Num("color (a name : Red ... Grey, or 0 ... 12)", 0, ED_NCOL - 1) | 0; );
+                    );
                     f[5] += 1;
                     f[0] |= 32;
                 );
             ) : (
-                sprintf(#ed_tbw, "%s : a key (name, kind, closed, smooth, free, point), Edit or a keyword expected", mSL_edit_value(#ed_tbv, w));
+                sprintf(#ed_tbw, "%s : a key (name, kind, closed, smooth, free, room, point), Edit or a keyword expected", mSL_edit_value(#ed_tbv, w));
                 ed_Tb_Err(2489, #ed_tbw);
             );
         );
@@ -206,6 +215,7 @@ function ed_Tb_Stage() local(e, f, g)
             (f[0] & 4) ? (g[2] = f[2]);
             (f[0] & 8) ? (g[3] = f[3]);
             (f[0] & 16) ? (g[4] = f[4]);
+            (f[0] & 64) ? (g[6] = f[6]);
             (f[0] & 32) ? (
                 g[5] = f[5];
                 memcpy(ed_tpt + e * ED_MAXP * ED_PS, ed_tpt2 + e * ED_MAXP * ED_PS, ED_MAXP * ED_PS);
@@ -1364,6 +1374,11 @@ function bst_Stage(ok) local(i)
     frame and the size in hp_Geo (0 the mode : 0 none, 1 a b, 2 Metres ; 1 2 a b ; 3 4 5 X Y Z, 0 : none), the
     activations in hp_Act (1 ... 128) : saved with the project (Espaces-Configurations, record 9), written back by
     the exports. The coordinates must stay in the frame (2426 ; no frame : [-5, 5]).
+    (2026-12-16, the user) The colors of the speakers, numbers in the palette hp_pal (1 ... 16 ; 0 : none) : "hpcolor k" (a
+    "," may follow) gives its color to the speakers that follow in this hppos, until the next hpcolor ; a number after the
+    position (or after On, Off, Sub) gives it to this speaker only ("3 < 1 0.75 0.5 11") ; a speaker without color in an
+    hppos without hpcolor keeps its color (a partial update changes nothing else) ; clear : no color. In hp_Col (saved,
+    record 15), the named layouts in hpl_col.
 */
 
 // the frame of the geometry g as a text (s) : "a b", "Metres", "none"
@@ -1413,9 +1428,9 @@ local(a, n, i)
 );
 // the speakers in the log : their count, the frame, the size, the inactive ones
 function hp_Log()
-local(i, n, off, sb)
+local(i, n, off, sb, nc)
 (
-    n = off = sb = 0;
+    n = off = sb = nc = 0;
     (HP_Positions > 0) ? (
         i = 0;
         while (i < HP_Positions[-1]) (
@@ -1423,6 +1438,7 @@ local(i, n, off, sb)
                 n += 1;
                 (hp_Act[HP_Positions[i]] === 0) ? off += 1;
                 (hp_Act[HP_Positions[i]] === 2) ? sb += 1; // (2026-12-15 : Sub)
+                (hp_Col[HP_Positions[i]] > 0) ? nc += 1; // (2026-12-16 : with a color)
             );
             i += 4;
         );
@@ -1436,6 +1452,7 @@ local(i, n, off, sb)
         sprintf(#hp_w, "hppos : %d speakers, frame %s, size %s, %d inactive", n, hp_FrText(#hp_w2, hp_Geo), #hp_w3, off);
     );
     (sb > 0) ? (sprintf(#hp_w2, ", %d Sub", sb); strcat(#hp_w, #hp_w2););
+    (nc > 0) ? (sprintf(#hp_w2, ", %d colored", nc); strcat(#hp_w, #hp_w2););
     mSL_log(SysLogBox, #hp_w);
 );
 
@@ -1464,6 +1481,7 @@ local(k, r)
     (r >= 0) ? (
         hpl_def[r] = 1; hpl_SetName(r, s); hpl_cnt[r] = 0;
         memset(hpl_geo + r * HPL_GW, 0, 8); memset(hpl_geo + r * HPL_GW + 8, 1, 129);
+        memset(hpl_col + r * 129, 0, 129); // (2026-12-16 : no color)
     );
     r;
 );
@@ -1476,6 +1494,7 @@ local(c)
     (c > 0) ? memcpy(hpl_pos + k * HPL_PW, HP_Positions, c);
     hpl_cnt[k] = c;
     memcpy(hpl_geo + k * HPL_GW, hp_Geo, 8); memcpy(hpl_geo + k * HPL_GW + 8, hp_Act, 129);
+    memcpy(hpl_col + k * 129, hp_Col, 129); // (2026-12-16 : the colors)
 );
 // the slot k becomes the layout in use (HP_Positions : a new block) ; 0, or 2428 (no memory)
 function hpl_Load(k)
@@ -1490,6 +1509,7 @@ local(c, b, err)
         HP_Positions = b;
         (mm_usr_prot_hpps > 0) ? mm_usr_prot[mm_usr_prot_hpps] = b;
         memcpy(hp_Geo, hpl_geo + k * HPL_GW, 8); memcpy(hp_Act, hpl_geo + k * HPL_GW + 8, 129);
+        memcpy(hp_Col, hpl_col + k * 129, 129); // (2026-12-16 : the colors)
         hp_Seq += 1;
     );
     err;
@@ -1512,8 +1532,8 @@ local(d, err)
     err;
 );
 
-// The end of hppos : the entries read (tw : ne entries of 6 words : n, x, y, z, its activation (1 On, 0 Off, -1 not
-// given), 1 when its position is given), the frame and the size given (hp_GeoT : as hp_Geo, its word 7 : the parts given,
+// The end of hppos : the entries read (tw : ne entries of HP_EW words : n, x, y, z, its activation (1 On, 0 Off, -1 not
+// given), 1 when its position is given, (2026-12-16) its color (0 ... 16 ; -1 : not given, kept)), the frame and the size given (hp_GeoT : as hp_Geo, its word 7 : the parts given,
 // 1 frame, 2 size, 4 clear). The layout : the current one (none after clear), the positions given added (or replacing
 // those of the same numbers), the frame and the size given ; a speaker given with its position is active, but Off.
 // Checks : frame Metres needs a size (2425), every position of the layout in its frame (2426). Returns 0 (applied, a line
@@ -1525,7 +1545,7 @@ local(i, e, c, pos, g, err, blk, ip, clr, old)
     clr = hp_GeoT[7] & 4;
     old = clr ? 0 : HP_Positions; // (the positions kept : none after clear)
     (old > 0) ? (i = 0; while (i < old[-1]) ( (old[i] >= 1) ? c = max(c, old[i]); i += 4; ););
-    i = 0; loop(ne, e = tw + 6 * i; e[5] ? (pos += 1; c = max(c, e[0]);); i += 1;);
+    i = 0; loop(ne, e = tw + HP_EW * i; e[5] ? (pos += 1; c = max(c, e[0]);); i += 1;);
     // the new geometry : the current one (none after clear), with the parts given
     g = hp_GeoR;
     clr ? memset(g, 0, 8) : memcpy(g, hp_Geo, 8);
@@ -1540,7 +1560,7 @@ local(i, e, c, pos, g, err, blk, ip, clr, old)
             (old > 0) ? memcpy(blk, old, min(old[-1], (c+1)*4));
             i = 0;
             loop(ne,
-                e = tw + 6 * i;
+                e = tw + HP_EW * i;
                 e[5] ? (ip = e[0] * 4; blk[ip] = e[0]; blk[ip+1] = e[1]; blk[ip+2] = e[2]; blk[ip+3] = e[3];);
                 i += 1;
             );
@@ -1562,11 +1582,12 @@ local(i, e, c, pos, g, err, blk, ip, clr, old)
             (mm_usr_prot_hpps > 0) ? mm_usr_prot[mm_usr_prot_hpps] = blk;
             HP_Positions = blk;
         );
-        clr ? memset(hp_Act, 1, 129);
+        clr ? (memset(hp_Act, 1, 129); memset(hp_Col, 0, 129););
         i = 0;
         loop(ne,
-            e = tw + 6 * i;
+            e = tw + HP_EW * i;
             (e[4] >= 0) ? (hp_Act[e[0]] = e[4]) : (e[5] ? (hp_Act[e[0]] = 1));
+            (e[6] >= 0) ? (hp_Col[e[0]] = e[6]); // (2026-12-16 : its color ; -1 : kept)
             i += 1;
         );
         memcpy(hp_Geo, g, 8);
@@ -1601,7 +1622,7 @@ local(t, err, sp)
         hpl_lgk = -1;
         (!err && (hpl_cur >= 0)) ? hpl_Store(hpl_cur);
     ) : (
-        sp = HP_Positions; memcpy(hpl_tG, hp_Geo, 8); memcpy(hpl_tG + 8, hp_Act, 129);
+        sp = HP_Positions; memcpy(hpl_tG, hp_Geo, 8); memcpy(hpl_tG + 8, hp_Act, 129); memcpy(hpl_tC, hp_Col, 129);
         err = hpl_Load(t);
         !err ? (
             hpl_quiet = 1; hpl_lgk = t;
@@ -1611,7 +1632,7 @@ local(t, err, sp)
         );
         HP_Positions = sp;
         (mm_usr_prot_hpps > 0) ? mm_usr_prot[mm_usr_prot_hpps] = sp;
-        memcpy(hp_Geo, hpl_tG, 8); memcpy(hp_Act, hpl_tG + 8, 129);
+        memcpy(hp_Geo, hpl_tG, 8); memcpy(hp_Act, hpl_tG + 8, 129); memcpy(hp_Col, hpl_tC, 129);
         hp_Seq += 1;
     );
     err;
@@ -1665,6 +1686,8 @@ function d3_StErrMsg(c)
     (c === 0253) ? "hppos : the y position is expected, a number" :
     (c === 0254) ? "hppos : the z position is expected, a number" :
     (c === 0255) ? "hppos : On, Off, \",\" or \";\" is expected" :
+    (c === 0266) ? "hppos hpcolor : a color number in [0, 16] is expected" :
+    (c === 0267) ? "hppos : the color of a speaker, a number in [0, 16], is expected" :
     (c === 0256) ? "conf : the configuration is too large (more than 34000 words)" :
     (c === 0259) ? "invert : a configuration defined before (not this one) is expected" :
     (c === 0269) ? "internal : an unknown state of the analyzer" :
@@ -1760,6 +1783,10 @@ local(i, b, n, k, p, pp)
         i += 1;
     );
     cg_tmp[0] = hpl_cur; cg_Rec(13, 0, cg_tmp, 1);
+    // (2026-12-16) 15 the colors of the speakers : index 0 the layout in use (hp_Col), 1 + i the named layout i (an older
+    // project has none : no color)
+    cg_Rec(15, 0, hp_Col, 129);
+    i = 0; loop(HPL_N, hpl_def[i] ? cg_Rec(15, 1 + i, hpl_col + i * 129, 129); i += 1;);
     cg_Rec(6, 0, groupdefs, groupdefsize);
     cg_tmp[0] = defaultconf; cg_tmp[1] = cg_bgSet; cg_tmp[2] = cg_bg1; cg_tmp[3] = cg_bg2;
     cg_Rec(7, 0, cg_tmp, 4);
@@ -1818,11 +1845,18 @@ local(pos, kd, idx, n, body, b, pp, j, v, nc, np, ns)
         ((kd === 12) && (idx >= 0) && (idx < HPL_N) && (n >= HPL_NL + HPL_GW + 1)) ? (
             // (2026-12-01) a named layout of the speakers
             hpl_def[idx] = 1;
+            memset(hpl_col + idx * 129, 0, 129); // (2026-12-16 : its colors, record 15 after, if any)
             memcpy(hpl_nm + idx * HPL_NL, body, HPL_NL);
             memcpy(hpl_geo + idx * HPL_GW, body + HPL_NL, HPL_GW);
             hpl_cnt[idx] = max(0, min(HPL_PW, min(n - HPL_NL - HPL_GW - 1, body[HPL_NL + HPL_GW])));
             memset(hpl_pos + idx * HPL_PW, 0, HPL_PW);
             memcpy(hpl_pos + idx * HPL_PW, body + HPL_NL + HPL_GW + 1, hpl_cnt[idx]);
+        ) :
+        ((kd === 15) && (idx >= 0) && (idx <= HPL_N) && (n >= 1)) ? (
+            // (2026-12-16) the colors of the speakers : of the layout in use (0), of the named layout idx - 1
+            b = (idx === 0) ? hp_Col : hpl_col + (idx - 1) * 129;
+            memcpy(b, body, min(n, 129));
+            j = 0; loop(129, b[j] = max(0, min(HP_NCOL, 0|b[j])); j += 1;);
         ) :
         ((kd === 13) && (n >= 1)) ? (
             hpl_cur = ((body[0] >= 0) && (body[0] < HPL_N)) ? body[0] : -1; // (its layout : already in records 4 and 9)
@@ -2009,20 +2043,22 @@ local(t, err, d, sp, cur, i)
         d3_hpS[0] = hpl_cnt[t];
         memcpy(d3_hpS + 1, hpl_pos + t * HPL_PW, HPL_PW); memcpy(d3_hpS + 1 + HPL_PW, hpl_geo + t * HPL_GW, HPL_GW);
         sp = HP_Positions; memcpy(d3_hpG, hp_Geo, 8); memcpy(d3_hpG + 8, hp_Act, 129);
+        memcpy(d3_hpSC, hpl_col + t * 129, 129); memcpy(d3_hpGC, hp_Col, 129); // (2026-12-16 : the colors)
     );
     err = hpl_End(tw, ne);
     (!err && d3_hpEx && (t >= 0)) ? (
         d = (hpl_cnt[t] !== d3_hpS[0]) || !d3_SameW(hpl_pos + t * HPL_PW, d3_hpS + 1, HPL_PW) ||
-            !d3_SameW(hpl_geo + t * HPL_GW, d3_hpS + 1 + HPL_PW, HPL_GW);
+            !d3_SameW(hpl_geo + t * HPL_GW, d3_hpS + 1 + HPL_PW, HPL_GW) || !d3_SameW(hpl_col + t * 129, d3_hpSC, 129);
         d ? (
             hpl_Name(t, #d3_hpn); sprintf(#d3_rdw, "hppos \"%s\"", #d3_hpn);
             !d3_Rdf(4, #d3_rdw) ? (
                 hpl_cnt[t] = d3_hpS[0];
                 memcpy(hpl_pos + t * HPL_PW, d3_hpS + 1, HPL_PW); memcpy(hpl_geo + t * HPL_GW, d3_hpS + 1 + HPL_PW, HPL_GW);
+                memcpy(hpl_col + t * 129, d3_hpSC, 129);
                 cur ? (
                     HP_Positions = sp;
                     (mm_usr_prot_hpps > 0) ? mm_usr_prot[mm_usr_prot_hpps] = sp;
-                    memcpy(hp_Geo, d3_hpG, 8); memcpy(hp_Act, d3_hpG + 8, 129);
+                    memcpy(hp_Geo, d3_hpG, 8); memcpy(hp_Act, d3_hpG + 8, 129); memcpy(hp_Col, d3_hpGC, 129);
                     hp_Seq += 1; sp_defSeq += 1;
                     sp_SrcSpkAll();
                 );
@@ -2321,6 +2357,7 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
                         c = 0; px = tmpwork;
                         hpl_tgt = -1; hpl_umode = 0; hpl_used = 0; d3_hpEx = 0; // (2026-12-01 : no name yet, no "use")
                         memset(hp_GeoT, 0, 8); // (the frame and the size given by this hppos : none yet)
+                        hp_curC = -1; hp_cw = 0; // (2026-12-16 : no hpcolor yet)
                         state = 54; un = 0;
                     ) :
                     (curcod === kxw_source) ? (
@@ -3698,11 +3735,27 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
 
 
                 //===54===//
-                // hppos (2026-11-18) : a HP number (an entry : "n < x y z [On|Off]" its position, "n On|Off" only its
-                // activation), the key clear, frame or size, or the end (";", the end of the words, a keyword : hp_End)
+                // hppos (2026-11-18) : a HP number (an entry : "n < x y z [On|Off] [c]" its position, "n On|Off" only its
+                // activation), the key clear, frame, size or (2026-12-16, the user) hpcolor k (the color of the speakers that
+                // follow, until the next hpcolor ; a "," may follow it), or the end (";", the end of the words, a keyword : hp_End)
+                (hp_cw === 1) ? (
+                    ((un === 'intg') && (curcod >= 0) && (curcod <= HP_NCOL)) ? (
+                        hp_curC = curcod; hp_cw = 2; un = 0;
+                    ) : (
+                        xErr = 0266; // hpcolor : a color number in [0, 16] is expected
+                    );
+                ) :
+                ((hp_cw === 2) && (un === 'char') && (curcod === ',')) ? (
+                    hp_cw = 0; un = 0;
+                ) :
+                ((un === 'idnt') && (curcod === kxw_hpcolor)) ? (
+                    hp_cw = 1; un = 0;
+                ) :
                 ((un === 'intg') && (curcod > 0) && (curcod <= 128)) ? (
-                    (px + 6 <= tmpwork + tmpwasize) ? (
+                    hp_cw = 0;
+                    (px + HP_EW <= tmpwork + tmpwasize) ? (
                         px[0] = curcod; px[1] = 0; px[2] = 0; px[3] = 0; px[4] = -1; px[5] = 0;
+                        px[6] = hp_curC; // (2026-12-16 : the color of hpcolor, -1 : kept)
                         un = 0;
                         state = 55;
                     ) : (
@@ -3741,12 +3794,12 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
                     un = 0; ip = 0; state = 67;
                 ) :
                 ((un === 'char') && (curcod === ';')) ? (
-                    xErr = d3_HplEnd(tmpwork, (px - tmpwork) / 6);
+                    xErr = d3_HplEnd(tmpwork, (px - tmpwork) / HP_EW);
                     un = 0; state = 1;
                 ) :
                 ((un === 'feof') || ((un === 'idnt') && (d3_IsKeyword(curcod) || (curcod === ed_tkEdit)))) ? (
                     // the end of the words, or the next keyword (read again by the state 1)
-                    xErr = d3_HplEnd(tmpwork, (px - tmpwork) / 6);
+                    xErr = d3_HplEnd(tmpwork, (px - tmpwork) / HP_EW);
                     state = 1;
                 ) : (
                     // syntax error
@@ -3829,26 +3882,31 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
 
 
                 //===59===//
-                // hppos : On | Off | Sub (the activation of this speaker), "," (the next entry) or ";" (the end : hp_End)
+                // hppos : On | Off | Sub (the activation of this speaker), (2026-12-16, the user) its color (a number 0 ... 16 :
+                // this speaker only), "," (the next entry) or ";" (the end : hp_End)
                 ((un === 'idnt') && ((curcod === kxw_On) || (curcod === kxw_Off) || (curcod === kxw_Sub))) ? (
                     px[4] = (curcod === kxw_On) ? 1 : (curcod === kxw_Sub) ? 2 : 0;
                     un = 0;
                 ) :
+                ((un === 'intg') || (un === 'numb')) ? (
+                    ((un === 'intg') && (curcod >= 0) && (curcod <= HP_NCOL)) ? (px[6] = curcod; un = 0;) :
+                        (xErr = 0267); // the color of a speaker : a number in [0, 16]
+                ) :
                 ((un === 'char') && (curcod === ',')) ? (
-                    px += 6;
+                    px += HP_EW;
                     un = 0;
                     state = 54; // go wait next entry
                 ) :
                 ((un === 'char') && (curcod === ';')) ? (
-                    px += 6;
-                    xErr = d3_HplEnd(tmpwork, (px - tmpwork) / 6);
+                    px += HP_EW;
+                    xErr = d3_HplEnd(tmpwork, (px - tmpwork) / HP_EW);
                     un = 0;
                     state = 1;
                 ) :
                 ((un === 'feof') || ((un === 'idnt') && (d3_IsKeyword(curcod) || (curcod === ed_tkEdit)))) ? (
                     // the end of the words, or the next keyword (read again by the state 1)
-                    px += 6;
-                    xErr = d3_HplEnd(tmpwork, (px - tmpwork) / 6);
+                    px += HP_EW;
+                    xErr = d3_HplEnd(tmpwork, (px - tmpwork) / HP_EW);
                     state = 1;
                 ) : (
                     // syntax error

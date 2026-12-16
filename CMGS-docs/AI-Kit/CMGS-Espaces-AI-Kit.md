@@ -376,6 +376,12 @@ hppos frame Metres size 8 6 3
 - Coordinates must stay inside the frame (error 2426).
 - Named layouts: `hppos "Studio" frame ... ;` defines a layout named Studio (8 at most); `hppos use "Studio" ;` makes it
   the layout in use.
+- Colors (a way to class the loudspeakers, shown in the 3D views): numbers in a palette of 16 colors (1 ... 16; 0: none).
+  `hpcolor k` (a comma may follow) gives the color k to the loudspeakers that follow, until the next `hpcolor`; a number
+  after the position (or after `On`, `Off`, `Sub`) gives a color to this loudspeaker only: `hppos hpcolor 8, 1 < 0 1 0,
+  2 < 1 1 0, 3 < 1 0 0 11 ;` (1 and 2: color 8; 3: color 11). Without `hpcolor`, a loudspeaker declared again keeps its
+  color; `clear` removes them. Errors 0266, 0267. A script reads or changes them: ``call(`hpcolor, n [, k])``,
+  ``call(`palette, k [, 0xRRGGBB])`` (``call(`palette, 0)``: the palette of CMGS again).
 
 ## 4. Spatial sources (`source`)
 
@@ -605,6 +611,7 @@ Elements, top to bottom, each `kind [name] ["text"] keys`; **names: 8 characters
 | `value name "label"` | a value shown; `label`, `fmt`, `min`, `max`, `default` |
 | `separator` | a line |
 | `diffusion name` | a line where a diffusion is typed, and its matrix; `init "text"`, `conf n` or `conf "name"` |
+| `matrix name` | a matrix of values shown (not edited by the mouse): `rows n cols n` (1 ... 128), `min`, `max` (the color scale, 0 and 1 by default), `fmt "%.2f"`, `scale dB` (min -60, max 0); `bind Projector n` (no setting): the current weights of the projector (its gains 0 ... 1, moving during a morphing), the size of the track; matrices that follow each other are shown side by side |
 | `bind Projector n setting` | binds the element to projector `n`: settings `status`, `mode`, `volume`, `morph`, `blur`, `delay`, `config` |
 
 A pad bound to `status` has its cells in the order Active, Mute, Solo, Off (its value, read by `umod(`get ...)`:
@@ -624,8 +631,26 @@ Scripts drive a user module with `umod`:
 | `umod(`run, "Module")` | runs its script again |
 | `umod(`power, "Module" [, on])` | reads (1 On, 0 Off) or sets its On/Off button |
 | `umod(`show, "Module")` | opens the module in the current tab (1; 0: no room) |
+| `umod(`get, "Module", `mat [, i, j])` | a matrix: a copy of its values (a new block, `m[(i - 1) * cols + j - 1]`), or the cell `i, j` (from 1) |
+| `umod(`set, "Module", `mat, i, j, v)`, `umod(`set, "Module", `mat, m)` | writes a cell, or copies the block `m` (not for a projector: read only) |
+| `umod(`size, "Module", `mat [, rows, cols])` | `array(rows, cols)`, or a new size |
+| `umod(`bind, "Module", `mat, m, rows, cols)` | shows the block `m` of the script: the script writes `m`, the display follows |
+| `umod(`bind, "Module", `mat, `Projector, n)`, `umod(`bind, "Module", `mat, 0)` | shows the current weights of projector `n`; back to its own source |
 
-Errors 0882 ... 0897, 0900.
+Errors 0882 ... 0897, 0900 ... 0902.
+
+The **Target mode** of a projector: a script writes the target matrix, Espaces goes to it sample by sample (as a morphing
+between two configurations); the projector stays in manual mode and ignores the loads of configurations meanwhile.
+
+| Call | Effect |
+|---|---|
+| `call(`target, n, m, rows, cols [, t])` | projector `n` goes to the gains of the block `m` (`m[(i - 1) * cols + j - 1]`: input `i` on output `j`, kept in 0 ... 1) in `t` seconds (by default its Morph; 0: at once) |
+| `call(`target, n, 0)` | releases it: its configuration again, with its Morph |
+| `call(`target, n)` | 1 if a script drives it |
+| `call(`cpu [, k])` | the load of the audio of Espaces, a share of one core (mean over about 0.3 s ; `k` : 0 inputs, 1 projectors, 2 reverbs, 3 outputs, 4 `@block`, -1 the peak of the last second, 5 the step of the interpolations: 1, or 4 ... 128 samples when the audio is loaded) |
+
+A projector driven by a MetaSurface or a Sound Brush refuses it (error 0903). A `matrix` element bound to the projector
+shows its current weights moving toward the target (tutorial `Scripts/Tutorials/Tuto-02-Morphing.mSL`).
 
 **Rule: a user module whose interactions are handled by functions must name its script** (`script "file.mSL"`). The
 description is saved with the project, but the functions given by `umod(`on ...)` and `umod(`handler ...)` are not:
@@ -934,6 +959,8 @@ settings blocks (hppos, Edit, MetaSurface, Sound Brush, Space, Listener ...).
 - **0259** (Espaces) Table de diffusion : invert : une diffusion déclarée avant (et pas celle-ci) est attendue.
 - **0264** (Espaces) Settings, redefine : Cancel, Warn, Keep ou Replace est attendu (précédé ou non d'un genre : conf, prop, source, trajectory, hppos, group, actions, Curve, Meta, UserModule).
 - **0265** (Espaces) Settings : cet élément (source, trajectoire, disposition hppos, groupe, action, courbe, Meta, module utilisateur) est déjà défini, et différent ; règle redefine Cancel (annulation du chargement) ou Warn (l'ancien est gardé).
+- **0266** (Espaces) Settings, hppos : après hpcolor, un numéro de couleur dans [0, 16] est attendu (0 : aucune couleur).
+- **0267** (Espaces) Settings, hppos : la couleur d'un haut-parleur (le nombre après sa position, ou après On, Off, Sub) doit être un numéro dans [0, 16].
 - **0269** (Espaces) Table de diffusion : état inconnu de l'analyseur (erreur interne).
 - **0297** (Espaces) Table de diffusion : caractère inattendu.
 - **0298** (Espaces) Table de diffusion : mot-clé inconnu.
@@ -967,6 +994,9 @@ settings blocks (hppos, Edit, MetaSurface, Sound Brush, Space, Listener ...).
 - **0898** (Espaces) Module utilisateur : une fonction donnée par `umod(`on ...)` ou `umod(`handler ...)` n’a pas pu être lancée (pas de processus libre, ou une erreur dans ses arguments) ; le System Log donne l’erreur.
 - **0899** (Espaces) Module utilisateur : son script (`script "fichier"`) est introuvable ; cherché tel quel s’il contient un « / », sinon dans le dossier Data du projet, puis dans REAPER/Data/CMGS.
 - **0900** (Espaces) `umod(`power, module [, on])` : le module n’a pas de bouton On/Off (`power` dans sa description), ou on n’est pas un nombre (0 : Off).
+- **0901** (Espaces) `settings(data( UserModule ... ))` : un élément `matrix` sans taille (`rows n cols n`) ni lien (`bind Projector n`), un `bind` avec un réglage (une matrice montre les poids de l’objet), ou `scale` suivi d’autre chose que `lin` ou `dB`.
+- **0902** (Espaces) `umod(..., module, matrice ...)` : une commande invalide sur un élément `matrix` (`get`, `set`, `size`, `bind`, `on` seulement), une case hors de la matrice, un bloc attendu ou trop petit, une matrice qui montre les poids d’un projecteur (lecture seule), ou `size` / `bind` sur un élément qui n’est pas une matrice.
+- **0903** (Espaces) `call(`target, n, m, rows, cols [, t])` : n n’est pas le numéro d’un projecteur, m n’est pas un bloc ou ne contient pas rows × cols valeurs, rows et cols hors de 1 … 128, t négatif, un nombre d’arguments faux, ou le projecteur est piloté par une vue d’une MetaSurface ou d’une Sound Brush.
 - **1001** (tous) Compilateur : mémoire insuffisante pour compiler.
 - **1002** (tous) Compilateur : débordement d'une table.
 - **1003** (tous) Compilateur : mémoire insuffisante pour la table des variables locales.

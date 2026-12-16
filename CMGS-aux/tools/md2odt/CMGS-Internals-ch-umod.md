@@ -708,3 +708,120 @@ l'application) ; le module Settings l'inclut dans ses exports de session. Un scr
    avec le module ?
 4. Combien de places : 16 modules utilisateurs par application, 16 paramètres propres chacun ?
 5. Un module utilisateur doit-il pouvoir piloter une autre application (par `gmem`, comme les surfaces de contrôle) ?
+
+## Projet : l'élément matrix et le mode Cible des projecteurs (16 décembre 2026)
+
+La demande de l'auteur : un script affiche dans un module utilisateur une matrice N × P, de taille quelconque, qui suit la
+place que le module lui donne ; son contenu est lié par programme à une matrice réelle, celle d'un projecteur ou un bloc
+de la mémoire dynamique que le script lit et écrit. Ses précisions :
+
+- pour un projecteur, la matrice montrée est celle des **poids actuels** : les gains (0 … 1) de chaque case de la matrice
+  de diffusion, ceux qu'on entend. Le but est d'**expliciter le morphing** en montrant la variation des coefficients ;
+- un mode où **le script écrit les valeurs d'une matrice cible**, et où Espaces fait l'interpolation au niveau des
+  échantillons : le projecteur ne gère plus qu'un petit nombre de choses, comme le morphing ;
+- **pas d'édition à la souris**.
+
+### L'élément matrix
+
+```
+UserModule "Matrice P1"  script "Matrice-P1.mSL"
+    matrix gains "Projecteur 1"  bind Projector 1
+    matrix m2  rows 4 cols 8  min 0 max 1  fmt "%.2f"
+End
+```
+
+- `rows n`, `cols n` (1 … 128) : sa taille ; lié à un projecteur (`bind Projector n`), la taille est celle de la piste :
+  ses entrées × ses sorties. Sans lien et sans taille : erreur 0901.
+- `min`, `max` : l'échelle des couleurs (0 et 1 par défaut) ; `fmt` : le format des nombres (`%.2f` par défaut) ;
+  `scale dB` : l'échelle des couleurs en dB (min -60, max 0 par défaut), les nombres en dB.
+- L'affichage : une case par coefficient, teintée par sa valeur ramenée entre min et max (vide à 0) ; les numéros des
+  lignes et des colonnes ; la valeur écrite dans la case quand elle y tient. Les cases remplissent la place que le module
+  leur donne : sa largeur, et sa hauteur réglée par la poignée sous le module (`ui_jheight`, comme une diffusion).
+  Une ligne sous la matrice dit sa taille et sa source, ou la case sous la souris et sa valeur (« 3 > 5 : 0.42 »).
+- La souris ne modifie rien. Un clic gauche dans une case est un événement pour le script (ev[`cell] = 1000 × ligne +
+  colonne, ev[`val] la valeur), comme dans une diffusion.
+- Le rafraîchissement : à chaque passage de `@gfx`, `umd_Frame` regarde les matrices montrées (une somme de contrôle, 20
+  fois par seconde au plus) et redessine quand elles ont changé : le morphing se voit, les écritures du script aussi.
+
+### Ses sources, et l'accès par le script
+
+La matrice montre, dans cet ordre de priorité : la source donnée par `umod(`bind ...)`, sinon celle de sa description
+(`bind Projector n`), sinon ses valeurs propres (un bloc alloué pour elle, 0 au départ).
+
+```
+umod(`bind, mod, el, m, rows, cols)     le bloc m du script (size(m) >= rows x cols) : m[(i - 1) * cols + j - 1] est la
+                                        case de la ligne i, colonne j ; le script l'écrit, l'affichage suit
+umod(`bind, mod, el, `Projector, n)     les gains en cours du projecteur n (lecture seule)
+umod(`bind, mod, el, 0)                 de nouveau la source de sa description, ou ses valeurs propres
+umod(`get, mod, el)                     une copie (un nouveau bloc rows x cols, dans le même ordre)
+umod(`get, mod, el, i, j)               la case i, j (à partir de 1, comme les numéros montrés)
+umod(`set, mod, el, i, j, v)            écrit une case (valeurs propres, ou le bloc lié ; un projecteur : erreur 0902)
+umod(`set, mod, el, m)                  copie le bloc m dans la matrice (ses rows x cols premières valeurs)
+umod(`size, mod, el)                    array(rows, cols)
+umod(`size, mod, el, rows, cols)        nouvelle taille (valeurs propres : gardées dans la partie commune)
+```
+
+Le bloc lié reste référencé par le module (son runtime) : le GC, qui suit les références des blocs, ne le libère pas. Les
+liens donnés par un script ne sont pas sauvés : à la réouverture du projet, le script du module les donne de nouveau.
+
+### Le mode Cible d'un projecteur (étape 3, écrite le 16 décembre 2026)
+
+```
+call(`target, n, m, rows, cols [, t])   le projecteur n prend la matrice m (rows x cols gains, 0 ... 1) comme cible ;
+                                        Espaces y va en t secondes (par défaut son Morph), interpolé à chaque échantillon
+call(`target, n, 0)                     le projecteur rendu : sa configuration rechargée, avec son Morph
+call(`target, n)                        1 s'il est piloté par un script
+```
+
+C'est le mécanisme des MetaSurfaces et des Sound Brushes (`ms_BlockHook`, `sb_BlockHook`) : le projecteur piloté est en
+mode manuel et actif ; les chargements de configuration sont ignorés ; le script publie (une copie dans un double tampon,
+un numéro de séquence écrit en dernier) ; `@block` copie la cible dans `prx_pcons`, puis `buildiff` lance l'interpolation
+existante, échantillon par échantillon, dans le temps demandé. Un projecteur piloté par une MetaSurface ou une Sound Brush
+refuse le script (erreur 0903), et réciproquement. Clear All rend tous les projecteurs.
+
+Une matrice liée au projecteur montre alors le chemin de ses poids vers la cible, ce que demandait l'auteur.
+
+### Étapes
+
+1. L'élément `matrix` : description, affichage ajusté, valeurs propres, `bind Projector n` (les poids actuels), `get`,
+   `set`, `size`, le rafraîchissement. Test Ex-3030. Écrit le 16 décembre 2026.
+2. `umod(`bind ...)` : un bloc du script, un projecteur, 0. Écrit le 16 décembre 2026.
+3. Le mode Cible (`call(`target ...)` : `tg_Take`, `tg_Publish`, `tg_BlockHook`, `tg_Release` dans Espaces.jsfx-inc ;
+   l'alerte 6 des vues MetaSurface et Sound Brush), test Ex-3031. Écrit le 16 décembre 2026.
+4. Le tutoriel `CMGS-data/Scripts/Tutorials/Tuto-02-Morphing.mSL` (le module « Morphing » : un pad de cibles, le temps,
+   les poids actuels du projecteur 1 et la cible), l'AI Kit ; le manuel reste à mettre à jour par l'auteur.
+
+Après le premier essai de l'auteur (16 décembre 2026) : des cases de 14 points au plus par défaut (une matrice trop haute
+pour le panneau n'était pas montée du tout) ; une rangée trop haute pour la place restante s'y loge, cases plus petites ;
+les éléments `matrix` qui se suivent sont côte à côte, en une rangée (`umd_MxRun`, `umd_MxRowH`), qui compte pour une dans
+le partage de la hauteur ajoutée ; le message « no function for this interaction » seulement pour un module sans aucune
+fonction (un curseur lu par `umod(`get)` n'en demande pas) ; `call(`cpu [, k])`, la charge de l'audio (mesures : 10 x 10,
+0,13 à 0,32 cœur pendant un morphing).
+
+Le coût des matrices pleines (essai de l'auteur, Espaces-Test-10, piste de 84 canaux, cible « Tous » : 84 x 84 = 7056
+cases, mixées et interpolées à chaque échantillon : son haché, un morphing de 4 s étiré sur des dizaines de secondes).
+La liste des cases (`prx_pactl`) saute déjà les cases nulles de la cible et de la matrice ; deux ajouts (décidés par
+l'auteur, 16 décembre 2026, testés le même jour sur Espaces-Test-10) :
+
+1. Le mixage saute les entrées silencieuses (sous 10^-9, -180 dB : REAPER ajoute un bruit d'environ 10^-17 contre les
+   nombres dénormalisés, une entrée muette n'est jamais exactement 0) : les cases de la liste, rangées par entrée, en
+   groupes (`itp_grp` : entrée, début, nombre ; `itp_Groups` après `buildiff` / `upddiff`).
+2. L'interpolation adaptative : tous les `itp_K` échantillons (1, 4, 8, 16, 32), les pas de ces échantillons cumulés (la
+   durée du morphing gardée) ; `itp_K` monte quand l'audio du dernier bloc a pris plus de la moitié de sa durée (un cran
+   par 0,1 s au plus), descend quand la moyenne reste sous le quart pendant 1 s (`itp_Adapt`, `@block`). Le texte CPU du
+   module Global l'indique ; `call(`cpu, 5)` le donne. Au départ d'un morphing, le pas est au moins celui qui garde
+   environ 250 cases par échantillon (`itp_Start`) : sans cela, les premiers blocs au pas 1 dépassaient 5 fois leur durée ;
+   le pas revient à 1 après 1 s sans morphing (la charge de base d'une piste de 84 canaux, environ 0,25, ne passait pas
+   sous le seuil bas).
+
+Les crans 64 et 128 en réserve (l'auteur, 16 décembre 2026) : atteints seulement quand la charge reste forte au pas 32
+(`ITP_KMAX`, 0,3 s entre ces crans) ; un morphing part au plus à 32 ; le pas ne monte que pendant un morphing (une charge
+forte sans morphing ne vient pas des interpolations). Mesure, « Tous » en 84 x 84 : le surcoût du morphing passe de 0,10
+cœur (32) à 0,06 (64) et 0,03 (128) ; marches de gain à 750 Hz (64) et 375 Hz (128), à écouter.
+
+Mesures (Espaces-Test-10, 84 x 84, transport arrêté, morphings de 2 s) : « Tous » avant, 1,4 cœur et des morphings étirés ;
+après, 0,32 cœur en moyenne, 0,5 au plus, chaque morphing dans sa durée. Une matrice pleine dont toutes les entrées ont du
+son reste hors de portée (7056 produits par échantillon : environ 1,4 cœur pour le seul mixage).
+
+Au passage : un `script "<CMGS>/Scripts/..."` (un chemin abrégé avec un « / ») n'était pas résolu par `umd_ScriptFind` ;
+c'est le chemin que `umd_AutoScript` donne au module d'un script déposé depuis un sous-dossier de REAPER/Data/CMGS.

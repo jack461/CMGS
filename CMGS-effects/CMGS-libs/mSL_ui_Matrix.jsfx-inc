@@ -28,6 +28,12 @@
                                         of the inputs on the left, of the outputs on top, the cells with a weight tinted,
                                         the weight written when it fits
         mxw_Toggle(mx, i, j)            the cell i, j : 1 if empty, else emptied (the convention of the user modules)
+        (2026-12-16, the user : the element matrix of the user modules, the current weights of a projector)
+        mxw_Norm(v, lo, hi, db)         the value v brought into 0 ... 1 (db : v in amplitude, lo and hi in dB)
+        mxw_Heat(cs, mx, st, ni, no, lo, hi, db, fmt)   the matrix mx (st : its stride ; 0 : all the cells 0) in the
+                                        current rect : the cells tinted by their value (mxw_Norm ; 0 : empty), the
+                                        numbers of the rows and of the columns, the values (fmt ; db : in dB) when they fit
+        mxw_HeatAt(cs, ni, no)          the cell under the mouse in the current rect : 1, mxw_hi, mxw_hj (from 0) ; 0
         mxw_PasteAsk(key, replace)      the clipboard asked (CMGS-auxiliary.eel, mSL_Console : mcon_PasteOther) for the
                                         line key : inserted at its cursor (it is being edited), or replace = 1 : it
                                         replaces its text, edited ; MXW_EDIT at its next draw
@@ -48,6 +54,7 @@ mxw_seen = 0;                   // (the line being edited was drawn since the la
 mxw_pst = 0; mxw_prep = 0;      // a paste asked : its key, 1 : it replaces the text
 mxw_pgot = 0;                   // the text pasted is in #mxw_clip, for the line mxw_pst
 mxw_ci = mxw_cj = -1;           // the cell clicked (mxw_Matrix)
+mxw_hi = mxw_hj = -1;           // (2026-12-16) the cell under the mouse (mxw_HeatAt)
 mxw_pi = mxw_pn = 0; mxw_tv = 0;
 strcpy(#mxw_txt, ""); strcpy(#mxw_save, ""); strcpy(#mxw_clip, "");
 
@@ -348,5 +355,72 @@ function mxw_Matrix(cs, mx, ni, no) local(rs, c, x0, y0, i, j, v, tc, ac, x1, y1
             j += 1;
         );
         i += 1;
+    );
+);
+
+// (2026-12-16, the user) The matrices of values (the element matrix of the user modules : the current weights of a
+// projector, a block of a script, its own values) : shown, not edited
+function mxw_Norm(v, lo, hi, db)
+(
+    db ? ( v = (v > 0.000001) ? 20 * log10(v) : -1000; );
+    (hi > lo) ? max(0, min(1, (v - lo) / (hi - lo))) : ((v > lo) ? 1 : 0);
+);
+function mxw_HeatAt(cs, ni, no) local(rs, c, i, j, r)
+(
+    r = 0; mxw_hi = mxw_hj = -1;
+    rs = uix_drawconfig_current[9]; c = max(2, floor(cs * rs));
+    ui_hover() ? (
+        i = floor(ui_mouse_y() * rs / c) - 1; j = floor(ui_mouse_x() * rs / c) - 1;
+        ((i >= 0) && (i < ni) && (j >= 0) && (j < no)) ? ( mxw_hi = i; mxw_hj = j; r = 1; );
+    );
+    r;
+);
+function mxw_Heat(cs, mx, st, ni, no, lo, hi, db, fmt) local(rs, c, x0, y0, i, j, v, a, tc, ac, x1, y1, k)
+(
+    rs = uix_drawconfig_current[9]; c = max(2, floor(cs * rs));
+    x0 = ui_left_retina(); y0 = ui_top_retina();
+    x1 = x0 + (no + 1) * c; y1 = y0 + (ni + 1) * c;
+    tc = (ui_jcolor_text >= 0) ? ui_jcolor_text : 0xD0D0D0; ac = uix_theme_accent();
+    ui_font_refresh();
+    // the cells : tinted by their value
+    (mx > 0) ? (
+        i = 0;
+        loop(ni,
+            j = 0;
+            loop(no,
+                v = mx[i * st + j];
+                (v != 0) ? (
+                    a = mxw_Norm(abs(v), lo, hi, db);
+                    (a > 0) ? ( ui_pcolor(ac, 0.08 + 0.8 * a); gfx_rect(x0 + (j + 1) * c + 1, y0 + (i + 1) * c + 1, c - 1, c - 1); );
+                );
+                j += 1;
+            );
+            i += 1;
+        );
+    );
+    // the grid (small cells : the lines every 4 or 8 cells only)
+    k = (c >= 6) ? 1 : (c >= 3) ? 4 : 8;
+    ui_pcolor(tc, 0.2);
+    i = 0; loop(ni + 1, (((i % k) === 0) || (i === ni)) ? gfx_line(x0 + c, y0 + (i + 1) * c, x1, y0 + (i + 1) * c); i += 1;);
+    j = 0; loop(no + 1, (((j % k) === 0) || (j === no)) ? gfx_line(x0 + (j + 1) * c, y0 + c, x0 + (j + 1) * c, y1); j += 1;);
+    // the numbers of the rows and of the columns (when they fit)
+    ui_pcolor(tc, 0.55);
+    j = 0; loop(no, sprintf(#mxw_t, "%d", j + 1); mxw_Nb(#mxw_t, x0 + (j + 1) * c, y0, c); j += 1;);
+    i = 0; loop(ni, sprintf(#mxw_t, "%d", i + 1); mxw_Nb(#mxw_t, x0, y0 + (i + 1) * c, c); i += 1;);
+    // the values (when they fit ; 0 : none)
+    (mx > 0) ? (
+        ui_pcolor(tc, 1);
+        i = 0;
+        loop(ni,
+            j = 0;
+            loop(no,
+                ((v = mx[i * st + j]) != 0) ? (
+                    db ? sprintf(#mxw_t, fmt, (abs(v) > 0.000001) ? 20 * log10(abs(v)) : -120) : sprintf(#mxw_t, fmt, v);
+                    mxw_Nb(#mxw_t, x0 + (j + 1) * c, y0 + (i + 1) * c, c);
+                );
+                j += 1;
+            );
+            i += 1;
+        );
     );
 );

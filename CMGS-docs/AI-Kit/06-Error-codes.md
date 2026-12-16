@@ -54,6 +54,8 @@ settings blocks (hppos, Edit, MetaSurface, Sound Brush, Space, Listener ...).
 - **0259** (Espaces) Table de diffusion : invert : une diffusion déclarée avant (et pas celle-ci) est attendue.
 - **0264** (Espaces) Settings, redefine : Cancel, Warn, Keep ou Replace est attendu (précédé ou non d'un genre : conf, prop, source, trajectory, hppos, group, actions, Curve, Meta, UserModule).
 - **0265** (Espaces) Settings : cet élément (source, trajectoire, disposition hppos, groupe, action, courbe, Meta, module utilisateur) est déjà défini, et différent ; règle redefine Cancel (annulation du chargement) ou Warn (l'ancien est gardé).
+- **0266** (Espaces) Settings, hppos : après hpcolor, un numéro de couleur dans [0, 16] est attendu (0 : aucune couleur).
+- **0267** (Espaces) Settings, hppos : la couleur d'un haut-parleur (le nombre après sa position, ou après On, Off, Sub) doit être un numéro dans [0, 16].
 - **0269** (Espaces) Table de diffusion : état inconnu de l'analyseur (erreur interne).
 - **0297** (Espaces) Table de diffusion : caractère inattendu.
 - **0298** (Espaces) Table de diffusion : mot-clé inconnu.
@@ -87,6 +89,9 @@ settings blocks (hppos, Edit, MetaSurface, Sound Brush, Space, Listener ...).
 - **0898** (Espaces) Module utilisateur : une fonction donnée par `umod(`on ...)` ou `umod(`handler ...)` n’a pas pu être lancée (pas de processus libre, ou une erreur dans ses arguments) ; le System Log donne l’erreur.
 - **0899** (Espaces) Module utilisateur : son script (`script "fichier"`) est introuvable ; cherché tel quel s’il contient un « / », sinon dans le dossier Data du projet, puis dans REAPER/Data/CMGS.
 - **0900** (Espaces) `umod(`power, module [, on])` : le module n’a pas de bouton On/Off (`power` dans sa description), ou on n’est pas un nombre (0 : Off).
+- **0901** (Espaces) `settings(data( UserModule ... ))` : un élément `matrix` sans taille (`rows n cols n`) ni lien (`bind Projector n`), un `bind` avec un réglage (une matrice montre les poids de l’objet), ou `scale` suivi d’autre chose que `lin` ou `dB`.
+- **0902** (Espaces) `umod(..., module, matrice ...)` : une commande invalide sur un élément `matrix` (`get`, `set`, `size`, `bind`, `on` seulement), une case hors de la matrice, un bloc attendu ou trop petit, une matrice qui montre les poids d’un projecteur (lecture seule), ou `size` / `bind` sur un élément qui n’est pas une matrice.
+- **0903** (Espaces) `call(`target, n, m, rows, cols [, t])` : n n’est pas le numéro d’un projecteur, m n’est pas un bloc ou ne contient pas rows × cols valeurs, rows et cols hors de 1 … 128, t négatif, un nombre d’arguments faux, ou le projecteur est piloté par une vue d’une MetaSurface ou d’une Sound Brush.
 - **1001** (tous) Compilateur : mémoire insuffisante pour compiler.
 - **1002** (tous) Compilateur : débordement d'une table.
 - **1003** (tous) Compilateur : mémoire insuffisante pour la table des variables locales.
