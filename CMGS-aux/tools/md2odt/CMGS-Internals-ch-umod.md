@@ -823,5 +823,11 @@ Mesures (Espaces-Test-10, 84 x 84, transport arrêté, morphings de 2 s) : « To
 après, 0,32 cœur en moyenne, 0,5 au plus, chaque morphing dans sa durée. Une matrice pleine dont toutes les entrées ont du
 son reste hors de portée (7056 produits par échantillon : environ 1,4 cœur pour le seul mixage).
 
+Essai de l'auteur (17 décembre 2026, Espaces-Test-10, 84 canaux, lecture d'un fichier stéréo) : le morphing tient, 0 xrun,
+le plus long bloc 7,13 ms sur 10,67, la charge d'Espaces sous 4,5 %. La ligne sous le module ne le rendait pas plus bas que
+sa hauteur automatique (`ui_jheight(igb, hneed, hneed, ...)`) : son minimum compte désormais les rangées de matrices à
+des cases de 2 points (`umd_MxRowMin`), et une hauteur plus petite que l'automatique est donnée au module (ses matrices
+s'y logent).
+
 Au passage : un `script "<CMGS>/Scripts/..."` (un chemin abrégé avec un « / ») n'était pas résolu par `umd_ScriptFind` ;
 c'est le chemin que `umd_AutoScript` donne au module d'un script déposé depuis un sous-dossier de REAPER/Data/CMGS.
