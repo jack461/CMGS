@@ -683,7 +683,7 @@ The user can also add a module by hand: Shift + right clic in the window, Studio
 | `Global` | the general settings: **Inputs n, Outputs n** (the channels used, 2 ... 128, chosen by hand in cells 0 and 1: no settings keyword), the current projector, Run / Hold / Freeze, the configuration file (File 1 ... 9), Volume and Adjust faders, one volume fader per projector |
 | `Projectors` | the 16 projectors at a glance: state (Off, Active, Mute, Solo), mode; clic: Active / Mute |
 | `Projector A` ... `Projector H` | one projector each (A shows projector 1, B projector 2 ...): state, mode, scene/group/item, diffusion, morphing, blur, volume, source, input/output diffusions |
-| `Configurations` | the list of the diffusions; loudspeaker layouts; export of the configuration |
+| `Configurations` | three views (cell 1): the diffusions, the sources, the loudspeaker layouts (`Speakers`: the named layouts and the one in use; left click: put in use; right click: edit in Edit A ... D, rename, copy, export, delete); export of the configuration |
 | `Conf Editor` | a matrix editor of the weights of a diffusion |
 | `Trajectories` | the library of trajectories |
 
@@ -692,7 +692,7 @@ The user can also add a module by hand: Shift + right clic in the window, Studio
 | Module | What it shows / does |
 |---|---|
 | `Space A` ... `Space D` | a 3D view of the room, the loudspeakers and one spatial projector (A shows projector 1 ...): source, law, trajectories A ... H, animation; mouse modes Room, Path, Trajectory, Sources, Head |
-| `Edit A` ... `Edit D` | 3D point editors: a path, a loudspeaker or source layout drawn by hand |
+| `Edit A` ... `Edit D` | 3D point editors: a path, a loudspeaker or source layout drawn by hand; kind Speakers: menu Action (or the menu of the name) makes the points the loudspeakers of Espaces (the layout in use, or a named layout, new or replaced; point k = loudspeaker k) |
 | `Curves A` ... `Curves D` | the curves library (motion dynamics, modulations) |
 | `Listener A` ... `Listener D` | a stereo listening point in the room (headphones, stereo mix-down) |
 
@@ -1258,6 +1258,15 @@ settings blocks (hppos, Edit, MetaSurface, Sound Brush, Space, Listener ...).
 - **2527** (Espaces) `settings(data( Bass ... ))` : une valeur hors de sa plage (freq 20 à 400 Hz ; sub, lfe −40 à 20 dB ; lfelp 20 à 400 Hz ou Off).
 - **2528** (Espaces) `settings(data( Bass ... ))` : un mot de la liste de la clé est attendu (on On, Off ; order LR2, LR4, LR8 ; law Nearest, Distance, All).
 - **2529** (Espaces) Bass, export : le script CMGS-auxiliary.eel ne tourne pas, est trop ancien ou est occupé, le texte est trop long, ou le fichier n’a pas pu être écrit.
+- **2530** (Espaces) Edit, les points deviennent les haut-parleurs d’Espaces : l’éditeur n’a pas de point.
+- **2531** (Espaces) Edit, les points deviennent les haut-parleurs d’Espaces : la disposition est refusée (l’erreur juste avant dans le log : un point hors du cadre, plus de mémoire) ; rien ne change.
+- **2532** (Espaces) Edit, nouvelle disposition nommée des haut-parleurs : le nom a 31 caractères au plus.
+- **2533** (Espaces) Edit, nouvelle disposition nommée des haut-parleurs : il y a déjà 8 dispositions nommées (module Configurations, vue Speakers : en supprimer une).
+- **2534** (Espaces) Configurations, vue Speakers (renommer, copier, nommer) : le nom d’une disposition a 31 caractères au plus.
+- **2535** (Espaces) Configurations, vue Speakers (renommer, copier, nommer) : une disposition porte déjà ce nom.
+- **2536** (Espaces) Configurations, vue Speakers (copier, nommer) : il y a déjà 8 dispositions nommées : en supprimer une.
+- **2537** (Espaces) Configurations, vue Speakers, export : le script CMGS-auxiliary.eel ne tourne pas, est trop ancien (à relancer), ou est occupé : rien n’est écrit.
+- **2538** (Espaces) Configurations, vue Speakers, export : le texte est trop long : rien n’est écrit.
 - **3001** (tous) Compilateur : marqueur perdu (erreur système possible).
 - **3301** (tous) Erreur dans une instruction `import`.
 - **3303** (tous) Compilateur : code manquant.

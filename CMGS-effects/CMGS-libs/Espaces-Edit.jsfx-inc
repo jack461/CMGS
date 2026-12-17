@@ -45,7 +45,8 @@
           the projector of the last view "Space",
           load a layout of its library, export the configuration : mSL settings (to load again), .lay, hppos, trajectory
           .xml ; 2026-11-29 : to a curve, the distance from a centre to the path, ed_ToCurve ; from a curve, in polar
-          coordinates, ed_FromCurve)
+          coordinates, ed_FromCurve ; 2026-12-17 : the kind Speakers, the points become the speakers of Espaces, the
+          layout in use or a named layout, new or replaced, sub-menu ed_SpkItems / ed_SpkPick / ed_ToSpk ; also in the menu of the cell 0)
     The column at the left, the current point and the selection :
         0 P k / N (left : the next one, Shift + left : the previous one, selected alone ; right : menu of the points)
         1 No. k : its number (potentiometer, integer 1 ... N : the points in between move by one ; right : menu)
@@ -260,6 +261,11 @@ ed_dk = ed_dhit = 0; ed_dnew = -1; ed_dmoved = ed_dmods = 0;
 ed_mx0 = ed_my0 = ed_lmx = ed_lmy = 0;
 ed_de = -1; ed_dkept = 0;           // the drag of a cell of the column : its editor, the undo buffer filled
 ed_pend = 0;                        // the prompt of the name : the editor + 1
+// (2026-12-17, the user) the points of an editor given to the speakers of Espaces (ed_ToSpk) : the entries of an hppos
+// (HP_EW words each, see hp_End), the named layouts of the menu (ed_SpkItems, ed_hpK of them), the prompt of a new name (the editor + 1)
+ed_hpw = make_array(ED_MAXP * HP_EW);
+ed_hpMap = make_array(HPL_N + 1);
+ed_hpPend = 0; ed_hpK = 0; strcpy(#ed_hpPrm, "");
 ed_rx = ed_ry = ed_rz = 0;          // a point under the mouse (ed_Ray)
 ed_oax = 2;                         // the axis of the horizontal orbit of the last drag : 0 x, 1 y, 2 z (ed_Orbit)
 ed_fx = ed_fy = ed_fz = 0;          // the free place of the point dragged (before the snap)
@@ -2531,6 +2537,113 @@ local(st, n, k, p, q, c)
     );
 );
 
+// (2026-12-17, the user : an editor of the kind Speakers saved as speakers, not only exported) The points of the editor e
+// become the speakers of Espaces (the point k : the speaker k + 1 ; their colors), in the cube (frame -1 1, as the export
+// hppos ; beyond the room : fitted, ed_Fit) ; t : -1 the layout in use, else the named layout t (hpl_ ; one not in use is
+// changed without being taken) ; the activations (Off, Sub) of its speakers and the size of its room kept. As
+// "settings(data( hppos ["name"] clear frame -1 1 [size X Y Z] 1 < x y z, ... ; ))" : through hpl_End. Returns 0, or the
+// code of an error (nothing changed)
+function ed_ToSpk(e, t)
+local(st, n, k, w, q, p, A, G, err)
+(
+    st = ed_St(e); err = 0;
+    (st[ed_sN] === 0) ? (
+        err = ed_Err(2530, e, "no point : nothing to give to the speakers of Espaces");
+    ) : (
+        n = ed_Fit(e, 1);
+        ((t >= 0) && (t !== hpl_cur)) ? (G = hpl_geo + t * HPL_GW; A = G + 8;) : (G = hp_Geo; A = hp_Act;);
+        k = 0;
+        loop(n,
+            w = ed_hpw + HP_EW * k; q = ed_tmp + 3 * k; p = ed_P(e, k);
+            w[0] = k + 1; w[1] = q[0]; w[2] = q[1]; w[3] = q[2];
+            w[4] = A[k + 1]; w[5] = 1; w[6] = max(0, min(HP_NCOL, 0|p[7]));
+            k += 1;
+        );
+        memset(hp_GeoT, 0, 8);
+        hp_GeoT[0] = 1; hp_GeoT[1] = -1; hp_GeoT[2] = 1; hp_GeoT[7] = 1 | 4; // (frame -1 1, clear)
+        (G[3] > 0) ? (hp_GeoT[3] = G[3]; hp_GeoT[4] = G[4]; hp_GeoT[5] = G[5]; hp_GeoT[7] |= 2;); // (its size kept)
+        hpl_tgt = t; hpl_used = 0;
+        err = hpl_End(ed_hpw, n);
+        memset(hp_GeoT, 0, 8);
+        err ? (
+            ed_Err(2531, e, sprintf(#ed_lw, "the speakers of Espaces refused these points (error %04d, see above) : nothing changed", err));
+        ) : (
+            (t >= 0) ? sprintf(#ed_l2, "the layout \"%s\"%s", hpl_Name(t, #ed_l3),
+                    (t === hpl_cur) ? " (in use)" : " (not in use : module Configurations, view Speakers)") :
+                strcpy(#ed_l2, "the layout in use");
+            sprintf(#ed_lg, "Edit %c : %d points -> the speakers of Espaces, %s%s", 'A' + e, n, #ed_l2,
+                ed_fitd ? sprintf(#ed_l4, " (beyond the room : fitted, ratio %.4f)", ed_fitr) : "");
+            mSL_log(SysLogBox, #ed_lg);
+            prv_dirty = 1; prv_dirtyT = time_precise();
+        );
+    );
+    err;
+);
+// A new named layout of the speakers : the points of the editor e (ed_ToSpk) ; s, its name (that of a layout : it is
+// replaced ; empty : nothing)
+function ed_SpkNamed(e, s)
+local(t, nw)
+(
+    nw = 0;
+    (strlen(s) > 0) ? (
+        ((t = hpl_Find(s)) < 0) ? (
+            (strlen(s) >= HPL_NL) ? (
+                ed_Err(2532, e, sprintf(#ed_lw, "the name of a layout of the speakers : %d characters at most", HPL_NL - 1)); t = -1;
+            ) : ((t = hpl_New(s)) < 0) ? (
+                ed_Err(2533, e, sprintf(#ed_lw, "%d named layouts of the speakers already (module Configurations, view Speakers : delete one)", HPL_N));
+            ) : (nw = 1);
+        );
+        (t >= 0) ? (
+            // (refused : a new slot freed again)
+            (ed_ToSpk(e, t) && nw && (t !== hpl_cur)) ? (hpl_def[t] = 0);
+        );
+    );
+);
+// The prompt of the name of a new layout of the speakers (empty at first : Cancel gives nothing ; ed_Prompted)
+function ed_SpkPrompt(e)
+(
+    ed_hpPend = e + 1;
+    strcpy(#ed_hpPrm, "");
+    ui_screen_open("control.prompt");
+    ui_screen_arg(0, #ed_hpPrm);
+    ui_screen_arg(1, "The name of the layout of the speakers (a new one ; the name of one : it is replaced)");
+);
+// The sub-menu "the speakers of Espaces" of the editor e (menus Action and of the name), added to #ed_mnu : the points
+// become the layout in use, a new named layout, or replace a named layout ; the kind Speakers only. Its number of items
+// (1 the title ; 2 Apply ; 3 Save as ; 4 the title of the named layouts ; 5 ... their slots, ed_hpMap) : ed_SpkPick
+function ed_SpkItems(e, hdr)
+local(st, ok, i, k, n)
+(
+    st = ed_St(e);
+    ok = (st[ed_sN] > 0) && (st[ed_sKind] === 0);
+    k = 0; i = 0;
+    loop(HPL_N, hpl_def[i] ? (ed_hpMap[k] = i; k += 1;); i += 1;);
+    ed_hpK = k;
+    n = (k > 0) ? 4 + k : 3;
+    sprintf(#ed_it, "|>%s|#The point k : the speaker k%s|%sApply : they replace the layout in use%s|%s%sSave as a new named layout...",
+        hdr, ok ? "" : (st[ed_sN] > 0) ? " ; the kind Speakers only (the 2nd cell)" : " ; no point", ok ? "" : "#",
+        (hpl_cur >= 0) ? sprintf(#ed_l2, " (\"%s\")", hpl_Name(hpl_cur, #ed_l4)) : "", (k > 0) ? "" : "<", ok ? "" : "#");
+    strcat(#ed_mnu, #ed_it);
+    (k > 0) ? (
+        strcat(#ed_mnu, "|#Replace the named layout :");
+        i = 0;
+        loop(k,
+            sprintf(#ed_it, "|%s%s%s%s", (i === k - 1) ? "<" : "", ok ? "" : "#", hpl_Name(ed_hpMap[i], #ed_l3),
+                (ed_hpMap[i] === hpl_cur) ? "  (in use)" : "");
+            strcat(#ed_mnu, #ed_it);
+            i += 1;
+        );
+    );
+    n;
+);
+// The item j (1 ... the count of ed_SpkItems) of the sub-menu "the speakers of Espaces" of the editor e
+function ed_SpkPick(e, j)
+(
+    (j === 2) ? ed_ToSpk(e, -1) :
+    (j === 3) ? ed_SpkPrompt(e) :
+    ((j >= 5) && (j < 5 + ed_hpK)) ? ed_ToSpk(e, ed_hpMap[j - 5]);
+);
+
 // The menu of the layouts of the library of "Space 3D" (those of more than ED_MAXP points greyed) : the layout chosen,
 // or -1
 function ed_LibMenu(e)
@@ -2801,6 +2914,11 @@ function ed_Prompted()
         strcpy(ed_nm[ed_pend - 1], #ed_prm);
         ed_pend = 0;
     );
+    // (2026-12-17) the name of a new layout of the speakers
+    ((ed_hpPend > 0) && !(ui_screen() == "control.prompt")) ? (
+        ed_SpkNamed(ed_hpPend - 1, #ed_hpPrm);
+        ed_hpPend = 0;
+    );
 );
 
 // (2026-11-25, the user) The library of trajectories (Espaces-Spatial) browsed by the first cell, as the cell 0 of the
@@ -2919,10 +3037,11 @@ local(c)
     prv_MenuEnd(c > 0);
     (c >= 2) ? c - 2 : -1;
 );
-// The menu of the first cell : 1 Rename..., -2 New, -3 New from..., -4 Save and replace..., 2 ... SP_NTRJ + 1 the
+// The menu of the first cell : 1 Rename..., -2 New, -3 New from..., -4 Save and replace..., (2026-12-17) the speakers
+// of Espaces (-(100 + j), ed_SpkPick), 2 ... SP_NTRJ + 1 the
 // trajectories T1 ... T128 copied into the editor (the empty ones greyed, the one copied last checked) ; 0 : none
 function ed_NmMenu(e)
-local(st, k, c, o)
+local(st, k, c, o, n)
 (
     st = ed_St(e); o = st[ed_sLib] - 1;
     k = 0; while ((k < SP_NTRJ) && (sp_trN[k] > 0)) ( k += 1; );
@@ -2932,13 +3051,16 @@ local(st, k, c, o)
         sprintf(#ed_it, "|%sSave and replace... : the trajectory of the editor into an entry of the library (T%d, its entry, freed if another one)", (st[ed_sN] >= 2) ? "" : "#", o + 1) :
         sprintf(#ed_it, "|%sSave and replace... : the trajectory of the editor into an entry of the library", (st[ed_sN] >= 2) ? "" : "#");
     strcat(#ed_mnu, #ed_it);
+    // (2026-12-17, the user) the kind Speakers : the points saved as the speakers of Espaces (sub-menu ed_SpkItems)
+    n = ed_SpkItems(e, "Save as the speakers of Espaces (Apply, Save as...)");
     strcat(#ed_mnu, "||#Copy a trajectory of the library into the editor (left : the next one, Shift + left : the previous one)");
     ed_LibItems(o, 0);
     gfx_x = mouse_x; gfx_y = mouse_y;
     c = gfx_showmenu(#ed_mnu);
     prv_MenuEnd(c > 0);
-    // (1 Rename ; 2 New : -2 ; 3 New from : -3 ; 4 Save and replace : -4 ; the item 5 : the title ; T1 ... : 2 ...)
-    (c === 1) ? 1 : ((c >= 2) && (c <= 4)) ? -c : (c >= 6) ? c - 4 : 0;
+    // (1 Rename ; 2 New : -2 ; 3 New from : -3 ; 4 Save and replace : -4 ; 5 ... 4 + n the sub-menu of the speakers of
+    // Espaces : -(100 + j) ; the item 5 + n : the title ; T1 ... : 2 ...)
+    (c === 1) ? 1 : ((c >= 2) && (c <= 4)) ? -c : ((c >= 5) && (c <= 4 + n)) ? -(100 + c - 4) : (c >= 6 + n) ? c - 4 - n : 0;
 );
 
 // A menu of the points 1 ... N (the point k checked) : the index chosen, or -1
@@ -3071,18 +3193,25 @@ local(st, n, m, k, p, q, gx, gy, gz, mx, f, tr)
 
 // The menu Action
 function ed_ActMenu(e)
-local(st, c, f, k)
+local(st, c, f, k, n)
 (
     st = ed_St(e);
     // (2026-11-25) the copy into the library : the entry of the editor (copied last, or New), else same name or free
     ((st[ed_sLib] >= 1) && (st[ed_sLib] <= SP_NTRJ)) ?
         sprintf(#ed_cpl, "Copy the path into the library of trajectories : T%d (its entry)", st[ed_sLib]) :
         strcpy(#ed_cpl, "Copy the path into the library of trajectories (same name, or free)");
-    sprintf(#ed_mnu, "Rename...|Clear all the points|Normalize : the barycentre at the origin, the largest size in the room [-1, 1]||%sCopy Edit A|%sCopy Edit B|%sCopy Edit C|%sCopy Edit D||Load the speakers of Espaces (hppos)|Load the source of the projector of the last view Space|Load a layout of the library (files dropped)...|%s||Export : configuration (mSL settings, to load again)|Export : layout of GRM Spaces (.lay)|Export : speakers of Espaces (hppos, .mSL)|Export : trajectory of GRM Spaces (.xml)||%sTo a curve : the distance from a centre to the path...|From a curve : polar coordinates (the length an angle, the value the radius)...",
-        (e === 0) ? "#" : "", (e === 1) ? "#" : "", (e === 2) ? "#" : "", (e === 3) ? "#" : "", #ed_cpl, (st[ed_sN] >= 2) ? "" : "#");
+    sprintf(#ed_mnu, "Rename...|Clear all the points|Normalize : the barycentre at the origin, the largest size in the room [-1, 1]||%sCopy Edit A|%sCopy Edit B|%sCopy Edit C|%sCopy Edit D||Load the speakers of Espaces (hppos)",
+        (e === 0) ? "#" : "", (e === 1) ? "#" : "", (e === 2) ? "#" : "", (e === 3) ? "#" : "");
+    // (2026-12-17) the sub-menu of the speakers of Espaces : its items 9 ... 8 + n : 100 + j ; the next ones keep their
+    // former numbers
+    n = ed_SpkItems(e, "The points become the speakers of Espaces (Apply, Save as...)");
+    sprintf(#ed_it, "|Load the source of the projector of the last view Space|Load a layout of the library (files dropped)...|%s||Export : configuration (mSL settings, to load again)|Export : layout of GRM Spaces (.lay)|Export : speakers of Espaces (hppos, .mSL)|Export : trajectory of GRM Spaces (.xml)||%sTo a curve : the distance from a centre to the path...|From a curve : polar coordinates (the length an angle, the value the radius)...",
+        #ed_cpl, (st[ed_sN] >= 2) ? "" : "#");
+    strcat(#ed_mnu, #ed_it);
     gfx_x = mouse_x; gfx_y = mouse_y;
     c = gfx_showmenu(#ed_mnu);
     prv_MenuEnd(c > 0);
+    c = ((c >= 9) && (c <= 8 + n)) ? 100 + c - 8 : (c > 8 + n) ? c - n : c;
     // (2026-11-25) another content (Copy Edit, speakers, source, layout) : the editor has no more entry in the library
     ((c >= 4) && (c <= 10)) ? (st[ed_sLib] = 0);
     (c === 1) ? ed_Prompt(e) :
@@ -3130,7 +3259,8 @@ local(st, c, f, k)
         ((f = crv_Menu("#The curve", -1, 0)) >= 0) ? (
             ((c = crv_DegMenu()) != 0) ? ed_FromCurve(e, f, c);
         );
-    );
+    ) :
+    (c > 100) ? ed_SpkPick(e, c - 100);
 );
 
 // A clic on the cell c of the pad of the configuration e
@@ -3149,6 +3279,7 @@ local(st, rc, m, v, i)
             (m === -3) ? (
                 ((i = ed_LibPick("#New from : a copy of ... (into the first empty entry, then into the editor)", -1, 0)) >= 0) ? ed_NewFrom(e, i);
             ) :
+            (m < -100) ? ed_SpkPick(e, -m - 100) :
             (m === -4) ? (
                 ((i = ed_LibPick("#Save and replace : the trajectory of the editor into ... (its entry before freed if another one)", st[ed_sLib] - 1, 1)) >= 0) ? ed_SaveTo(e, i);
             ) :

@@ -36,6 +36,11 @@
     groups or the projectors follow), rename it (2026-11-20 : its name, in the library of the configurations, cf_W),
     edit it in the module "Conf Editor", delete it. Cell 3 : export the whole configuration as a configuration file
     (.mSL, settings ; Data/esp-config-date.mSL) ; cell 4 : load a configuration file (as the module "Global").
+    (2026-12-17, the user) Cell 0 : a third view, Speakers : the named layouts of the speakers (hpl_, Espaces-Set-Table ;
+    the item k + 1 : the slot k) and the layout in use when it has no name (the item HPL_N + 1) ; green : in use. Left
+    clic : the layout in use ; right clic : its menu : use it, edit it in Edit A ... D (the kind Speakers : its menu Action
+    gives it back), rename it (name it), copy it as a new named layout, export it (Data/name-esp-speakers-date.mSL),
+    delete it (the one in use : its name only).
 
     Included in @init after Espaces-Trajectories (xpt_*, ed_Fmt, prv_*), while make_array allocates static memory.
 */
@@ -60,7 +65,9 @@ cg_pf[8] = prx_svhypsl; cg_pf[9] = prx_svhypam; cg_pf[10] = prx_pcolor; cg_pf[11
 cg_pf[12] = prx_cpadadd; cg_pf[13] = prx_cpadval; cg_pf[14] = prx_citmval; cg_pf[15] = prx_cgrpval;
 cg_pv = make_array(CG_NPF);
 // the module
-cg_view = 0;                    // 0 the configurations, 1 the sources
+cg_view = 0;                    // 0 the configurations, 1 the sources, (2026-12-17) 2 the layouts of the speakers
+cg_eb = make_array(128 * 3);    // (2026-12-17) a layout of the speakers in the cube, for an editor (cg_SpkEdit)
+cg_sP = cg_sc = cg_sG = cg_sC = 0; // (cg_SpkArr : the arrays of a layout)
 cg_page = 0;
 cg_sel = 0;                     // the item selected (its number)
 cg_pend = 0;                    // the prompt : 1 copy, 2 renumber (cg_pnum : the item)
@@ -157,6 +164,11 @@ function cg_Items()
 local(i)
 (
     cg_nit = 0;
+    (cg_view === 2) ? (
+        // (2026-12-17) the layout in use without a name, then the named layouts
+        ((hpl_cur < 0) && (HP_Positions > 0)) ? (cg_items[cg_nit] = HPL_N + 1; cg_nit += 1;);
+        i = 0; loop(HPL_N, hpl_def[i] ? (cg_items[cg_nit] = i + 1; cg_nit += 1;); i += 1;);
+    ) :
     cg_view ? (
         i = 1; loop(SP_NSRC - 1, (sp_srcN[i] > 0) ? (cg_items[cg_nit] = i; cg_nit += 1;); i += 1;);
     ) : (
@@ -213,11 +225,128 @@ local(b, q)
     );
 );
 
+/*
+    (2026-12-17) The view Speakers : the item n, the named layout n - 1, or (HPL_N + 1) the layout in use without a name
+*/
+// the arrays of the item n : cg_sP its positions (cg_sc words), cg_sG its frame and size (cg_sG + 8 : the activations, as
+// hp_Geo), cg_sC its colors ; the layout in use : the live arrays ; 0 : no such layout
+function cg_SpkArr(n)
+local(k)
+(
+    k = n - 1;
+    (((n === HPL_N + 1) && (hpl_cur < 0)) || ((k >= 0) && (k < HPL_N) && hpl_def[k] && (k === hpl_cur))) ? (
+        cg_sP = HP_Positions; cg_sc = (HP_Positions > 0) ? HP_Positions[-1] : 0; cg_sG = hp_Geo; cg_sC = hp_Col;
+        1;
+    ) : ((k >= 0) && (k < HPL_N) && hpl_def[k]) ? (
+        cg_sP = hpl_pos + k * HPL_PW; cg_sc = hpl_cnt[k]; cg_sG = hpl_geo + k * HPL_GW; cg_sC = hpl_col + k * 129;
+        1;
+    ) : 0;
+);
+// the item n is in use
+function cg_SpkInUse(n) ( (n === HPL_N + 1) ? (hpl_cur < 0) : (n - 1 === hpl_cur); );
+// the name of the item n (dst) : its name, or "" (the layout in use without a name)
+function cg_SpkName(n, dst) ( ((n >= 1) && (n <= HPL_N)) ? hpl_Name(n - 1, dst) : strcpy(dst, ""); dst; );
+// the counts of the item n (cg_SpkArr first) : cg_sn speakers, cg_soff inactive, cg_ssub Sub
+function cg_SpkCount()
+local(i, a)
+(
+    cg_sn = cg_soff = cg_ssub = 0;
+    (cg_sP > 0) ? (
+        i = 0;
+        while (i < cg_sc) (
+            a = cg_sP[i];
+            ((a >= 1) && (a <= 128)) ? (
+                cg_sn += 1;
+                (cg_sG[8 + a] === 0) ? (cg_soff += 1);
+                (cg_sG[8 + a] === 2) ? (cg_ssub += 1);
+            );
+            i += 4;
+        );
+    );
+    cg_sn;
+);
+// a name for a layout (s) : 0, or an error (empty : -1, nothing to do) ; me : the slot renamed (-1 : none)
+function cg_SpkNameOk(s, me)
+local(t)
+(
+    t = hpl_Find(s);
+    (strlen(s) === 0) ? -1 :
+    (strlen(s) >= HPL_NL) ? cg_Err(2534, sprintf(#cg_t3, "the name of a layout of the speakers : %d characters at most", HPL_NL - 1)) :
+    ((t >= 0) && (t !== me)) ? cg_Err(2535, sprintf(#cg_t3, "a layout of the speakers is already named \"%s\"", s)) : 0;
+);
+// the answer of a prompt of the view Speakers : kind 4 rename the item n, 5 copy it as a new named layout, 6 name the
+// layout in use (without a name until then) ; s : the name typed
+function cg_SpkPrompted(kind, n, s)
+local(t, k)
+(
+    k = ((n >= 1) && (n <= HPL_N)) ? n - 1 : -1;
+    (cg_SpkNameOk(s, (kind === 4) ? k : -1) === 0) ? (
+        (kind === 4) ? (
+            ((k >= 0) && hpl_def[k]) ? (
+                sprintf(#cg_w, "Configurations : the layout of the speakers \"%s\" renamed \"%s\"", hpl_Name(k, #cg_t3), s);
+                hpl_SetName(k, s);
+                mSL_log(SysLogBox, #cg_w);
+            );
+        ) : cg_SpkArr(n) ? (
+            ((t = hpl_New(s)) < 0) ? (
+                cg_Err(2536, sprintf(#cg_t3, "%d named layouts of the speakers already : delete one", HPL_N));
+            ) : (
+                cg_SpkInUse(n) ? hpl_Store(t) : (
+                    memcpy(hpl_pos + t * HPL_PW, hpl_pos + k * HPL_PW, HPL_PW); hpl_cnt[t] = hpl_cnt[k];
+                    memcpy(hpl_geo + t * HPL_GW, hpl_geo + k * HPL_GW, HPL_GW); memcpy(hpl_col + t * 129, hpl_col + k * 129, 129);
+                );
+                (kind === 6) ? (
+                    hpl_cur = t;
+                    sprintf(#cg_w, "Configurations : the layout of the speakers in use named \"%s\"", s);
+                ) : (
+                    (k >= 0) ? sprintf(#cg_w, "Configurations : the layout of the speakers \"%s\" copied as \"%s\"", hpl_Name(k, #cg_t3), s) :
+                        sprintf(#cg_w, "Configurations : the layout of the speakers in use copied as \"%s\"", s);
+                );
+                mSL_log(SysLogBox, #cg_w);
+                cg_sel = t + 1;
+            );
+        );
+        prv_dirty = 1; prv_dirtyT = time_precise();
+    );
+);
+// the text of the item n (#cg_txt, #cg_t2)
+function cg_SpkText(n)
+local(i, a)
+(
+    cg_SpkArr(n) ? (
+        cg_SpkCount();
+        (n === HPL_N + 1) ? strcpy(#cg_t4, "The layout of the speakers in use (without a name)") :
+            sprintf(#cg_t4, "The layout \"%s\"%s", cg_SpkName(n, #cg_nm), cg_SpkInUse(n) ? " (in use)" : "");
+        (cg_sG[3] > 0) ? sprintf(#cg_t3, ", size %g %g %g", cg_sG[3], cg_sG[4], cg_sG[5]) : strcpy(#cg_t3, "");
+        sprintf(#cg_txt, "%s : %d speakers, frame %s%s%s%s :", #cg_t4, cg_sn, hp_FrText(#cg_t2, cg_sG), #cg_t3,
+            cg_soff ? sprintf(#cg_t5, ", %d Off", cg_soff) : "", cg_ssub ? sprintf(#cg_t6, ", %d Sub", cg_ssub) : "");
+        i = 0;
+        while ((i < cg_sc) && (strlen(#cg_txt) < 150)) (
+            a = cg_sP[i];
+            ((a >= 1) && (a <= 128)) ? (
+                sprintf(#cg_w, " %d < %s %s %s ;", a, ed_Fmt(#ed_f1, cg_sP[i+1]), ed_Fmt(#ed_f2, cg_sP[i+2]), ed_Fmt(#ed_f3, cg_sP[i+3]));
+                strcat(#cg_txt, #cg_w);
+            );
+            i += 4;
+        );
+        (i < cg_sc) ? strcat(#cg_txt, " ...");
+        strcpy(#cg_t2, cg_SpkInUse(n) ? "In use : the spatial laws, the views Space, the Live screen. Right clic : its menu (Edit A ... D, rename, copy, export, delete)" :
+            "Left clic : it becomes the layout in use. Right clic : its menu (Edit A ... D, rename, copy, export, delete)");
+    ) : (cg_nit === 0) ? (
+        strcpy(#cg_txt, "No layout of the speakers : hppos ... ; in a configuration, or an editor Edit A ... D of the kind Speakers");
+        strcpy(#cg_t2, "(its menu Action : the points become the speakers of Espaces : the layout in use, a named layout)");
+    ) : (
+        strcpy(#cg_txt, "The layouts of the speakers : named (hppos \"name\" ...), or the one in use without a name");
+        strcpy(#cg_t2, "Left clic : the layout in use. Right clic : its menu");
+    );
+);
+
 // The text of the item n of the view (#cg_txt, #cg_t2)
 function cg_Text(n)
 local(b, q, s, g0, eq, k)
 (
     strcpy(#cg_txt, ""); strcpy(#cg_t2, "");
+    (cg_view === 2) ? cg_SpkText(n) :
     cg_view ? (
         (sp_srcN[n] > 0) ? (
             (sp_srcSpk[n] > 0) ? sprintf(#cg_txt, "Source %d%s : the image of the speakers %d ... %d, %d points :", n,
@@ -275,6 +404,18 @@ function cg_Prompt(kind, n)
         // (2026-11-20) the name of a configuration (empty : none)
         cf_Name(n, #cg_prm);
         sprintf(#cg_w, "The name of the configuration %d (empty : none)", n);
+    ) :
+    // (2026-12-17) the view Speakers : rename (the name as it is : Cancel changes nothing), copy, name the layout in use
+    (kind === 4) ? (
+        cg_SpkName(n, #cg_prm);
+        sprintf(#cg_w, "The new name of the layout of the speakers \"%s\"", #cg_prm);
+    ) :
+    (kind === 5) ? (
+        (n === HPL_N + 1) ? strcpy(#cg_w, "Copy the layout of the speakers in use : the name of the copy") :
+            sprintf(#cg_w, "Copy the layout of the speakers \"%s\" : the name of the copy", cg_SpkName(n, #cg_t3));
+    ) :
+    (kind === 6) ? (
+        strcpy(#cg_w, "The name of the layout of the speakers in use");
     ) : sprintf(#cg_w, "%s the %s %d : its new number", (kind === 1) ? "Copy" : "Renumber", cg_pvw ? "source" : "configuration", n);
     ui_screen_arg(1, #cg_w);
 );
@@ -340,6 +481,7 @@ function cg_Prompted()
 local(m, w)
 (
     ((cg_pend > 0) && !(ui_screen() == "control.prompt")) ? (
+        (cg_pend >= 4) ? cg_SpkPrompted(cg_pend, cg_pnum, #cg_prm) : // (2026-12-17 : the view Speakers)
         (cg_pend === 3) ? (
             // (2026-11-20) the name (its weights found again from its gains if it has none)
             ((w = cf_WGains(cg_pnum)) > 0) ? (
@@ -519,6 +661,127 @@ local(i, k, m, n, c)
         (hpl_def[k] && (k !== hpl_cur)) ? hpl_Use(k);
     );
     prv_dirty = 1; prv_dirtyT = time_precise();
+);
+
+/*
+    (2026-12-17) The view Speakers : the operations on the item n (see cg_SpkArr)
+*/
+// the layout in use
+function cg_SpkUse(n)
+(
+    ((n >= 1) && (n <= HPL_N) && hpl_def[n - 1] && (n - 1 !== hpl_cur)) ? (
+        hpl_Use(n - 1);
+        prv_dirty = 1; prv_dirtyT = time_precise();
+    );
+);
+// copied into the editor e (0 ... 3 : Edit A ... D ; kind Speakers, the point k : the speaker k, in the cube as the views
+// show it ; Undo : z ; its menu Action gives it back to the speakers)
+function cg_SpkEdit(n, e)
+local(i, a, m, N, k)
+(
+    cg_SpkArr(n) ? (
+        memset(cg_eb, 0, 128 * 3); N = 0;
+        m = hp_OldOf(cg_sP, cg_sc);
+        i = 0;
+        while (i < cg_sc) (
+            a = cg_sP[i];
+            ((a >= 1) && (a <= 128)) ? (hp_CubeOf(cg_sP, cg_sG, i, m, cg_eb + (a - 1) * 3); N = max(N, a););
+            i += 4;
+        );
+        ed_Keep(e);
+        ed_Load(e, cg_eb, N, 3, 0);
+        k = 0; loop(N, ed_P(e, k)[7] = max(0, min(HP_NCOL, 0|cg_sC[k + 1])); k += 1;);
+        ed_St(e)[ed_sLib] = 0; // (no more an entry of the library of trajectories)
+        (strlen(cg_SpkName(n, #cg_nm)) > 0) ? strcpy(ed_nm[e], #cg_nm) : strcpy(ed_nm[e], "Espaces");
+        sprintf(#cg_w, "Configurations : the layout of the speakers %s (%d points) copied into Edit %c (its menu Action : back to the speakers)",
+            (n === HPL_N + 1) ? "in use" : sprintf(#cg_t3, "\"%s\"", #cg_nm), N, 'A' + e);
+        mSL_log(SysLogBox, #cg_w);
+    );
+);
+// its name removed (the layout in use stays, without a name), or the named layout deleted
+function cg_SpkDelete(n)
+local(k)
+(
+    k = n - 1;
+    ((k >= 0) && (k < HPL_N) && hpl_def[k]) ? (
+        sprintf(#cg_w, (k === hpl_cur) ? "Configurations : the name \"%s\" removed : the layout of the speakers in use stays, without a name" :
+            "Configurations : the layout of the speakers \"%s\" deleted", hpl_Name(k, #cg_t3));
+        hpl_def[k] = 0;
+        (k === hpl_cur) ? (hpl_cur = -1; cg_sel = HPL_N + 1;) : (cg_sel = 0);
+        mSL_log(SysLogBox, #cg_w);
+        prv_dirty = 1; prv_dirtyT = time_precise();
+    );
+);
+// exported (Data/name-esp-speakers-date.mSL : settings(data( hppos ["name"] clear ; hppos ... )) : dropped, the layout is
+// defined again, the same name replaced ; without a name, it replaces the layout in use)
+function cg_SpkExport(n)
+local(c)
+(
+    cg_SpkArr(n) ? (
+        ((c = xpt_Ready()) !== 0) ? (
+            cg_Err(2537, (c === 1) ? "no auxiliary script (CMGS-auxiliary.eel) : nothing is written" :
+                (c === 2) ? "the auxiliary script CMGS-auxiliary.eel must be started again (an old version)" :
+                "the auxiliary script is busy : try again");
+        ) : (
+            cg_SpkName(n, #cg_nm);
+            strcpy(#cg_t3, #cg_nm); xpt_Clean(#cg_t3);
+            (strlen(#cg_t3) > 0) ? sprintf(#ed_xf, "%s/%s-esp-speakers-%s.mSL", #xpt_Folder, #cg_t3, xpt_Date(#cg_xd, 0)) :
+                sprintf(#ed_xf, "%s/esp-speakers-%s.mSL", #xpt_Folder, xpt_Date(#cg_xd, 0));
+            xpt_Date(#cg_xd, 1);
+            xpt_Begin();
+            (strlen(#cg_nm) > 0) ? sprintf(#cg_xt, "print(\"Disposition des haut-parleurs %s d'Espaces, exportee le %s.\");", #cg_t3, #cg_xd) :
+                sprintf(#cg_xt, "print(\"Disposition des haut-parleurs d'Espaces, exportee le %s.\");", #cg_xd);
+            xpt_Line(#cg_xt);
+            xpt_Line("");
+            xpt_Line(sprintf(#cg_xt, "%c*", '/'));
+            (strlen(#cg_nm) > 0) ? (
+                xpt_Line("  Deposer ce fichier dans Espaces : la disposition nommee est definie (remplacee si ce nom existe deja),");
+                xpt_Line("  sans changer la disposition en usage (module Configurations, vue Speakers : clic gauche pour la prendre).");
+            ) : (
+                xpt_Line("  Deposer ce fichier dans Espaces : il remplace la disposition des haut-parleurs en usage.");
+            );
+            xpt_Line(sprintf(#cg_xt, "*%c", '/'));
+            xpt_Line("");
+            xpt_Line("settings(data(");
+            (strlen(#cg_nm) > 0) ? sprintf(#cg_xt, "hppos \"%s\" clear ;", #cg_nm) : strcpy(#cg_xt, "hppos clear ;");
+            xpt_Line(#cg_xt);
+            cg_XpHp(#cg_nm, cg_sP, cg_sc, cg_sG, cg_sG + 8, cg_sC);
+            xpt_Line("));");
+            xpt_Ov ? (
+                cg_Err(2538, "the text is too long (xpt_Sz) : nothing is written");
+            ) : (
+                xpt_Send(#ed_xf);
+                ed_xe = 0;
+                sprintf(#cg_w, "Configurations : export of the layout of the speakers : %s", #ed_xf); mSL_log(SysLogBox, #cg_w);
+            );
+        );
+    );
+);
+// its menu
+function cg_SpkMenu(n)
+local(m, un, iu)
+(
+    cg_SpkArr(n) ? (
+        cg_SpkCount();
+        un = (n === HPL_N + 1); iu = cg_SpkInUse(n);
+        un ? sprintf(#cg_mnu, "#The layout of the speakers in use, without a name  (%d speakers)", cg_sn) :
+            sprintf(#cg_mnu, "#The layout of the speakers \"%s\"  (%d speakers)", cg_SpkName(n, #cg_nm), cg_sn);
+        strcat(#cg_mnu, iu ? "|#Use it : it is in use" : "|Use it : the layout in use");
+        strcat(#cg_mnu, "||>Edit it in|Edit A|Edit B|Edit C|<Edit D");
+        strcat(#cg_mnu, un ? "||Name it..." : "||Rename...");
+        strcat(#cg_mnu, "|Copy as a new named layout...|Export (hppos, .mSL)");
+        strcat(#cg_mnu, un ? "||#Delete : it is in use" : iu ? "||Delete its name (the layout in use stays, without a name)" : "||Delete");
+        gfx_x = mouse_x; gfx_y = mouse_y;
+        m = gfx_showmenu(#cg_mnu);
+        prv_MenuEnd(m > 0);
+        // (1 the title, 2 Use, 3 ... 6 Edit A ... D, 7 Rename / Name it, 8 Copy as, 9 Export, 10 Delete)
+        (m === 2) ? cg_SpkUse(n) :
+        ((m >= 3) && (m <= 6)) ? cg_SpkEdit(n, m - 3) :
+        (m === 7) ? cg_Prompt(un ? 6 : 4, n) :
+        (m === 8) ? cg_Prompt(5, n) :
+        (m === 9) ? cg_SpkExport(n) :
+        (m === 10) ? cg_SpkDelete(n);
+    );
 );
 
 // (2026-12-05) The parts of the export (cg_Export ; the module Settings, see mSL_Settings and Espaces.jsfx-inc) : the lines
@@ -789,9 +1052,9 @@ local(h1, h2, h3, hneed, zzmi, i, n, np, zz, e, hk, c, it, us)
             ui_split_top(h1);
                 ui_pad(1,2,2,2);
                 mSL_setStrArray(pad_CGT_Labs, pad_CGT_Siz);
-                strcpy(pad_CGT_Labs[0], cg_view ? "View: Sources" : "View: Configurations");
+                strcpy(pad_CGT_Labs[0], (cg_view === 2) ? "View: Speakers" : cg_view ? "View: Sources" : "View: Configurations");
                 sprintf(pad_CGT_Labs[1], "Page %d / %d", cg_page + 1, np);
-                sprintf(pad_CGT_Labs[2], cg_view ? "%d sources" : "%d configurations", cg_nit);
+                sprintf(pad_CGT_Labs[2], (cg_view === 2) ? "%d layouts" : cg_view ? "%d sources" : "%d configurations", cg_nit);
                 strcpy(pad_CGT_Labs[3], "Export (.mSL)");
                 strcpy(pad_CGT_Labs[4], "Load a file");
                 strcpy(pad_CGT_Labs[5], "Saved with the project");
@@ -812,7 +1075,7 @@ local(h1, h2, h3, hneed, zzmi, i, n, np, zz, e, hk, c, it, us)
                 (zz > 0) ? (
                     ui_GFXdoNow |= 4;
                     c = pad_CGT[ui_jpad_last] - 1;
-                    (c === 0) ? (cg_view = !cg_view; cg_page = 0;) :
+                    (c === 0) ? (cg_view = (cg_view + ((mouse_cap & 8) ? 2 : 1)) % 3; cg_page = 0;) : // (2026-12-17 : 3 views ; Shift : back)
                     (c === 1) ? (
                         (zz & ui_jpad_ev_rmc) ? (
                             strcpy(#cg_mnu, ""); i = 0;
@@ -842,6 +1105,14 @@ local(h1, h2, h3, hneed, zzmi, i, n, np, zz, e, hk, c, it, us)
                     it = cg_page * 128 + i;
                     (it < cg_nit) ? (
                         n = cg_items[it];
+                        (cg_view === 2) ? (
+                            // (2026-12-17) a layout of the speakers : its name (none : in use), its count ; green : in use
+                            cg_SpkArr(n); cg_SpkCount();
+                            us = cg_SpkInUse(n);
+                            (n === HPL_N + 1) ? sprintf(pad_CGG_Labs[i], (n === cg_sel) ? "[(in use)  %d]" : "(in use)  %d", cg_sn) :
+                                sprintf(pad_CGG_Labs[i], (n === cg_sel) ? "[%s  %d]" : "%s  %d", cg_SpkName(n, #cg_t4), cg_sn);
+                            pad_CGG_Colrs[i] = us ? Color_Limegreen : (n === cg_sel) ? Col_P2 : Col_P1;
+                        ) :
                         cg_view ? (
                             // (2026-12-15 : its name, if any, else its count of points)
                             (strlen(sp_SrcName(n, #cg_t4)) > 0) ?
@@ -894,6 +1165,11 @@ local(h1, h2, h3, hneed, zzmi, i, n, np, zz, e, hk, c, it, us)
                     c = pad_CGG[ui_jpad_last] - 1;
                     ((c >= 0) && (cg_page * 128 + c < cg_nit)) ? (
                         n = cg_items[cg_page * 128 + c];
+                        // (2026-12-17) the view Speakers : left, the layout in use ; right, its menu
+                        (cg_view === 2) ? (
+                            cg_sel = n;
+                            (zz & ui_jpad_ev_rmc) ? cg_SpkMenu(n) : (zz & ui_jpad_ev_lmc) ? cg_SpkUse(n);
+                        ) :
                         (zz & ui_jpad_ev_rmc) ? (cg_sel = n; cg_Menu(n);) : (zz & ui_jpad_ev_lmc) ? (
                             cg_sel = n;
                             // (2026-12-08) Cmd + clic : loaded into the current projector (its morphing) / the source used

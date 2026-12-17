@@ -347,6 +347,15 @@ settings blocks (hppos, Edit, MetaSurface, Sound Brush, Space, Listener ...).
 - **2527** (Espaces) `settings(data( Bass ... ))` : une valeur hors de sa plage (freq 20 à 400 Hz ; sub, lfe −40 à 20 dB ; lfelp 20 à 400 Hz ou Off).
 - **2528** (Espaces) `settings(data( Bass ... ))` : un mot de la liste de la clé est attendu (on On, Off ; order LR2, LR4, LR8 ; law Nearest, Distance, All).
 - **2529** (Espaces) Bass, export : le script CMGS-auxiliary.eel ne tourne pas, est trop ancien ou est occupé, le texte est trop long, ou le fichier n’a pas pu être écrit.
+- **2530** (Espaces) Edit, les points deviennent les haut-parleurs d’Espaces : l’éditeur n’a pas de point.
+- **2531** (Espaces) Edit, les points deviennent les haut-parleurs d’Espaces : la disposition est refusée (l’erreur juste avant dans le log : un point hors du cadre, plus de mémoire) ; rien ne change.
+- **2532** (Espaces) Edit, nouvelle disposition nommée des haut-parleurs : le nom a 31 caractères au plus.
+- **2533** (Espaces) Edit, nouvelle disposition nommée des haut-parleurs : il y a déjà 8 dispositions nommées (module Configurations, vue Speakers : en supprimer une).
+- **2534** (Espaces) Configurations, vue Speakers (renommer, copier, nommer) : le nom d’une disposition a 31 caractères au plus.
+- **2535** (Espaces) Configurations, vue Speakers (renommer, copier, nommer) : une disposition porte déjà ce nom.
+- **2536** (Espaces) Configurations, vue Speakers (copier, nommer) : il y a déjà 8 dispositions nommées : en supprimer une.
+- **2537** (Espaces) Configurations, vue Speakers, export : le script CMGS-auxiliary.eel ne tourne pas, est trop ancien (à relancer), ou est occupé : rien n’est écrit.
+- **2538** (Espaces) Configurations, vue Speakers, export : le texte est trop long : rien n’est écrit.
 - **3001** (tous) Compilateur : marqueur perdu (erreur système possible).
 - **3301** (tous) Erreur dans une instruction `import`.
 - **3303** (tous) Compilateur : code manquant.

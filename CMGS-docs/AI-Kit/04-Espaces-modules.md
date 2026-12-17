@@ -10,7 +10,7 @@ The user can also add a module by hand: Shift + right clic in the window, Studio
 | `Global` | the general settings: **Inputs n, Outputs n** (the channels used, 2 ... 128, chosen by hand in cells 0 and 1: no settings keyword), the current projector, Run / Hold / Freeze, the configuration file (File 1 ... 9), Volume and Adjust faders, one volume fader per projector |
 | `Projectors` | the 16 projectors at a glance: state (Off, Active, Mute, Solo), mode; clic: Active / Mute |
 | `Projector A` ... `Projector H` | one projector each (A shows projector 1, B projector 2 ...): state, mode, scene/group/item, diffusion, morphing, blur, volume, source, input/output diffusions |
-| `Configurations` | the list of the diffusions; loudspeaker layouts; export of the configuration |
+| `Configurations` | three views (cell 1): the diffusions, the sources, the loudspeaker layouts (`Speakers`: the named layouts and the one in use; left click: put in use; right click: edit in Edit A ... D, rename, copy, export, delete); export of the configuration |
 | `Conf Editor` | a matrix editor of the weights of a diffusion |
 | `Trajectories` | the library of trajectories |
 
@@ -19,7 +19,7 @@ The user can also add a module by hand: Shift + right clic in the window, Studio
 | Module | What it shows / does |
 |---|---|
 | `Space A` ... `Space D` | a 3D view of the room, the loudspeakers and one spatial projector (A shows projector 1 ...): source, law, trajectories A ... H, animation; mouse modes Room, Path, Trajectory, Sources, Head |
-| `Edit A` ... `Edit D` | 3D point editors: a path, a loudspeaker or source layout drawn by hand |
+| `Edit A` ... `Edit D` | 3D point editors: a path, a loudspeaker or source layout drawn by hand; kind Speakers: menu Action (or the menu of the name) makes the points the loudspeakers of Espaces (the layout in use, or a named layout, new or replaced; point k = loudspeaker k) |
 | `Curves A` ... `Curves D` | the curves library (motion dynamics, modulations) |
 | `Listener A` ... `Listener D` | a stereo listening point in the room (headphones, stereo mix-down) |
 
