@@ -4,37 +4,50 @@
 // dans l'onglet courant (le mot-clé show), sauf s'il y est déjà.
 //
 // Le module :
-//   - le pad "Cible" : un clic gauche sur une case donne au projecteur 1 une nouvelle matrice cible :
+//   - le bouton On/Off avant son titre (Off au départ) : On, le module se connecte au projecteur 1 ; Off, il rend le
+//     projecteur (qui retrouve sa configuration, avec son Morph) et devient complètement inactif (power Off own : le
+//     bouton ne met pas le projecteur à l'arrêt, c'est le script qui fait ce qu'il veut dire) ;
+//   - le pad "Cible" : un clic gauche sur l'une des six premières cases donne au projecteur 1 une matrice cible :
 //       Diagonale   l'entrée 1 sur la sortie 1, l'entrée 2 sur la sortie 2...
 //       Croisé      l'entrée 1 sur la dernière sortie, l'entrée 2 sur l'avant-dernière...
-//       Tous        chaque entrée sur toutes les sorties (1 / racine du nombre de sorties : la même puissance)
+//       Tous        chaque entrée sur toutes les sorties (1 / racine de N : la même puissance)
 //       Tourner     la diagonale décalée d'une sortie de plus à chaque clic
-//       Hasard      chaque entrée sur une sortie tirée au hasard
+//       Hasard      chaque ligne de la matrice sur une sortie tirée au hasard (une case par ligne)
 //       Silence     toutes les cases à 0
-//       Rendre      le projecteur retrouve sa configuration (avec son Morph)
-//   - le curseur "Temps" : la durée du passage vers la cible (0 : aussitôt) ;
+//     la case de la cible en cours s'allume, et la matrice "Cible" la montre ;
+//     "Taille:N" : un clic (gauche ou droit) ouvre le menu des tailles, de 2 à 128 ; les deux matrices restent carrées
+//       (N x N) ; la cible en cours est recalculée à la nouvelle taille ;
+//     "Cible:..." : un clic droit choisit dans un menu une configuration de la bibliothèque ("Cible:123"), ou "Proj"
+//       ("Cible:Proj") : la configuration que le projecteur a choisie, quelle qu'elle soit ; le choix ne lance rien. Un
+//       clic gauche lance le morphing vers elle, et la case s'allume : une configuration, comme une cible du script ;
+//       "Proj", le projecteur est rendu (il va vers sa configuration), et la matrice "Cible" montre toujours la
+//       configuration qu'il a choisie ;
+//   - le curseur "Temps" : la durée du passage vers la cible, le Morph du projecteur 1 (le même réglage que son curseur
+//     Morph : 0,01 à 60 s) ;
 //   - la matrice "Poids actuels" : les gains en cours du projecteur 1 ; pendant un passage, on voit les cases s'allumer
 //     et s'éteindre progressivement ; la souris au-dessus d'une case : sa valeur, sous la matrice ;
-//   - la matrice "Cible" : la matrice que le script vient de donner.
+//   - la matrice "Cible" : la matrice vers laquelle va le projecteur.
 //   Les deux matrices se suivent dans la description : elles sont côte à côte (des éléments matrix qui se suivent forment
 //   une rangée).
 // Tirez la ligne sous le module pour l'agrandir : les cases grandissent, et leurs valeurs s'y écrivent.
 //
-// Comment cela marche : le script écrit la cible dans un bloc T (T[(i - 1) * sorties + j - 1] : l'entrée i sur la
-// sortie j), le montre dans la matrice "Cible" (umod(`bind ...)), puis le donne au projecteur par call(`target, 1, T,
-// entrées, sorties, temps). Espaces fait le passage échantillon par échantillon, comme un morphing entre deux
+// Comment cela marche : le script écrit la cible dans un bloc T (T[(i - 1) * N + j - 1] : l'entrée i sur la sortie j),
+// le montre dans la matrice "Cible" (umod(`bind, M, `vise, T, N, N)), puis le donne au projecteur par call(`target, 1,
+// T, N, N) (sans temps : son Morph). Espaces fait le passage échantillon par échantillon, comme un morphing entre deux
 // configurations. Tant que le script le pilote, le projecteur 1 est en mode manuel et ignore les chargements de
-// configuration ; "Rendre" le libère.
+// configuration ; call(`target, 1, 0) le rend. Une configuration : la matrice "Cible" liée à elle (umod(`bind, M, `vise, `config, c) ; "Proj" :
+// umod(`bind, M, `vise, `Projector, 1, `config)), ses gains lus par umod(`get, M, `vise). Les menus : umod(`menu, M,
+// "A|B|C" [, `config]). Les noms des cases : umod(`set, M, `cible, "A|B|C").
 //
 // Les fonctions restent attachées au module après la fin du script ; à la réouverture du projet, ce fichier est relancé
 // (le script du module). Pour retirer le module : settings(data( UserModule "Morphing" remove End )).
 
 settings(data(
-UserModule "Morphing"  show
-    text   aide   "Cliquez une cible : le projecteur 1 y va pendant le temps choisi."
-    pad    cible  cells "Diagonale|Croisé|Tous|Tourner|Hasard|Silence|Rendre"
-    slider temps  label "Temps (s)"  min 0  max 20  default 4  fmt "%.1f"
-    matrix poids  "Poids actuels du projecteur 1"  bind Projector 1
+UserModule "Morphing"  show  power Off own
+    text   aide   "Allumez le module (le bouton avant son titre) : il se connecte au projecteur 1."
+    pad    cible  cells "Diagonale|Croisé|Tous|Tourner|Hasard|Silence|Taille|Cible:Proj"
+    slider temps  bind Projector 1 morph  label "Temps (s)"
+    matrix poids  "Poids actuels du projecteur 1"  rows 2 cols 2
     matrix vise   "Cible"  rows 2 cols 2
 End
 ));
@@ -42,39 +55,139 @@ wait(0.5);    // Espaces installe le module
 
 var M = "Morphing";
 var P = 1;                              // le projecteur
-var sz = umod(`size, M, `poids);        // la taille de la piste : ses entrées, ses sorties
-var NI = sz[0];
-var NO = sz[1];
-var T = malloc(NI * NO);                // la cible, écrite par le script
+var CT = 6;                             // la case "Taille"
+var CC = 7;                             // la case "Cible"
+var T = malloc(128 * 128);              // la cible écrite par le script (N x N, N <= 128)
+var mt = stralloc();                    // le texte des menus
 var tour = 0;                           // le décalage de "Tourner"
+var choix = 0;                          // la configuration de la case "Cible" (0 : Proj)
+var lit = -1;                           // la case allumée : la cible en cours (-1 : aucune)
 var noms = array("diagonale", "croisée", "tous", "tournante", "au hasard", "silence");
-umod(`bind, M, `vise, T, NI, NO);       // la matrice "Cible" montre le bloc T
 
-// la cible k (0 ... 5) écrite dans T, puis donnée au projecteur
-function viser(k) local(i, j, t) (
-    (k == 3) ? (tour += 1);
-    i = 0;
-    while (i < NI) (
-        j = 0;
-        while (j < NO) ( T[i * NO + j] = 0; j += 1; );
-        (k == 0) ? ( T[i * NO + (i % NO)] = 1; ) :
-        (k == 1) ? ( T[i * NO + (NO - 1 - (i % NO))] = 1; ) :
-        (k == 2) ? ( j = 0; while (j < NO) ( T[i * NO + j] = 1 / sqrt(NO); j += 1; ); ) :
-        (k == 3) ? ( T[i * NO + ((i + tour) % NO)] = 1; ) :
-        (k == 4) ? ( T[i * NO + irand(NO)] = 1; ) : 0;
-        i += 1;
-    );
-    t = umod(`get, M, `temps);
-    call(`target, P, T, NI, NO, t);
-    umod(`set, M, `aide, sprintf(0, "Cible %s : le projecteur 1 y va en %.1f s.", noms[k], t));
+// la taille de départ : les sorties de la piste (la matrice "Poids actuels" liée un instant au projecteur)
+umod(`bind, M, `poids, `Projector, P);
+var sz = umod(`size, M, `poids);
+var N = max(2, sz[1]);
+umod(`bind, M, `poids, 0);
+
+function aide(s) ( umod(`set, M, `aide, s); );
+// les noms des cases (la taille, la configuration choisie), la case allumée
+function cases() (
+    umod(`set, M, `cible, sprintf(0, "Diagonale|Croisé|Tous|Tourner|Hasard|Silence|Taille:%d|%s", N,
+        (choix > 0) ? sprintf(0, "Cible:%d", choix) : "Cible:Proj"));
+    umod(`set, M, `cible, lit);
+);
+// la matrice "Cible" : T (une cible du script), la configuration choisie, ou celle du projecteur
+function montrer() (
+    ((lit >= 0) && (lit < CT)) ? umod(`bind, M, `vise, T, N, N) :
+    ((lit == CC) && (choix > 0)) ? umod(`bind, M, `vise, `config, choix) :
+        umod(`bind, M, `vise, `Projector, P, `config);
+    ((lit < 0) || (lit >= CT)) ? umod(`size, M, `vise, N, N);
 );
 
-// le pad : un clic gauche sur une case
-umod(`on, M, `cible, -1, `left, function (ev) (
-    (ev[`cell] == 6) ? (
-        call(`target, P, 0);
-        umod(`set, M, `aide, "Le projecteur 1 a retrouvé sa configuration.");
-    ) : viser(ev[`cell]);
-));
+// la cible k (0 ... 5) écrite dans T (N x N), donnée au projecteur ; inc : "Tourner" avance d'un pas
+function viser(k, inc) local(i, j, t) (
+    ((k == 3) && inc) ? (tour += 1);
+    i = 0;
+    while (i < N) (
+        j = 0;
+        while (j < N) ( T[i * N + j] = 0; j += 1; );
+        (k == 0) ? ( T[i * N + i] = 1; ) :
+        (k == 1) ? ( T[i * N + (N - 1 - i)] = 1; ) :
+        (k == 2) ? ( j = 0; while (j < N) ( T[i * N + j] = 1 / sqrt(N); j += 1; ); ) :
+        (k == 3) ? ( T[i * N + ((i + tour) % N)] = 1; ) :
+        (k == 4) ? ( T[i * N + irand(N)] = 1; ) : 0;
+        i += 1;
+    );
+    t = umod(`get, M, `temps);                         // (le Morph du projecteur)
+    call(`target, P, T, N, N);
+    lit = k; cases(); montrer();
+    aide(sprintf(0, "Cible %s (%d x %d) : le projecteur 1 y va en %.2f s.", noms[k], N, N, t));
+);
 
-print(sprintf(0, "Tuto-02 : le module \"Morphing\", le projecteur 1 (%d entrées, %d sorties).", NI, NO));
+// la case "Cible" lancée : la configuration choisie (ses gains), ou le projecteur rendu
+function viserCible() local(g, t) (
+    lit = CC; cases(); montrer();
+    (choix > 0) ? (
+        g = umod(`get, M, `vise);                       // les gains de la configuration, N x N
+        t = umod(`get, M, `temps);
+        call(`target, P, g, N, N);
+        aide(sprintf(0, "Cible : la configuration %d ; le projecteur 1 y va en %.2f s.", choix, t));
+    ) : (
+        call(`target, P, 0);
+        aide(sprintf(0, "Cible : le projecteur 1 est rendu, il va vers sa configuration en %.2f s.", umod(`get, M, `temps)));
+    );
+);
+
+// le menu de la case "Cible" (clic droit) : Proj, ou une configuration ; le choix ne lance rien
+function menuCible() local(r) (
+    r = umod(`menu, M, (choix == 0) ? "#Cible du morphing|!Proj : la configuration du projecteur 1" :
+        "#Cible du morphing|Proj : la configuration du projecteur 1", `config, choix);
+    ((r == -2) || (r > 0)) ? (
+        choix = (r > 0) ? r : 0;
+        (lit == CC) ? (lit = -1);                       // (la case éteinte : la cible en cours n'est plus celle-là)
+        cases();
+        aide("Cliquez la case Cible (clic gauche) pour lancer le morphing.");
+    );
+);
+
+// la taille n : les matrices N x N, la cible en cours recalculée
+function taille(n) (
+    N = n;
+    umod(`size, M, `poids, N, N);
+    ((lit >= 0) && (lit < CT)) ? viser(lit, 0) :
+    (lit == CC) ? viserCible() : ( cases(); montrer(); );
+);
+// le menu des tailles (son titre est l'article 1 : l'article m est la taille m)
+function menuTaille() local(k, b, m) (
+    strcpy(mt, "#Taille des matrices");
+    k = 2;
+    while (k <= 16) ( strcat(mt, sprintf(0, (k == N) ? "|!%d" : "|%d", k)); k += 1; );
+    b = 17;
+    while (b <= 128) (
+        strcat(mt, sprintf(0, "|>%d ... %d", b, b + 15));
+        k = b;
+        while (k <= b + 15) (
+            strcat(mt, (k == b + 15) ? "|<" : "|");
+            strcat(mt, sprintf(0, (k == N) ? "!%d" : "%d", k));
+            k += 1;
+        );
+        b += 16;
+    );
+    m = umod(`menu, M, mt);
+    (m >= 2) ? taille(m);
+);
+
+// On : le module se connecte au projecteur 1 ; Off : il le rend et devient inactif
+function allumer() (
+    lit = -1;
+    umod(`bind, M, `poids, `Projector, P);
+    umod(`size, M, `poids, N, N);
+    cases(); montrer();
+    aide("Cliquez une cible : le projecteur 1 y va pendant le temps choisi.");
+);
+function eteindre() (
+    (call(`target, P) != 0) ? call(`target, P, 0);
+    lit = -1; cases();
+    umod(`bind, M, `poids, 0);
+    umod(`bind, M, `vise, 0);
+    aide("Allumez le module (le bouton avant son titre) : il se connecte au projecteur 1.");
+);
+
+// le pad : un clic sur une case (droit : 1)
+function clic(c, droit) (
+    (umod(`power, M) == 0) ? (
+        umod(`set, M, `cible, -1);
+        aide("Le module est à l'arrêt : allumez-le (le bouton avant son titre).");
+    ) :
+    (c == CT) ? ( umod(`set, M, `cible, lit); menuTaille(); ) :
+    (c == CC) ? ( droit ? menuCible() : viserCible(); ) :
+    ((c >= 0) && (c < CT) && (droit == 0)) ? viser(c, 1) : 0;
+);
+umod(`on, M, `cible, -1, `left, function (ev) ( clic(ev[`cell], 0); ));
+umod(`on, M, `cible, -1, `right, function (ev) ( clic(ev[`cell], 1); ));
+umod(`on, M, `power, function (ev) ( (ev[`val] != 0) ? allumer() : eteindre(); ));
+
+// l'état du module (son bouton est gardé avec le projet)
+(umod(`power, M) != 0) ? allumer() : eteindre();
+print(sprintf(0, "Tuto-02 : le module \"Morphing\", le projecteur 1, des matrices %d x %d.", N, N));

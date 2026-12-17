@@ -40,7 +40,9 @@
                                 its state saved with the module, kept when the module is defined again ; Off : its frame
                                 dimmed, its elements still live, but an interaction no more makes its projectors active
                                 (umd_pwOff for umd_HostDiffOn) ; a cell of a pad bound to the power setting of the host
-                                (umd_HostPowerIs : the status) puts it On first ; `power names no element
+                                (umd_HostPowerIs : the status) puts it On first ; `power names no element ;
+                                (2026-12-17, the user) power [On|Off] own : the button of the module only, its objects
+                                never put On or Off by it (its script does what it means, through the event `power)
     and its elements, from top to bottom ; each one : its kind, a name (optional ; 8 characters at most, unique in the
     module : the scripts designate an element by its name), a "text" (optional : its main text), then its keys :
         text [name] "text"                      a line of text
@@ -80,7 +82,7 @@
         header   0 'umd1'   1 its id (1 ... UMD_IDMX)   2 its size (words)   3 the count of its elements
                  4, 5 its name (offset, length)   6, 7 short   8, 9 script   10 columns   11 power (0 : no button, 1
                  On at the start, 2 Off)   12 its state (1 On, 2 Off)   13 its menu (1 Configurations ; 2026-12-15)   14 show (1 : shown in
-                 the current tab at its definition ; 2026-12-15)   15 0
+                 the current tab at its definition ; 2026-12-15)   15 flags (1 : power own ; 2026-12-17)
         element  0 kind (UMD_TY_TEXT ... UMD_TY_DIFF)   1 its name (a symbol, 0 : none)   2, 3 its main text (text, cells,
                  label, init)   4 bind : the object + 1 (0 : none)   5 its number   6 the setting + 1 (0 : none)
                  7 0   8 lines   9 min   10 max   11 default   12, 13 its second text (fmt, roles, the name of the conf)
@@ -195,6 +197,7 @@ umd_kSize = mSL_symbol("size");
 umd_kMenu = mSL_symbol("menu"); umd_kConfs = mSL_symbol("Configurations"); // (2026-12-15)
 umd_kShow = mSL_symbol("show"); // (2026-12-15)
 umd_kPower = mSL_symbol("power"); umd_kPwOn = mSL_symbol("On"); umd_kPwOff = mSL_symbol("Off"); umd_kPwOff2 = mSL_symbol("off");
+umd_kPwOwn = mSL_symbol("own"); // (2026-12-17, the user : power [On|Off] own, the button of the script only)
 umd_pwOff = 0;          // (umd_HostDiffOn) 1 : the module is Off
 // (step 2) the pads of the elements : a few, shared by the modules shown (the views of the projectors share one pad) ; a pad
 // element draws with the pad of its rank among the pads of its module (the last one beyond UMD_PADN) ; UMD_PADC cells each
@@ -228,6 +231,11 @@ UMD_MXN = 16; UMD_MXDT = 0.05;
 umd_mxvK = make_array(UMD_MXN); umd_mxvE = make_array(UMD_MXN); umd_mxvS = make_array(UMD_MXN); umd_mxvF = make_array(UMD_MXN);
 umd_fst = 1; umd_mxFs = 0; umd_mxT = 0;
 UMD_MXGAP = 8; // (2026-12-16 : the matrices side by side, the space between them)
+// (2026-12-17, the user) a matrix bound to a configuration (umod(`bind, M, mx, `config ...)) : its gains read once into
+// umd_mxC (UMD_DMX x UMD_DMX), read again when the configuration or its block (umd_HostConfKey) changes ; umd_mcf : the
+// configuration of the source found by umd_MxSrc
+umd_mxC = make_array(UMD_DMX * UMD_DMX); umd_mxCc = -1; umd_mxCk = 0; umd_mcf = 0;
+umd_kConfig = mSL_symbol("config");
 strcpy(#umd_mf, "%.2f"); strcpy(#umd_mi, "");
 strcpy(#umd_dShow, "");
 strcpy(#umd_on, "");                            // (step 4) the name of a module, umod(..., "name" ...)
@@ -618,6 +626,7 @@ function umd_Tb() local(w, go, e, k, rm)
             ((w === umd_kPwOff) || (w === umd_kPwOff2)) ? ( umd_Next(); umd_hd[11] = 2; ) :
             ((w === umd_kPwOn) || (w === umd_kOn)) ? ( umd_Next(); umd_hd[11] = 1; ) : (umd_hd[11] = 1);
             umd_hd[12] = umd_hd[11];
+            (umd_Peek() === umd_kPwOwn) ? ( umd_Next(); umd_hd[15] = 1; ); // (2026-12-17 : power ... own)
         ) :
         (w === umd_kShow) ? ( umd_Next(); umd_hd[14] = 1; ) : // (2026-12-15, the user : shown at its definition)
         (w === umd_kMenu) ? (
@@ -748,7 +757,9 @@ function umd_DiffOn(b, p, c) ( umd_pwOff = umd_PwOff(b); umd_hMod = b[1]; umd_Ho
 function umd_PwApply(b, on) local(e, p, i, q, d, r)
 (
     e = 0;
-    loop((b > 0) ? b[3] : 0,
+    // (2026-12-17, the user) power ... own (header word 15) : the button puts no object On or Off (its script does the work,
+    // the event `power)
+    loop(((b > 0) && !(b[15] & 1)) ? b[3] : 0,
         p = b + UMD_HS + e * UMD_ES;
         ((p[4] > 0) && (p[0] !== UMD_TY_MATRIX)) ? ( // (2026-12-16 : a matrix only shows its object)
             d = 0; i = 0;
@@ -933,24 +944,45 @@ function umd_ESetV(b, e, v) local(p, q)
     ) : ( ((q = umd_Own(b, e, 1)) > 0) ? ( q[1] = v; q[2] |= 1; ); );
 );
 
+// (2026-12-17) the gains of the configuration c (UMD_DMX x UMD_DMX, all 0 : not defined), read again when it changed
+function umd_MxConf(c) local(key)
+(
+    key = umd_HostConfKey(c);
+    ((c !== umd_mxCc) || (key !== umd_mxCk)) ? ( umd_HostConfGains(c, umd_mxC); umd_mxCc = c; umd_mxCk = key; );
+    umd_mxC;
+);
 // (2026-12-16, the user) The element matrix e of the module b : its source (see the globals umd_ms ...) : a source given by
 // umod(`bind) (its runtime : q[2] 1 a block of the script q[3], its size q[1] = rows + 256 cols ; 2 the object q[1] = o +
 // 256 n), else its bind (the weights of the object : umd_HostGains, the size of the track : umd_HostDiffIO), else its own
-// values (q[3] : a block 'umdm', 0 until written ; its size q[1], else that of its description, rows p[8], cols p[7])
+// values (q[3] : a block 'umdm', 0 until written ; its size q[1], else that of its description, rows p[8], cols p[7]) ;
+// (2026-12-17, the user) 3 a configuration (q[1] : its number c > 0, or -(1 + o + 256 n) : that of the object n), its
+// gains (umd_MxConf) ; the part shown of an object or a configuration (umod(`size)) : q[3] (q[1] for the bind of the
+// description), rows + 256 cols, 0 : the size of the track
 function umd_MxSrc(b, e) local(p, q, k, o, n, z, m)
 (
     p = b + UMD_HS + e * UMD_ES; q = umd_Own(b, e, 0);
     k = (q > 0) ? q[2] : 0;
-    umd_ms = 0; umd_mk = 0; umd_mo = -1; umd_mn = 0; o = -1;
-    (k === 2) ? ( o = q[1] % 256; n = floor(q[1] / 256); ) : ((k === 0) && (p[4] > 0)) ? ( o = p[4] - 1; n = p[5]; );
+    umd_ms = 0; umd_mk = 0; umd_mo = -1; umd_mn = 0; umd_mcf = 0; o = -1; z = 0;
+    (k === 2) ? ( o = q[1] % 256; n = floor(q[1] / 256); z = q[3]; ) :
+    (k === 3) ? ( z = q[3]; ) :
+    ((k === 0) && (p[4] > 0)) ? ( o = p[4] - 1; n = p[5]; z = (q > 0) ? q[1] : 0; );
     (k === 1) ? (
         umd_mk = 1; umd_mr = max(1, q[1] % 256); umd_mc = max(1, floor(q[1] / 256)); umd_mst = umd_mc;
         umd_ms = q[3];
         !((umd_ms > 2) && mSL_bl_check(umd_ms) && (umd_ms[-1] >= umd_mr * umd_mc)) ? (umd_ms = 0); // (freed : nothing shown)
-    ) : (o >= 0) ? (
-        umd_mk = 2; umd_mo = o; umd_mn = n;
-        umd_HostDiffIO(); umd_mr = umd_dni; umd_mc = umd_dno;
-        umd_hgS = UMD_DMX; umd_ms = umd_HostGains(o, n); umd_mst = umd_hgS;
+    ) : ((k === 3) || (o >= 0)) ? (
+        umd_HostDiffIO();
+        (z > 0) ? ( umd_mr = max(1, min(UMD_DMX, z % 256)); umd_mc = max(1, min(UMD_DMX, floor(z / 256))); ) :
+            ( umd_mr = umd_dni; umd_mc = umd_dno; );
+        (k === 3) ? (
+            umd_mk = 3;
+            (q[1] > 0) ? ( umd_mcf = q[1]|0; ) :
+                ( m = -q[1] - 1; umd_mo = m % 256; umd_mn = floor(m / 256); umd_mcf = umd_HostConfOf(umd_mo, umd_mn); );
+            umd_ms = umd_MxConf(umd_mcf); umd_mst = UMD_DMX;
+        ) : (
+            umd_mk = 2; umd_mo = o; umd_mn = n;
+            umd_hgS = UMD_DMX; umd_ms = umd_HostGains(o, n); umd_mst = umd_hgS;
+        );
     ) : (
         z = ((q > 0) && (q[1] > 0)) ? q[1] : p[8] + 256 * p[7];
         umd_mr = max(1, min(UMD_DMX, z % 256)); umd_mc = max(1, min(UMD_DMX, floor(z / 256))); umd_mst = umd_mc;
@@ -1610,10 +1642,25 @@ function umd_CtlRange(p)
         1;
     ) : 0;
 );
-// the geometry of the pad of the element p (columns : those of the module) : umd_pn cells, umd_pnc columns, umd_pnl lines
-function umd_PadGeo(b, p, cols)
+// (2026-12-17, the user) the cells of the pad p named by a script (umod(`set, M, pad, "A|B")) : the string, 0 : none (those
+// of its description)
+function umd_PadStr(b, p) local(q)
 (
-    umd_pn = min(UMD_PADC, umd_CellCnt(b, p[2], p[3]));
+    q = umd_Own(b, umd_ElIdx(b, p), 0);
+    ((q > 0) && (q[0] > 0) && (strlen(q[0]) > 0)) ? q[0] : 0;
+);
+// the cells of the string s ("A|B|C" : 3)
+function umd_StrCellCnt(s) local(i, c, n)
+(
+    n = strlen(s); c = (n > 0) ? 1 : 0;
+    i = 0; loop(n, (str_getchar(s, i, 'cu') === '|') ? (c += 1); i += 1;);
+    c;
+);
+// the geometry of the pad of the element p (columns : those of the module) : umd_pn cells, umd_pnc columns, umd_pnl lines
+function umd_PadGeo(b, p, cols) local(s)
+(
+    s = umd_PadStr(b, p);
+    umd_pn = min(UMD_PADC, s ? umd_StrCellCnt(s) : umd_CellCnt(b, p[2], p[3]));
     umd_pnc = max(1, (p[8] > 1) ? ceil(umd_pn / p[8]) : min(umd_pn, max(1, cols)));
     umd_pnl = max(1, ceil(umd_pn / umd_pnc));
 );
@@ -1677,10 +1724,10 @@ function umd_PadEl(b, p, pad) local(labs, colrs, o, n, s, cur, i, j, c, zz, q, k
     pad[ui_jpad_nli] = umd_pnl; pad[ui_jpad_nco] = umd_pnc; pad[ui_jpad_siz] = umd_pn; pad[ui_jpad_linc] = umd_pnc;
     labs = pad + pad[ui_jpad_labs]; colrs = pad + pad[ui_jpad_clrs];
     mSL_setStrArray(labs, umd_pn);
-    // the labels : the cells "A|B|C"
-    i = 0; j = 0; q = p[2]; k = 0;
-    loop(p[3],
-        c = b[q + k];
+    // the labels : the cells "A|B|C" (2026-12-17 : those given by a script, umd_PadStr)
+    i = 0; j = 0; q = p[2]; k = 0; v = umd_PadStr(b, p);
+    loop(v ? strlen(v) : p[3],
+        c = v ? str_getchar(v, k, 'cu') : b[q + k];
         (c === '|') ? ( j += 1; ) : (j < umd_pn) ? ( strcpy(#umd_c1, " "); str_setchar(#umd_c1, 0, c, 'cu'); strcat(labs[j], #umd_c1); );
         k += 1;
     );
@@ -1850,7 +1897,12 @@ function umd_MxEl(igb, b, e, p) local(cs, lo, hi, db, i, k, dx)
             (umd_mk === 2) ? (
                 sprintf(#umd_mt, ", %s %d : the current weights", (umd_mo < umd_boN) ? umd_boNam[umd_mo] : "?", umd_mn);
                 strcat(#umd_mi, #umd_mt);
-            ) : (umd_mk === 1) ? strcat(#umd_mi, (umd_ms > 0) ? ", a block of the script" : ", its block freed") : 0;
+            ) : (umd_mk === 1) ? strcat(#umd_mi, (umd_ms > 0) ? ", a block of the script" : ", its block freed") :
+            (umd_mk === 3) ? (
+                (umd_mo >= 0) ? sprintf(#umd_mt, ", %s %d : the configuration %d", (umd_mo < umd_boN) ? umd_boNam[umd_mo] : "?", umd_mn, umd_mcf) :
+                    sprintf(#umd_mt, ", the configuration %d", umd_mcf);
+                strcat(#umd_mi, #umd_mt);
+            ) : 0;
         );
         ui_pcolor(ui_jcolor_text, 0.75);
         ui_text(#umd_mi);
@@ -2056,6 +2108,8 @@ function umd_Serialize() local(n, k, s, b, c)
     umod(`set, module, element, value)      a text : its text (a string, or a number) ; a diffusion : the line to apply
                                             (umod(`apply)) ; a pad, slider, dial, value : the value of its setting (bind),
                                             else its own value (a pad : the cell lit, -1 : none)
+    umod(`set, module, pad, "A|B|C")        (2026-12-17, the user) a pad : its cells named again ("" : those of its
+                                            description ; 64 at most)
     umod(`get, module, element)             its value : the text (a string), the text of the configuration of a diffusion,
                                             the value of the setting, or its own value
     umod(`apply, module, element)           a diffusion : the line given by `set applied (its projector active, morphing
@@ -2072,6 +2126,11 @@ function umd_Serialize() local(n, k, s, b, c)
     umod(`on, module, `power, function)     the function of its button (ev[`elem] `power, ev[`val] 1 On, 0 Off)
     umod(`show, module)                     (2026-12-15) the module shown in the current tab (as the key show of its
                                             description, umd_ShowK) ; 1, 0 : no room
+    umod(`menu, module, "A|B|C")            (2026-12-17, the user) a menu at the mouse (the syntax of gfx_showmenu : "#"
+                                            greyed, "!" checked, ">" and "<" a sub-menu, "" a separator) ; the item chosen
+                                            (1 ..., as gfx_showmenu counts them), 0 : none
+    umod(`menu, module, "A|B", `config [, c])  the items, then the configurations of the host (the configuration c
+                                            checked) : a configuration chosen, its number ; an item i, -i ; 0 : none
     (2026-12-16, the user) a matrix (the cells i, j from 1, as the numbers shown ; a block : m[(i - 1) * cols + j - 1]) :
     umod(`get, module, matrix)              a copy of its values (a new block rows x cols)
     umod(`get, module, matrix, i, j)        the cell i, j
@@ -2083,11 +2142,17 @@ function umd_Serialize() local(n, k, s, b, c)
     umod(`bind, module, matrix, m, rows, cols)  the block m of the script shown (size(m) >= rows x cols ; kept from the
                                             garbage collector while bound)
     umod(`bind, module, matrix, `Projector, n)  the current weights of the object n of the host (read only)
+    umod(`bind, module, matrix, `config, c) (2026-12-17, the user) the gains of the configuration c (as the projectors
+                                            hear it ; read only)
+    umod(`bind, module, matrix, `Projector, n, `config)  the gains of the configuration that the object n uses (it follows
+                                            its changes)
+    umod(`size, module, matrix, rows, cols) on a matrix bound to an object or a configuration : the part shown (from the
+                                            first cell ; the bind gives back the size of the track)
     umod(`bind, module, matrix, 0)          its own source again (its bind, else its own values, 0)
     The module : its name (a string), its id (1 ... 255) or its number (257 ... 511) ; the element : its name (`diff).
     A function receives the event ev (one parameter) : ev[`mod] (the id of the module), ev[`elem], ev[`cell], ev[`gest], ev[`val],
     ev[`err] ; it runs in a thread of its own.
-    Errors 0891 ... 0897, 0900, 0902 (the thread stopped).
+    Errors 0891 ... 0897, 0900, 0902, 0904 (the thread stopped).
 */
 function umd_OpErr(code, msg) ( mSL_errX = code; mSL_ErrNote(code, msg); 0; );
 // the module of the argument a : its name (a string), its id, or its number ; 0 : none
@@ -2114,6 +2179,13 @@ function umd_OpSet(b, e, p, v) local(k, q)
                 mSL_isString(v) ? strcpy(q[0], v) : sprintf(q[0], "%g", v);
                 (k === UMD_TY_DIFF) ? (q[2] |= 2);
             );
+        );
+    ) :
+    // (2026-12-17, the user) a pad : a string, its cells named again ("" : those of its description)
+    ((k === UMD_TY_PAD) && mSL_isString(v)) ? (
+        ((q = umd_Own(b, e, 1)) <= 0) ? umd_OpErr(0894, "umod : no memory") : (
+            (q[0] <= 0) ? (q[0] = mSL_Str_Alloc(""));
+            (q[0] > 0) ? ( strcpy(q[0], v); ui_GFXdoNow |= 4; );
         );
     ) :
     ((k === UMD_TY_PAD) || (k === UMD_TY_SLIDER) || (k === UMD_TY_DIAL) || (k === UMD_TY_VALUE)) ? (
@@ -2173,7 +2245,7 @@ function umd_OpMx(cmd, b, e, p, argc, argv) local(r, q, m, i, j, n, o, rr, cc, k
         ) : umd_OpErr(0902, "umod(`get, module, matrix [, i, j]) : three or five arguments");
     ) :
     (cmd === umd_kSet) ? (
-        (umd_mk === 2) ? umd_OpErr(0902, "umod(`set, module, matrix ...) : the matrix shows the weights of an object (read only)") :
+        (umd_mk >= 2) ? umd_OpErr(0902, "umod(`set, module, matrix ...) : the matrix shows the weights of an object or a configuration (read only)") :
         (argc === 6) ? (
             i = floor(argv[3]) - 1; j = floor(argv[4]) - 1;
             ((i < 0) || (i >= umd_mr) || (j < 0) || (j >= umd_mc)) ? umd_OpErr(0902, "umod(`set, module, matrix, i, j, v) : a cell out of the matrix") :
@@ -2200,7 +2272,13 @@ function umd_OpMx(cmd, b, e, p, argc, argv) local(r, q, m, i, j, n, o, rr, cc, k
         ) : (argc === 5) ? (
             rr = floor(argv[3]); cc = floor(argv[4]);
             ((rr < 1) || (rr > UMD_DMX) || (cc < 1) || (cc > UMD_DMX)) ? umd_OpErr(0902, "umod(`size, module, matrix, rows, cols) : 1 ... 128 rows and columns") :
-            (umd_mk === 2) ? umd_OpErr(0902, "umod(`size ...) : the matrix shows the weights of an object (the size of the track)") :
+            // (2026-12-17, the user) an object, a configuration : the part shown
+            (umd_mk >= 2) ? (
+                ((q = umd_Own(b, e, 1)) <= 0) ? umd_OpErr(0894, "umod : no memory") : (
+                    (q[2] >= 2) ? (q[3] = rr + 256 * cc) : (q[1] = rr + 256 * cc);
+                    ui_GFXdoNow |= 4;
+                );
+            ) :
             (umd_mk === 1) ? (
                 q = umd_Own(b, e, 0);
                 ((umd_ms > 0) && (umd_ms[-1] >= rr * cc)) ? ( q[1] = rr + 256 * cc; ui_GFXdoNow |= 4; ) :
@@ -2213,6 +2291,20 @@ function umd_OpMx(cmd, b, e, p, argc, argv) local(r, q, m, i, j, n, o, rr, cc, k
     (cmd === umd_kBind) ? (
         ((q = umd_Own(b, e, 1)) <= 0) ? umd_OpErr(0894, "umod : no memory") :
         ((argc === 4) && (argv[3] === 0)) ? ( q[1] = q[2] = q[3] = 0; ui_GFXdoNow |= 4; ) :
+        // (2026-12-17, the user) a configuration : `config, c ; `Projector, n, `config
+        ((argc === 5) && (argv[3] === umd_kConfig)) ? (
+            n = floor(argv[4]);
+            (mSL_isString(argv[4]) || (n < 1) || (n > umd_HostConfMax())) ?
+                umd_OpErr(0902, "umod(`bind, module, matrix, `config, c) : the number of a configuration") :
+                ( q[1] = n; q[2] = 3; q[3] = 0; ui_GFXdoNow |= 4; );
+        ) :
+        ((argc === 6) && (argv[5] === umd_kConfig)) ? (
+            o = -1; i = 0; loop(umd_boN, (umd_boSym[i] === argv[3]) ? (o = i); i += 1;);
+            n = floor(argv[4]);
+            ((o < 0) || mSL_isString(argv[4]) || (n < 1) || (n > umd_boMax[o])) ?
+                umd_OpErr(0902, "umod(`bind, module, matrix, `Object, n, `config) : an object of the application (`Projector) and its number") :
+                ( q[1] = -(1 + o + 256 * n); q[2] = 3; q[3] = 0; ui_GFXdoNow |= 4; );
+        ) :
         (argc === 5) ? (
             o = -1; i = 0; loop(umd_boN, (umd_boSym[i] === argv[3]) ? (o = i); i += 1;);
             n = floor(argv[4]);
@@ -2225,8 +2317,48 @@ function umd_OpMx(cmd, b, e, p, argc, argv) local(r, q, m, i, j, n, o, rr, cc, k
             ((rr < 1) || (rr > UMD_DMX) || (cc < 1) || (cc > UMD_DMX)) ? umd_OpErr(0902, "umod(`bind, module, matrix, m, rows, cols) : 1 ... 128 rows and columns") :
             (m[-1] < rr * cc) ? umd_OpErr(0902, "umod(`bind, module, matrix, m, rows, cols) : the block does not hold rows x cols values") :
                 ( q[1] = rr + 256 * cc; q[2] = 1; q[3] = m; ui_GFXdoNow |= 4; );
-        ) : umd_OpErr(0902, "umod(`bind, module, matrix, m, rows, cols | `Object, n | 0) : six, five or four arguments");
+        ) : umd_OpErr(0902, "umod(`bind, module, matrix, m, rows, cols | `Object, n [, `config] | `config, c | 0) : six, five or four arguments");
     ) : umd_OpErr(0902, "umod(...) on a matrix : `get, `set, `size, `bind, `on");
+    r;
+);
+// (2026-12-17, the user) the items of the menu s that gfx_showmenu counts (neither the separators "" nor the headers of
+// the sub-menus ">..." : the greyed ones are)
+function umd_MnCount(s) local(i, n, c, st, sub, r, f)
+(
+    r = 0; n = strlen(s); st = 1; sub = 0; f = 0; i = 0;
+    loop(n + 1,
+        c = (i < n) ? str_getchar(s, i, 'cu') : '|';
+        (c === '|') ? ( (f && !sub) ? (r += 1); st = 1; sub = 0; f = 0; ) : (
+            (st && ((c === '!') || (c === '#') || (c === '<') || (c === '>'))) ? ( (c === '>') ? (sub = 1); f = 1; ) :
+                ( st = 0; f = 1; );
+        );
+        i += 1;
+    );
+    r;
+);
+// umod(`menu, module, "A|B" [, `config [, c]]) : the menu at the mouse (run in @gfx : the threads of the host run there) ;
+// the item chosen (1 ...), 0 : none ; with `config, the configurations of the host after the items (c checked) : a
+// configuration, its number ; an item i, -i
+function umd_OpMenu(argc, argv) local(cf, n, m, r)
+(
+    r = 0;
+    cf = (argc >= 4) && (argv[3] === umd_kConfig);
+    ((argc < 3) || !mSL_isString(argv[2]) || ((argc >= 4) && !cf) || (argc > 5) || ((argc === 5) && mSL_isString(argv[4]))) ?
+        umd_OpErr(0904, "umod(`menu, module, \"A|B|C\" [, `config [, c]]) : a string of items, then `config and a configuration checked") : (
+        strcpy(#umd_omn, argv[2]);
+        n = umd_MnCount(#umd_omn);
+        cf ? (
+            strcpy(#umd_omc, "");
+            umd_HostConfItems(#umd_omc, (argc === 5) ? floor(argv[4]) : -1, 14000, 0);
+            (n > 0) ? ( strcat(#umd_omn, "|"); strcat(#umd_omn, #umd_omc); ) :
+                strcpy_substr(#umd_omn, #umd_omc, 1, strlen(#umd_omc) - 1); // (its first "|" taken out)
+        );
+        (strlen(#umd_omn) > 0) ? (
+            gfx_x = mouse_x; gfx_y = mouse_y;
+            m = gfx_showmenu(#umd_omn); uix_menu_end(m > 0);
+            r = (m <= 0) ? 0 : !cf ? m : (m <= n) ? -m : max(0, umd_HostConfAt(m - n - 1));
+        );
+    );
     r;
 );
 // umod(...) : see above
@@ -2237,8 +2369,9 @@ function umd_Op(argc, argv) local(cmd, k, b, e, p, r, rt, f, cell, gest, q, i, f
     k = (argc >= 2) ? umd_OpMod(argv[1]) : 0;
     b = umd_Blk(k);
     ((cmd !== umd_kSet) && (cmd !== umd_kGet) && (cmd !== umd_kApply) && (cmd !== umd_kOn) && (cmd !== umd_kHandler) &&
-        (cmd !== umd_kRun) && (cmd !== umd_kPower) && (cmd !== umd_kShow) && (cmd !== umd_kSize) && (cmd !== umd_kBind)) ?
-        umd_OpErr(0891, "umod(`set|`get|`apply|`on|`handler|`run|`power|`show|`size|`bind, module ...) : a command is expected") :
+        (cmd !== umd_kRun) && (cmd !== umd_kPower) && (cmd !== umd_kShow) && (cmd !== umd_kSize) && (cmd !== umd_kBind) &&
+        (cmd !== umd_kMenu)) ?
+        umd_OpErr(0891, "umod(`set|`get|`apply|`on|`handler|`run|`power|`show|`menu|`size|`bind, module ...) : a command is expected") :
     (b <= 0) ? umd_OpErr(0892, "umod(..., module ...) : no user module of this name, id or number") :
     (cmd === umd_kPower) ? (
         (b[11] <= 0) ? umd_OpErr(0900, "umod(`power, module [, on]) : the module has no button On/Off (power in its description)") :
@@ -2253,7 +2386,8 @@ function umd_Op(argc, argv) local(cmd, k, b, e, p, r, rt, f, cell, gest, q, i, f
         ((rt = umd_Rt(k, 1)) > 0) ? (rt[0] = f; (f !== 0) ? umd_AutoScript(k);) : umd_OpErr(0894, "umod : no memory");
     ) :
     (cmd === umd_kRun) ? ( r = umd_ScriptGo(k); ) :
-    (cmd === umd_kShow) ? ( r = (umd_ShowK(k) >= 0); ) : ( // (2026-12-15)
+    (cmd === umd_kShow) ? ( r = (umd_ShowK(k) >= 0); ) : // (2026-12-15)
+    (cmd === umd_kMenu) ? ( r = umd_OpMenu(argc, argv); ) : ( // (2026-12-17)
         // `set, `get, `apply, `on : an element, by its name
         e = (argc >= 3) ? umd_ElFind(b, argv[2]) : -1;
         // (2026-12-13) `on, `power : the function of the button On/Off

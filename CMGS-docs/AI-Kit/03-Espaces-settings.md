@@ -318,7 +318,7 @@ End
 ```
 
 Header keys: `short "text"` (8 characters), `script "file.mSL"` (a script run with the module), `columns n` (1 ... 16),
-`remove`, `power [On|Off]` (an On/Off button: Off puts its projectors Off, On gives their states back).
+`remove`, `power [On|Off] [own]` (an On/Off button: Off puts its projectors Off, On gives their states back; with `own`, the button touches no projector: its script does the work through the event `` `power ``).
 `menu Configurations`: a right click in the module (on its title or its diffusions; not on its pads, sliders, dials) opens a menu: **Load
 a configuration** (its weights into the matrix of the module's first diffusion bound to a projector), **Save as new
 configuration...** (the matrix saved under a number and / or a name asked: `120`, `Large`, `120 Large`), **Replace
@@ -350,6 +350,7 @@ Scripts drive a user module with `umod`:
 | Call | Effect |
 |---|---|
 | `umod(`set, "Module", `elem, value)` | sets an element (a number; a text for a text element; a diffusion line for a diffusion) |
+| `umod(`set, "Module", `pad, "A\|B\|C")` | names the cells of a pad again (`""`: those of its description); its value stays a number (the cell lit, -1 none) |
 | `umod(`get, "Module", `elem)` | its value |
 | `umod(`apply, "Module", `elem)` | a diffusion element: the line given by `set` applied |
 | `umod(`on, "Module", `elem [, cell [, gesture]], f)` | the function `f(ev)` called at each interaction (`ev[`val]`, `ev[`cell]`, `ev[`gest]`) |
@@ -357,13 +358,18 @@ Scripts drive a user module with `umod`:
 | `umod(`run, "Module")` | runs its script again |
 | `umod(`power, "Module" [, on])` | reads (1 On, 0 Off) or sets its On/Off button |
 | `umod(`show, "Module")` | opens the module in the current tab (1; 0: no room) |
+| `umod(`menu, "Module", "A\|B\|C")` | a menu at the mouse (`#` greyed, `!` checked, `>`/`<` a sub-menu, empty item: a separator); the item chosen (1 ..., a greyed item counts, a sub-menu header does not), 0: none |
+| `umod(`menu, "Module", "A\|B", `config [, c])` | the items, then the configurations of Espaces (`c` checked): a configuration chosen gives its number, the item `i` gives `-i`, 0: none |
 | `umod(`get, "Module", `mat [, i, j])` | a matrix: a copy of its values (a new block, `m[(i - 1) * cols + j - 1]`), or the cell `i, j` (from 1) |
 | `umod(`set, "Module", `mat, i, j, v)`, `umod(`set, "Module", `mat, m)` | writes a cell, or copies the block `m` (not for a projector: read only) |
 | `umod(`size, "Module", `mat [, rows, cols])` | `array(rows, cols)`, or a new size |
 | `umod(`bind, "Module", `mat, m, rows, cols)` | shows the block `m` of the script: the script writes `m`, the display follows |
 | `umod(`bind, "Module", `mat, `Projector, n)`, `umod(`bind, "Module", `mat, 0)` | shows the current weights of projector `n`; back to its own source |
+| `umod(`bind, "Module", `mat, `config, c)` | shows the gains of configuration `c` (as the projectors hear it; read only: `umod(`get ...)` reads them, for `call(`target ...)`) |
+| `umod(`bind, "Module", `mat, `Projector, n, `config)` | shows the gains of the configuration that projector `n` uses (follows its changes) |
+| `umod(`size, "Module", `mat, rows, cols)` on a matrix bound to a projector or a configuration | the part shown (from the first cell); a new `bind` gives back the size of the track |
 
-Errors 0882 ... 0897, 0900 ... 0902.
+Errors 0882 ... 0897, 0900 ... 0902, 0904.
 
 The **Target mode** of a projector: a script writes the target matrix, Espaces goes to it sample by sample (as a morphing
 between two configurations); the projector stays in manual mode and ignores the loads of configurations meanwhile.
