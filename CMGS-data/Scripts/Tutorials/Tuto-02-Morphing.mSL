@@ -15,10 +15,12 @@
 //       Hasard      chaque ligne de la matrice sur une sortie tirée au hasard (une case par ligne)
 //       Silence     toutes les cases à 0
 //     la case de la cible en cours s'allume, et la matrice "Cible" la montre ;
-//     "Taille:N" : un clic (gauche ou droit) ouvre le menu des tailles, de 2 à 128 ; les deux matrices restent carrées
-//       (N x N) ; la cible en cours est recalculée à la nouvelle taille ;
+//     "Auto:N" : la taille des matrices est le nombre de canaux de la piste, et elle le suit quand il change. Un clic (gauche
+//       ou droit) ouvre le menu des tailles : Automatique, ou une taille fixe de 2 à 128 ("Taille:N") ; les deux matrices
+//       restent carrées (N x N) ; la cible en cours est recalculée à la nouvelle taille ;
 //     "Cible:..." : un clic droit choisit dans un menu une configuration de la bibliothèque ("Cible:123"), ou "Proj"
-//       ("Cible:Proj") : la configuration que le projecteur a choisie, quelle qu'elle soit ; le choix ne lance rien. Un
+//       ("Cible:Proj") : la configuration que le projecteur a choisie, quelle qu'elle soit ; le choix ne lance rien, mais
+//       la matrice "Cible" montre aussitôt la configuration choisie. Un
 //       clic gauche lance le morphing vers elle, et la case s'allume : une configuration, comme une cible du script ;
 //       "Proj", le projecteur est rendu (il va vers sa configuration), et la matrice "Cible" montre toujours la
 //       configuration qu'il a choisie ;
@@ -26,10 +28,11 @@
 //     Morph : 0,01 à 60 s) ;
 //   - la matrice "Poids actuels" : les gains en cours du projecteur 1 ; pendant un passage, on voit les cases s'allumer
 //     et s'éteindre progressivement ; la souris au-dessus d'une case : sa valeur, sous la matrice ;
-//   - la matrice "Cible" : la matrice vers laquelle va le projecteur.
+//   - la matrice "Cible" : la matrice vers laquelle va le projecteur, ou la configuration que l'on vient de choisir au menu.
 //   Les deux matrices se suivent dans la description : elles sont côte à côte (des éléments matrix qui se suivent forment
 //   une rangée).
-// Tirez la ligne sous le module pour l'agrandir : les cases grandissent, et leurs valeurs s'y écrivent.
+// Les cases sont carrées, aussi grandes que la place le permet (jusqu'à pouvoir écrire leurs valeurs), et toujours visibles :
+// trop petites pour leurs numéros, elles s'affichent sans eux. Tirez la ligne sous le module pour changer sa hauteur.
 //
 // Comment cela marche : le script écrit la cible dans un bloc T (T[(i - 1) * N + j - 1] : l'entrée i sur la sortie j),
 // le montre dans la matrice "Cible" (umod(`bind, M, `vise, T, N, N)), puis le donne au projecteur par call(`target, 1,
@@ -37,7 +40,7 @@
 // configurations. Tant que le script le pilote, le projecteur 1 est en mode manuel et ignore les chargements de
 // configuration ; call(`target, 1, 0) le rend. Une configuration : la matrice "Cible" liée à elle (umod(`bind, M, `vise, `config, c) ; "Proj" :
 // umod(`bind, M, `vise, `Projector, 1, `config)), ses gains lus par umod(`get, M, `vise). Les menus : umod(`menu, M,
-// "A|B|C" [, `config]). Les noms des cases : umod(`set, M, `cible, "A|B|C").
+// "A|B|C" [, `config]). Le nombre de canaux de la piste : umod(`on, M, `channels, f), f est appelée quand il change. Les noms des cases : umod(`set, M, `cible, "A|B|C").
 //
 // Les fonctions restent attachées au module après la fin du script ; à la réouverture du projet, ce fichier est relancé
 // (le script du module). Pour retirer le module : settings(data( UserModule "Morphing" remove End )).
@@ -68,21 +71,25 @@ var noms = array("diagonale", "croisée", "tous", "tournante", "au hasard", "sil
 umod(`bind, M, `poids, `Projector, P);
 var sz = umod(`size, M, `poids);
 var N = max(2, sz[1]);
+var pistes = N;                         // le nombre de canaux de la piste (tenu à jour par l'événement `channels)
+var auto = 1;                           // 1 : la taille suit la piste ; 0 : une taille fixe, choisie au menu
 umod(`bind, M, `poids, 0);
 
 function aide(s) ( umod(`set, M, `aide, s); );
 // les noms des cases (la taille, la configuration choisie), la case allumée
 function cases() (
-    umod(`set, M, `cible, sprintf(0, "Diagonale|Croisé|Tous|Tourner|Hasard|Silence|Taille:%d|%s", N,
+    umod(`set, M, `cible, sprintf(0, "Diagonale|Croisé|Tous|Tourner|Hasard|Silence|%s:%d|%s", auto ? "Auto" : "Taille", N,
         (choix > 0) ? sprintf(0, "Cible:%d", choix) : "Cible:Proj"));
     umod(`set, M, `cible, lit);
 );
-// la matrice "Cible" : T (une cible du script), la configuration choisie, ou celle du projecteur
+// la matrice "Cible" : la configuration de la case "Cible" (choisie au menu), ou celle du projecteur (Proj)
+function montrerChoix() (
+    (choix > 0) ? umod(`bind, M, `vise, `config, choix) : umod(`bind, M, `vise, `Projector, P, `config);
+    umod(`size, M, `vise, N, N);
+);
+// la matrice "Cible" : T (une cible du script), sinon la configuration de la case "Cible"
 function montrer() (
-    ((lit >= 0) && (lit < CT)) ? umod(`bind, M, `vise, T, N, N) :
-    ((lit == CC) && (choix > 0)) ? umod(`bind, M, `vise, `config, choix) :
-        umod(`bind, M, `vise, `Projector, P, `config);
-    ((lit < 0) || (lit >= CT)) ? umod(`size, M, `vise, N, N);
+    ((lit >= 0) && (lit < CT)) ? umod(`bind, M, `vise, T, N, N) : montrerChoix();
 );
 
 // la cible k (0 ... 5) écrite dans T (N x N), donnée au projecteur ; inc : "Tourner" avance d'un pas
@@ -127,35 +134,38 @@ function menuCible() local(r) (
         choix = (r > 0) ? r : 0;
         (lit == CC) ? (lit = -1);                       // (la case éteinte : la cible en cours n'est plus celle-là)
         cases();
+        montrerChoix();                                 // (le choix se voit aussitôt, avant d'être lancé)
         aide("Cliquez la case Cible (clic gauche) pour lancer le morphing.");
     );
 );
 
-// la taille n : les matrices N x N, la cible en cours recalculée
+// la taille n : les matrices N x N, la cible en cours recalculée (Off : les matrices vides, à cette taille)
 function taille(n) (
     N = n;
     umod(`size, M, `poids, N, N);
+    (umod(`power, M) == 0) ? ( umod(`size, M, `vise, N, N); cases(); ) :
     ((lit >= 0) && (lit < CT)) ? viser(lit, 0) :
     (lit == CC) ? viserCible() : ( cases(); montrer(); );
 );
-// le menu des tailles (son titre est l'article 1 : l'article m est la taille m)
+// le menu des tailles (l'article 1 est son titre, l'article 2 "Automatique" : l'article m est ensuite la taille m - 1)
 function menuTaille() local(k, b, m) (
-    strcpy(mt, "#Taille des matrices");
+    strcpy(mt, sprintf(0, "#Taille des matrices|%sAutomatique : la piste (%d)", auto ? "!" : "", pistes));
     k = 2;
-    while (k <= 16) ( strcat(mt, sprintf(0, (k == N) ? "|!%d" : "|%d", k)); k += 1; );
+    while (k <= 16) ( strcat(mt, sprintf(0, ((k == N) && (auto == 0)) ? "|!%d" : "|%d", k)); k += 1; );
     b = 17;
     while (b <= 128) (
         strcat(mt, sprintf(0, "|>%d ... %d", b, b + 15));
         k = b;
         while (k <= b + 15) (
             strcat(mt, (k == b + 15) ? "|<" : "|");
-            strcat(mt, sprintf(0, (k == N) ? "!%d" : "%d", k));
+            strcat(mt, sprintf(0, ((k == N) && (auto == 0)) ? "!%d" : "%d", k));
             k += 1;
         );
         b += 16;
     );
     m = umod(`menu, M, mt);
-    (m >= 2) ? taille(m);
+    (m == 2) ? ( auto = 1; taille(pistes); ) :
+    (m > 2) ? ( auto = 0; taille(m - 1); );
 );
 
 // On : le module se connecte au projecteur 1 ; Off : il le rend et devient inactif
@@ -169,8 +179,8 @@ function allumer() (
 function eteindre() (
     (call(`target, P) != 0) ? call(`target, P, 0);
     lit = -1; cases();
-    umod(`bind, M, `poids, 0);
-    umod(`bind, M, `vise, 0);
+    umod(`bind, M, `poids, 0); umod(`size, M, `poids, N, N);    // (des matrices vides, à la taille courante)
+    umod(`bind, M, `vise, 0); umod(`size, M, `vise, N, N);
     aide("Allumez le module (le bouton avant son titre) : il se connecte au projecteur 1.");
 );
 
@@ -187,6 +197,13 @@ function clic(c, droit) (
 umod(`on, M, `cible, -1, `left, function (ev) ( clic(ev[`cell], 0); ));
 umod(`on, M, `cible, -1, `right, function (ev) ( clic(ev[`cell], 1); ));
 umod(`on, M, `power, function (ev) ( (ev[`val] != 0) ? allumer() : eteindre(); ));
+
+// la piste a changé de nombre de canaux (ev[`val] : ses sorties) : la taille la suit, si elle est automatique
+function piste(n) (
+    pistes = max(2, n);
+    (auto && (pistes != N)) ? taille(pistes);
+);
+umod(`on, M, `channels, function (ev) ( piste(ev[`val]); ));
 
 // l'état du module (son bouton est gardé avec le projet)
 (umod(`power, M) != 0) ? allumer() : eteindre();

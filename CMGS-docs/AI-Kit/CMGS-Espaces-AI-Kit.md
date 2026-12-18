@@ -297,8 +297,11 @@ diffusions 1 ... 4095, scenes and groups 1 ... 16, projector presets 0 ... 511, 
 | `rdelay t` | delay of the random changes, 0.01 ... 900 s |
 | `defaultconf n` | the diffusion used when a diffusion does not exist (1 by default) |
 | `remove conf n`, `remove prop n` | removes a diffusion, a preset |
-| `prop n ( ... )` | projector preset `n` (0 ... 511), see section 2 |
-| `pload p n ;` | loads preset `n` into projector `p` (1 ... 16) |
+| `prop n "name" ( ... )` | projector preset `n` (0 ... 511), see section 2; the name is optional (31 characters) |
+| `pload p n ;`, `pload p "name" ;` | loads preset `n` (or the preset of this name) into projector `p` (1 ... 16) |
+| `psave p n "name" ;` | saves the present state of projector `p` as preset `n` (replaced if it exists); `psave p n ;` keeps the name of `n` (its color is kept too); `psave p "name" ;` uses the preset of this name, or the first free number |
+| `pfreeze p On|Off ;` | freezes projector `p`: its morphing stops where it is, its random changes wait, the MetaSurface or Sound Brush that drives it is paused; `Off`: all goes on from there (the key `@` does it on the current projector) |
+| `csave p n "name" ;` | saves the matrix of projector `p`, as heard now, as diffusion `n` (replaced if it exists), without its volume and its `indiff` / `outdiff`; `csave p n ;` keeps the name of `n`; `csave p "name" ;` uses the diffusion of this name, or a free number (the key `#` asks for them, for the current projector) |
 | `hppos ... ;` | loudspeaker positions, see section 3 |
 | `source n "name" : k < x y z, ... ;` | spatial source `n` (the name is optional), see section 4 |
 | `source n : speakers [first last] ;` | a source made of the loudspeaker positions |
@@ -336,7 +339,8 @@ gives input channels 5 and 6 to the projector as its channels 1 and 2.
 
 ```
 prop 2 (default Active Manual morpht 10 sgi 1 1 1)
-pload 1 2 ;
+prop 12 "Nappe" (default Active Random4 morpht 20 rdelay 40 volume -6 sgi 1 2 1)
+pload 1 2 ;  pload 2 "Nappe" ;
 ```
 
 Inside the parentheses, any of (separated by spaces or commas):
@@ -348,9 +352,13 @@ Inside the parentheses, any of (separated by spaces or commas):
 | `Manual`, `Random1`, `Random2`, `Random4`, `Random8`, `Random16`, `HyperSlider` | the mode |
 | `morpht t` | morphing time, 0.01 ... 60 s |
 | `rdelay t` | delay of random changes, 0.01 ... 900 s |
+| `blur b` | blur, 0 ... 100 % |
+| `hyper x`, `ambitus n`, `Linear`, `Circular`, `Infinite` | the Hyper Slider: its position (0 ... 1), its ambitus (2 ... 32), its mode |
+| `volume v` | the volume of the projector in dB, -120 ... 0, or `Off` (silence) |
 | `indiff n`, `outdiff n` | input / output diffusion (0: none; declared before the preset) |
 | `space n` | the spatial source (0: none; `space Mono`: all channels in one point; a source declared before) |
 | `sgi s g i` | scene, group and item of the diffusion loaded at once |
+| `config n` | a diffusion loaded as it is, instead of that of `sgi` (declared before the preset); useful when it is in no group |
 | `pad s g i` | first of the 16 diffusions on the APCmini pad |
 | `color c` | colour 0 ... 15 on the control surface |
 
@@ -374,8 +382,9 @@ hppos frame Metres size 8 6 3
   laws; it receives the LFE points of the sources and, with the block `Bass`, the bass of the loudspeakers).
   `hppos 4 Off, 12 Off, 25 Sub ;` changes only the activation. `hppos clear ;` empties the layout first. Declarations add up otherwise.
 - Coordinates must stay inside the frame (error 2426).
-- Named layouts: `hppos "Studio" frame ... ;` defines a layout named Studio (8 at most); `hppos use "Studio" ;` makes it
-  the layout in use.
+- Named layouts: `hppos "Studio" frame ... ;` defines a layout named Studio (64 at most); `hppos use "Studio" ;` makes it
+  the layout in use, `hppos use 3 ;` the layout number 3 (its number in the module `Configurations`, view `Speakers`:
+  the first free place when it was defined).
 - Colors (a way to class the loudspeakers, shown in the 3D views): numbers in a palette of 16 colors (1 ... 16; 0: none).
   `hpcolor k` (a comma may follow) gives the color k to the loudspeakers that follow, until the next `hpcolor`; a number
   after the position (or after `On`, `Off`, `Sub`) gives a color to this loudspeaker only: `hppos hpcolor 8, 1 < 0 1 0,
@@ -610,8 +619,8 @@ Elements, top to bottom, each `kind [name] ["text"] keys`; **names: 8 characters
 | `slider name`, `dial name` | `label "..."`, `fmt "..."`, `min`, `max`, `default` |
 | `value name "label"` | a value shown; `label`, `fmt`, `min`, `max`, `default` |
 | `separator` | a line |
-| `diffusion name` | a line where a diffusion is typed, and its matrix; `init "text"`, `conf n` or `conf "name"` |
-| `matrix name` | a matrix of values shown (not edited by the mouse): `rows n cols n` (1 ... 128), `min`, `max` (the color scale, 0 and 1 by default), `fmt "%.2f"`, `scale dB` (min -60, max 0); `bind Projector n` (no setting): the current weights of the projector (its gains 0 ... 1, moving during a morphing), the size of the track; matrices that follow each other are shown side by side |
+| `diffusion name` | a line where a diffusion is typed, and its matrix; `init "text"`, `conf n` or `conf "name"`; the weights as in `conf`: 1 by default, a negative one is in dB (`1 > 2 -6`) |
+| `matrix name` | a matrix of values shown (not edited by the mouse): `rows n cols n` (1 ... 128), `min`, `max` (the color scale, 0 and 1 by default), `fmt "%.2f"`, `scale dB` (min -60, max 0); `bind Projector n` (no setting): the current weights of the projector (its gains 0 ... 1, moving during a morphing), the size of the track; matrices that follow each other are shown side by side, with square cells as large as the room allows (up to 5 characters) |
 | `bind Projector n setting` | binds the element to projector `n`: settings `status`, `mode`, `volume`, `morph`, `blur`, `delay`, `config` |
 
 A pad bound to `status` has its cells in the order Active, Mute, Solo, Off (its value, read by `umod(`get ...)`:
@@ -628,6 +637,7 @@ Scripts drive a user module with `umod`:
 | `umod(`get, "Module", `elem)` | its value |
 | `umod(`apply, "Module", `elem)` | a diffusion element: the line given by `set` applied |
 | `umod(`on, "Module", `elem [, cell [, gesture]], f)` | the function `f(ev)` called at each interaction (`ev[`val]`, `ev[`cell]`, `ev[`gest]`) |
+| `umod(`on, "Module", `channels, f)` | `f(ev)` called when the number of channels of the track changes (`ev[`val]` its outputs, `ev[`cell]` its inputs) |
 | `umod(`handler, "Module", f)` | the function of all interactions without their own |
 | `umod(`run, "Module")` | runs its script again |
 | `umod(`power, "Module" [, on])` | reads (1 On, 0 Off) or sets its On/Off button |
@@ -945,16 +955,17 @@ settings blocks (hppos, Edit, MetaSurface, Sound Brush, Space, Listener ...).
 - **0227** (Espaces) Table de diffusion : déclaration incorrecte dans un préset.
 - **0228** (Espaces) Table de diffusion : valeur de morpht attendue dans un préset.
 - **0229** (Espaces) Table de diffusion : valeur de rdelay attendue dans un préset.
-- **0230** (Espaces) Table de diffusion : diffusion non définie (indiff, outdiff) : elle doit être déclarée avant le préset.
-- **0231** (Espaces) Table de diffusion : numéro de diffusion attendu (indiff, outdiff).
+- **0230** (Espaces) Table de diffusion : diffusion non définie (indiff, outdiff, config) : elle doit être déclarée avant le préset.
+- **0231** (Espaces) Table de diffusion : numéro de diffusion attendu (indiff, outdiff, config).
 - **0233** (Espaces) Table de diffusion : numéro de diffusion attendu après defaultconf.
 - **0234** (Espaces) Table de diffusion : numéro de scène attendu (sgi, pad).
-- **0235** (Espaces) Table de diffusion : numéro de projecteur attendu (pload).
-- **0236** (Espaces) Table de diffusion : préset non défini (pload).
-- **0237** (Espaces) Table de diffusion : numéro de préset attendu (pload).
+- **0235** (Espaces) Table de diffusion : numéro de projecteur attendu (pload, psave, csave, pfreeze).
+- **0236** (Espaces) Table de diffusion : préset non défini (pload ; son numéro, ou son nom).
+- **0237** (Espaces) Table de diffusion : numéro ou nom de préset attendu (pload, psave).
 - **0238** (Espaces) Table de diffusion : numéro de préset attendu après remove prop.
 - **0239** (Espaces) Table de diffusion : numéro de couleur attendu (color).
 - **0240** (Espaces) Table de diffusion : numéro de couleur attendu (color).
+- **0241** (Espaces) Table de diffusion, préset (prop) : valeur attendue pour blur (0 à 100), hyper (0 à 1), ambitus (2 à 32) ou volume (-120 à 0 dB, ou Off).
 - **0250** (Espaces) Table de diffusion : numéro de haut-parleur (1 à 128), frame, size ou « ; » attendu (hppos).
 - **0251** (Espaces) Table de diffusion : « < », On, Off ou Sub attendu après un numéro de haut-parleur (hppos).
 - **0252** (Espaces) Table de diffusion : position x attendue, un nombre (hppos ; le cadre est vérifié à la fin : 2426).
@@ -1194,7 +1205,7 @@ settings blocks (hppos, Edit, MetaSurface, Sound Brush, Space, Listener ...).
 - **2456** (Espaces) `settings(data( SoundBrush ... ))` : une clé des MetaSurfaces qu’une Sound Brush n’a pas (zone, aspect, surface, band, stretch, rule, edge).
 - **2457** (Espaces) `settings(data( SoundBrush ... inputs ... ))` ou `outputs` : une permutation est attendue, des numéros de 1 à 128 tous différents.
 - **2458** (Espaces) Sound Brush, export : aucune Sound Brush utilisée, le script CMGS-auxiliary.eel ne tourne pas, est trop ancien ou est occupé, le texte est trop long, ou le fichier n’a pas pu être écrit : rien n’est écrit.
-- **2459** (Espaces) Hppos use : cette disposition des haut-parleurs n’est pas définie (hppos "nom" … ; d’abord).
+- **2459** (Espaces) Hppos use : cette disposition des haut-parleurs (son nom, ou son numéro) n’est pas définie (hppos "nom" … ; d’abord).
 - **2460** (Espaces) Projet : des enregistrements de la configuration trop grands, perdus au chargement.
 - **2461** (Espaces) Configurations, copie ou renumérotation : un numéro de source (1 à 255) ou de diffusion (1 à 4094) est attendu.
 - **2462** (Espaces) Configurations : ce numéro est déjà utilisé : supprimer d’abord la source ou la diffusion.
@@ -1204,7 +1215,7 @@ settings blocks (hppos, Edit, MetaSurface, Sound Brush, Space, Listener ...).
 - **2466** (Espaces) Configurations : pas de mémoire pour la copie.
 - **2467** (Espaces) Export (Configurations, Trajectories) : le script CMGS-auxiliary.eel ne tourne pas, est trop ancien (à relancer), ou est occupé : rien n’est écrit.
 - **2468** (Espaces) Export (Configurations, Trajectories) : le texte est trop long : rien n’est écrit.
-- **2469** (Espaces) Hppos : trop de dispositions nommées des haut-parleurs (8 au plus).
+- **2469** (Espaces) Hppos : trop de dispositions nommées des haut-parleurs (64 au plus).
 - **2470** (Espaces) Numéro de trajectoire attendu, de 1 à 128 (trajectory).
 - **2471** (Espaces) « nom », closed, open ou « : » attendu (trajectory).
 - **2472** (Espaces) Coordonnée attendue, de −10 à 10 (trajectory ; ou plus de 4096 points).
@@ -1261,12 +1272,20 @@ settings blocks (hppos, Edit, MetaSurface, Sound Brush, Space, Listener ...).
 - **2530** (Espaces) Edit, les points deviennent les haut-parleurs d’Espaces : l’éditeur n’a pas de point.
 - **2531** (Espaces) Edit, les points deviennent les haut-parleurs d’Espaces : la disposition est refusée (l’erreur juste avant dans le log : un point hors du cadre, plus de mémoire) ; rien ne change.
 - **2532** (Espaces) Edit, nouvelle disposition nommée des haut-parleurs : le nom a 31 caractères au plus.
-- **2533** (Espaces) Edit, nouvelle disposition nommée des haut-parleurs : il y a déjà 8 dispositions nommées (module Configurations, vue Speakers : en supprimer une).
+- **2533** (Espaces) Edit, nouvelle disposition nommée des haut-parleurs : il y a déjà 64 dispositions nommées (module Configurations, vue Speakers : en supprimer une).
 - **2534** (Espaces) Configurations, vue Speakers (renommer, copier, nommer) : le nom d’une disposition a 31 caractères au plus.
 - **2535** (Espaces) Configurations, vue Speakers (renommer, copier, nommer) : une disposition porte déjà ce nom.
-- **2536** (Espaces) Configurations, vue Speakers (copier, nommer) : il y a déjà 8 dispositions nommées : en supprimer une.
+- **2536** (Espaces) Configurations, vue Speakers (copier, nommer) : il y a déjà 64 dispositions nommées : en supprimer une.
 - **2537** (Espaces) Configurations, vue Speakers, export : le script CMGS-auxiliary.eel ne tourne pas, est trop ancien (à relancer), ou est occupé : rien n’est écrit.
 - **2538** (Espaces) Configurations, vue Speakers, export : le texte est trop long : rien n’est écrit.
+- **2539** (Espaces) Présets des projecteurs (sauver, copier, renuméroter) : un numéro de 0 à 511, un nom de 31 caractères au plus, ou les deux (12 Nappe).
+- **2540** (Espaces) Présets des projecteurs (sauver, copier, psave) : plus de numéro libre, ou plus de mémoire.
+- **2541** (Espaces) Configurations, vue Presets, export : le script CMGS-auxiliary.eel ne tourne pas, est trop ancien (à relancer), ou est occupé : rien n’est écrit.
+- **2542** (Espaces) Configurations, vue Presets, export : le texte est trop long : rien n’est écrit.
+- **2543** (Espaces) csave, touche # : la matrice d’un projecteur spatial (qui a une source) n’est pas une configuration.
+- **2544** (Espaces) csave, touche # : le projecteur est Off, ou sa matrice est vide : rien n’est sauvé.
+- **2545** (Espaces) csave, touche # : numéro de configuration (1 à 4094), nom, ou les deux, attendus.
+- **2546** (Espaces) csave, touche # : plus de numéro libre pour la configuration, ou plus de mémoire.
 - **3001** (tous) Compilateur : marqueur perdu (erreur système possible).
 - **3301** (tous) Erreur dans une instruction `import`.
 - **3303** (tous) Compilateur : code manquant.

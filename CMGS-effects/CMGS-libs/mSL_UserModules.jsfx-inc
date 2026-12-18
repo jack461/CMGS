@@ -196,7 +196,7 @@ umd_kScale = mSL_symbol("scale"); umd_kDB = mSL_symbol("dB"); umd_kDB2 = mSL_sym
 umd_kSize = mSL_symbol("size");
 umd_kMenu = mSL_symbol("menu"); umd_kConfs = mSL_symbol("Configurations"); // (2026-12-15)
 umd_kShow = mSL_symbol("show"); // (2026-12-15)
-umd_kPower = mSL_symbol("power"); umd_kPwOn = mSL_symbol("On"); umd_kPwOff = mSL_symbol("Off"); umd_kPwOff2 = mSL_symbol("off");
+umd_kChans = mSL_symbol("channels"); umd_kPower = mSL_symbol("power"); umd_kPwOn = mSL_symbol("On"); umd_kPwOff = mSL_symbol("Off"); umd_kPwOff2 = mSL_symbol("off");
 umd_kPwOwn = mSL_symbol("own"); // (2026-12-17, the user : power [On|Off] own, the button of the script only)
 umd_pwOff = 0;          // (umd_HostDiffOn) 1 : the module is Off
 // (step 2) the pads of the elements : a few, shared by the modules shown (the views of the projectors share one pad) ; a pad
@@ -220,8 +220,11 @@ umd_dni = umd_dno = 2;                          // the inputs and the outputs sh
 umd_dBad = 0;                                   // the last one applied : 0 valid, 1 not a diffusion, 2 not kept (no number,
                                                 // no memory)
 umd_dInit = 0;                                  // 1 : the diffusions of a module defined (their projector not made active)
+umd_sI = umd_sO = -1;                           // (2026-12-18 : the channels of the text shown)
+umd_chI = umd_chO = umd_chPi = umd_chPo = umd_chT = 0; // (2026-12-18) the inputs, outputs of the track (umd_ChPoll)
 umd_dGen = 0; umd_sId = umd_sC = umd_sK = umd_sG = -1; // (the text shown : made again after a change, umd_DiffShow)
-umd_dExtra = 0;                                 // the room added to each matrix (the module made higher : umd_Show)
+umd_mxF = 1;                                    // (2026-12-18) less room than the automatic height : the share given to the rows of matrices
+umd_dExtra = 0;                                 // the room added to each diffusion (the module made higher : umd_Show)
 // (2026-12-16, the user) the element matrix : its source (umd_MxSrc : umd_ms the values, umd_mst their stride, umd_mr x
 // umd_mc its size, umd_mk 0 its own values, 1 a block of a script, 2 an object of the host : umd_mo, umd_mn) ; the matrices
 // shown in the last frame drawn (umd_mxv* : the module, the element, the checksum of their values, the stamp of the frame :
@@ -842,16 +845,39 @@ function umd_DiffInits(k) local(b, e, p, i, n)
 
 // the text shown by the line of the diffusion p (its element id) : that of the weights of its configuration (#umd_dShow,
 // its matrix umd_mxS) ; made again when the element, the configuration, its block (umd_HostDiffKey) or umd_dGen change
-function umd_DiffShow(id, b, p) local(c, key)
+// (2026-12-18, the user) or the channels of the track : only the weights of the channels of the track, as its matrix (the
+// others stay in the configuration : given back with the channels)
+function umd_DiffShow(id, b, p) local(c, key, i)
 (
+    umd_HostDiffIO();
     c = umd_DiffNum(b, p, 0); key = umd_HostDiffKey(c);
-    ((id !== umd_sId) || (c !== umd_sC) || (key !== umd_sK) || (umd_dGen !== umd_sG)) ? (
+    ((id !== umd_sId) || (c !== umd_sC) || (key !== umd_sK) || (umd_dGen !== umd_sG) ||
+        (umd_dni !== umd_sI) || (umd_dno !== umd_sO)) ? (
         umd_HostDiffGet(c, umd_mxS);
+        i = 0;
+        loop(UMD_DMX,
+            (i >= umd_dni) ? memset(umd_mxS + i * UMD_DMX, 0, UMD_DMX) :
+                (umd_dno < UMD_DMX) ? memset(umd_mxS + i * UMD_DMX + umd_dno, 0, UMD_DMX - umd_dno);
+            i += 1;
+        );
+        umd_sI = umd_dni; umd_sO = umd_dno;
         mxw_Text(umd_mxS, #umd_dShow);
         umd_sId = id; umd_sC = c; umd_sK = key; umd_sG = umd_dGen;
     );
 );
 
+// (2026-12-18, the user) The count of the channels of the track changed (the same for 0.5 s : a project being loaded) : the
+// diffusions still at their default matrix (no init ; the identity of the former count, umd_DiffInits) take that of the new
+// count ; the others keep their weights (their line : umd_DiffShow) ; umd_ChPoll, below
+function umd_MxIdent(m, n) local(i, j, r)
+(
+    r = 1; i = 0;
+    loop(r ? UMD_DMX : 0,
+        j = 0; loop(r ? UMD_DMX : 0, (m[i * UMD_DMX + j] !== (((i === j) && (i < n)) ? 1 : 0)) ? (r = 0); j += 1;);
+        i += 1;
+    );
+    r;
+);
 // (2026-12-12, the user : the matrix teaches the projection) a left clic on the cell of the input i, the output j (from 0)
 // of the diffusion p of the module b : a weight 1 if it was empty, else the cell emptied ; the other weights kept as they
 // are ; applied as a line typed (umd_HostDiffSet : morphing 1 s), the line shows the text of the new matrix (an empty
@@ -991,9 +1017,11 @@ function umd_MxSrc(b, e) local(p, q, k, o, n, z, m)
     );
     umd_ms;
 );
-// (2026-12-16) the size of the cells of the source found by umd_MxSrc in the width w (as a diffusion, at most 14 : a module
-// not too high by itself ; the line under it dragged : larger, see umd_MxEl)
-function umd_MxCs(w) ( min(14, mxw_Cell(w, umd_mc)); );
+// (2026-12-18, the user) the size of the cells of the matrix of umd_MxSrc in w x h : square, at most the room of 5 characters,
+// as small as needed (mxw_HeatFit : mxw_fnb, room for the numbers) ; its height in the width w ; its least height
+function umd_MxFit(w, h) ( mxw_HeatFit(w, h, umd_mr, umd_mc, ui_text_width("0.000") + 4); );
+function umd_MxNatH(w) local(c) ( c = umd_MxFit(w, 10000); (umd_mr + mxw_fnb) * c; );
+function umd_MxLeastH() ( min(40, (umd_mr + 1) * 2); );
 // the value of the cell i, j (from 0) of the source found by umd_MxSrc
 function umd_MxAt(i, j) ( (umd_ms > 0) ? umd_ms[i * umd_mst + j] : 0; );
 // a checksum of the values of the source found by umd_MxSrc (a change of the values : another sum, as a rule)
@@ -1114,6 +1142,43 @@ function umd_EUser(b, e, v, right) local(rt, q, t)
         (t - q[1] >= UMD_EVDT) ? ( umd_Event(b, e, -1, q[2], v, 0); q[1] = t; q[2] = 0; );
     );
 );
+// (2026-12-18, the user) the channels of the track, at each run of umd_Frame : see umd_MxIdent
+function umd_ChPoll(t) local(o, n, k, b, e, p, c, i, rt, go)
+(
+    umd_HostDiffIO();
+    ((umd_dni !== umd_chPi) || (umd_dno !== umd_chPo)) ? ( umd_chPi = umd_dni; umd_chPo = umd_dno; umd_chT = t; ) :
+    (((umd_chI !== umd_chPi) || (umd_chO !== umd_chPo)) && (t - umd_chT >= 0.5)) ? (
+        o = min(umd_chI, umd_chO); n = min(umd_chPi, umd_chPo);
+        go = (umd_chI > 0); // (not at the first count known)
+        umd_chI = umd_chPi; umd_chO = umd_chPo;
+        k = 1;
+        loop(((o > 0) && (o !== n)) ? UMD_IDMX : 0,
+            b = umd_Blk(k); e = 0;
+            loop((b > 0) ? b[3] : 0,
+                p = b + UMD_HS + e * UMD_ES;
+                ((p[0] === UMD_TY_DIFF) && (p[3] <= 0) && ((c = umd_DiffNum(b, p, 0)) > 0) && umd_HostDiffGet(c, umd_mx) && umd_MxIdent(umd_mx, o)) ? (
+                    memset(umd_mx, 0, UMD_DMX * UMD_DMX);
+                    i = 0; loop(n, umd_mx[i * UMD_DMX + i] = 1; i += 1;);
+                    umd_HostDiffSet(p[4] - 1, p[5], c, 0, umd_mx);
+                    umd_dGen += 1;
+                );
+                e += 1;
+            );
+            k += 1;
+        );
+        // the event `channels, to the functions that ask for it (not to the generic one)
+        k = 1;
+        loop(go ? UMD_IDMX : 0,
+            ((b = umd_Blk(k)) > 0) && ((rt = umd_Rt(k, 0)) > 0) ? (
+                c = 0; i = 0;
+                loop(UMD_RNON, p = rt + UMD_RON + 4 * i; ((p[3] !== 0) && (p[0] === umd_kChans)) ? (c = 1); i += 1;);
+                c ? umd_EvSym(b, umd_kChans, umd_chI, 0, umd_chO, 0);
+            );
+            k += 1;
+        );
+        ui_GFXdoNow |= 4;
+    );
+);
 // (umd_Frame) the events of the sliders and dials pending, sent
 function umd_EvFlush() local(l, k, rt, b, e, q, t)
 (
@@ -1221,7 +1286,10 @@ function umd_ScriptPoll() local(k, b, f, t)
 (
     t = time_precise(); k = 1;
     loop(UMD_IDMX,
-        ((umd_sPend[k] > 0) && ((rmt_PrjSt > 0) || (t - umd_sPend[k] >= UMD_SWAIT))) ? (
+        // (2026-12-18 : the channels of the track known first, umd_HostChOk : at the opening of a project a script could read 128
+        // channels ; 2 s more at most, the audio may be stopped)
+        ((umd_sPend[k] > 0) && ((rmt_PrjSt > 0) || (t - umd_sPend[k] >= UMD_SWAIT)) &&
+            (umd_HostChOk() || (t - umd_sPend[k] >= UMD_SWAIT + 2))) ? (
             umd_sPend[k] = 0;
             b = umd_Blk(k);
             ((b > 0) && (b[9] > 0)) ? (
@@ -1567,6 +1635,7 @@ function umd_Frame() local(p, op, s, chg, k, i, b, t)
         chg = 1;
     );
     chg ? umd_Menu();
+    umd_ChPoll(t); // (2026-12-18 : the channels of the track)
 );
 
 // the binding of the element p (#umd_bt) : "Projector 1 volume" ; "" : none
@@ -1681,18 +1750,32 @@ function umd_MxRun(b, e) local(n)
     n;
 );
 function umd_MxNext(b, e) ( (e > 0) && ((b + UMD_HS + e * UMD_ES)[0] === UMD_TY_MATRIX) && ((b + UMD_HS + (e - 1) * UMD_ES)[0] === UMD_TY_MATRIX); );
-function umd_MxRowH(b, e, w) local(n, wn, h, i)
+function umd_MxRowH(b, e, w) local(n, wn, h, i, m)
 (
-    n = umd_MxRun(b, e); wn = floor((w - UMD_MXGAP * (n - 1)) / max(1, n)); h = 0; i = 0;
-    loop(n, umd_MxSrc(b, e + i); h = max(h, (umd_mr + 1) * umd_MxCs(wn - 4)); i += 1;);
-    h + 6 + umd_dExtra + ui_texth() + 4;
+    n = umd_MxRun(b, e); wn = floor((w - UMD_MXGAP * (n - 1)) / max(1, n)); h = 0; i = 0; m = 0;
+    loop(n, umd_MxSrc(b, e + i); m = max(m, umd_MxLeastH()); h = max(h, umd_MxNatH(wn - 4)); i += 1;);
+    // (2026-12-18) less room than the automatic height : between the least height (umd_MxRowMin) and it, by umd_mxF
+    (umd_mxF < 1) ? (h = floor(min(h, m) + (h - min(h, m)) * umd_mxF));
+    ceil(h) + 6 + ui_texth() + 4;
 );
-// (2026-12-17, the user : the module made lower by the line under it) the least height of the row : cells of 2 points
+// (2026-12-17, the user : the module made lower by the line under it) the least height of the row (umd_MxLeastH)
 function umd_MxRowMin(b, e) local(n, h, i)
 (
     n = umd_MxRun(b, e); h = 0; i = 0;
-    loop(n, umd_MxSrc(b, e + i); h = max(h, (umd_mr + 1) * 2); i += 1;);
+    loop(n, umd_MxSrc(b, e + i); h = max(h, umd_MxLeastH()); i += 1;);
     h + 6 + ui_texth() + 4;
+);
+// (2026-12-18, the user : a diffusion of many channels was not shown, too high for the pane) the matrix of a diffusion in the
+// width w : its height with cells of cm at most ; its least height ; its height now : less room than the automatic height of
+// the module, between the two (umd_mxF) ; the module made higher, the room added (umd_dExtra)
+UMD_DFCS = 24;
+function umd_DfNatH(w, cm) local(c) ( c = mxw_HeatFit(w, 10000, umd_dni, umd_dno, cm); ceil((umd_dni + mxw_fnb) * c); );
+function umd_DfLeastH(h) ( min(h, min(40, (umd_dni + 1) * 2)); );
+function umd_DfH(w) local(h, m)
+(
+    h = umd_DfNatH(w, UMD_DFCS); m = umd_DfLeastH(h);
+    (umd_mxF < 1) ? (h = floor(m + (h - m) * umd_mxF));
+    h + umd_dExtra;
 );
 // the height of the element e of the module b (igb : its module number ; the dials : the first one of a grid has the
 // height of the grid, the others 0 ; w : the width of the elements)
@@ -1709,7 +1792,7 @@ function umd_ElH(b, e, igb, w) local(p, k, n)
         );
     ) :
     (k === UMD_TY_SEP) ? 9 :
-    (k === UMD_TY_DIFF) ? ( umd_HostDiffIO(); ui_texth() + 8 + (umd_dni + 1) * mxw_Cell(w - 4, umd_dno) + 6 + umd_dExtra; ) :
+    (k === UMD_TY_DIFF) ? ( umd_HostDiffIO(); ui_texth() + 8 + umd_DfH(w - 4) + 6; ) :
     (k === UMD_TY_MATRIX) ? ( umd_MxNext(b, e) ? 0 : umd_MxRowH(b, e, w); ) :
     ui_texth() + 2;
 );
@@ -1832,7 +1915,7 @@ function umd_ValueEl(b, p) local(o, n, s, v)
 // valid text applied (umd_DiffApplyMx ; red otherwise, the configuration keeps the last one) ; a left clic in a cell of the
 // matrix : 1 if it was empty, else emptied (umd_DiffToggle), the line follows
 
-function umd_DiffEl(igb, b, e, p) local(key, cs, ev)
+function umd_DiffEl(igb, b, e, p) local(key, cs, nb, ev)
 (
     key = umd_WKey(igb - UMD_M0, e);
     umd_HostDiffIO();
@@ -1847,46 +1930,48 @@ function umd_DiffEl(igb, b, e, p) local(key, cs, ev)
         (ev & MXW_EDIT) ? umd_Event(b, e, -1, umd_gKey, umd_DiffNum(b, p, 0), (!mxw_ok || (umd_dBad !== 0)) ? 890 : 0);
     ui_pop();
     umd_DiffShow(key, b, p); // (the line changed it : this frame)
-    cs = mxw_Cell(ui_width() - 4, umd_dno);
-    ui_split_top((umd_dni + 1) * cs + 6 + umd_dExtra);
+    // (2026-12-18, the user) always shown, its cells as small as needed, then without its numbers and its weights
+    (ui_height() >= 8) ? (
+      ui_split_top(min(ui_height(), umd_DfH(ui_width() - 4) + 6));
         ui_pad(2, 4, 2, 2);
         // (2026-12-12) the module made higher (the line under it dragged) : the cells fill the room given (umd_dExtra)
-        (umd_dExtra > 0) ? (cs = max(cs, mxw_CellFit(ui_width(), ui_height(), umd_dni, umd_dno)));
-        mxw_MatrixHit(cs, umd_dni, umd_dno) ? (
+        cs = mxw_HeatFit(ui_width(), ui_height(), umd_dni, umd_dno, (umd_dExtra > 0) ? 10000 : UMD_DFCS); nb = mxw_fnb;
+        mxw_HeatHit(cs, nb, umd_dni, umd_dno) ? (
             umd_DiffToggle(b, p, mxw_ci, mxw_cj); umd_DiffShow(key, b, p);
             // (step 4) an event : the cell 1000 x input + output (from 1), the weight now
             umd_Event(b, e, 1000 * (mxw_ci + 1) + mxw_cj + 1, umd_Gest(0), umd_mxS[mxw_ci * UMD_DMX + mxw_cj], (umd_dBad !== 0) ? 890 : 0);
         );
-        mxw_Matrix(cs, umd_mxS, umd_dni, umd_dno);
-    ui_pop();
+        mxw_Matrix(cs, nb, umd_mxS, umd_dni, umd_dno);
+      ui_pop();
+    );
 );
 
 // (2026-12-16, the user) The matrix element e (p) of the module b : its values (umd_MxSrc) tinted between min and max
-// (lin, or dB : scale dB), the values written when they fit (fmt) ; the cells fill the room of the module (its height :
-// the line under it dragged, umd_dExtra ; a pane too short : the room left, smaller cells) ; under it a line : the cell under the mouse and its value, else its text, or its
+// (lin, or dB : scale dB), the values written when they fit (fmt) ; (2026-12-18, the user) square cells, as large
+// as its row allows (umd_MxFit), the matrix centred in its share of the width, always shown, without its numbers, then without
+// its line of text when the room is short ; under it a line : the cell under the mouse and its value, else its text, or its
 // size and its source ; a left clic in a cell : an event (the cell 1000 x row + column, from 1 ; its value) ; no edit. The
 // matrix noted for umd_Frame (drawn again when its values change)
-function umd_MxEl(igb, b, e, p) local(cs, lo, hi, db, i, k, dx)
+function umd_MxEl(igb, b, e, p) local(cs, nb, lo, hi, db, i, k, tx)
 (
     umd_MxSrc(b, e);
     db = (p[14] === 1);
     lo = (p[15] & 1) ? p[9] : db ? -60 : 0; hi = (p[15] & 2) ? p[10] : db ? 0 : 1;
     (p[13] > 0) ? umd_Chars(b, p[12], p[13], #umd_mf) : strcpy(#umd_mf, db ? "%.0f" : "%.2f");
-    cs = umd_MxCs(ui_width() - 4);
-    // (2026-12-16 : the user saw no matrix, the pane too short) less room than its height : the room left, smaller cells
-    k = ui_height() - ui_texth() - 4 - 6; dx = umd_dExtra;
-    ((umd_mr + 1) * cs + dx > k) ? ( cs = max(2, floor(k / (umd_mr + 1))); dx = 0; );
-    // (in a row : the room of the row, its highest matrix ; the others larger cells when the module was made higher)
-    ui_split_top(min((umd_mr + 1) * cs + 6 + dx, max(0, ui_height() - ui_texth() - 4)));
-        ui_pad(2, 4, 2, 2);
-        (dx > 0) ? (cs = max(cs, mxw_CellFit(ui_width(), ui_height(), umd_mr, umd_mc)));
-        mxw_HeatAt(cs, umd_mr, umd_mc);
-        mxw_MatrixHit(cs, umd_mr, umd_mc) ?
+    // (the rect : its share of its row, whose height comes from umd_MxRowH)
+    tx = (ui_height() >= ui_texth() + 4 + 24) ? ui_texth() + 4 : 0;
+    ui_split_top(ui_height() - tx);
+        ui_pad(2, tx ? 4 : 1, 2, tx ? 2 : 0);
+        cs = umd_MxFit(ui_width(), ui_height()); nb = mxw_fnb;
+        ui_pad(max(0, floor((ui_width() - (umd_mc + nb) * cs) / 2)), 0, 0, 0);
+        mxw_HeatAt(cs, nb, umd_mr, umd_mc);
+        mxw_HeatHit(cs, nb, umd_mr, umd_mc) ?
             umd_Event(b, e, 1000 * (mxw_ci + 1) + mxw_cj + 1, umd_Gest(0), umd_MxAt(mxw_ci, mxw_cj), 0);
-        mxw_Heat(cs, umd_ms, umd_mst, umd_mr, umd_mc, lo, hi, db, #umd_mf);
+        mxw_Heat(cs, nb, umd_ms, umd_mst, umd_mr, umd_mc, lo, hi, db, #umd_mf);
     ui_pop();
-    ui_split_top(ui_texth() + 4);
-        ui_align(0, 0.5);
+    (tx > 0) ? (
+      ui_split_top(tx);
+        ui_align(0.5, 0.5);
         (mxw_hi >= 0) ? (
             sprintf(#umd_mi, "%d > %d : ", mxw_hi + 1, mxw_hj + 1);
             db ? sprintf(#umd_mt, #umd_mf, (abs(umd_MxAt(mxw_hi, mxw_hj)) > 0.000001) ? 20 * log10(abs(umd_MxAt(mxw_hi, mxw_hj))) : -120) :
@@ -1906,7 +1991,8 @@ function umd_MxEl(igb, b, e, p) local(cs, lo, hi, db, i, k, dx)
         );
         ui_pcolor(ui_jcolor_text, 0.75);
         ui_text(#umd_mi);
-    ui_pop();
+      ui_pop();
+    );
     // noted : its slot (the same one, else one not drawn in this frame)
     k = -1; i = 0;
     loop(UMD_MXN, ((k < 0) && (umd_mxvK[i] === b[1]) && (umd_mxvE[i] === e)) ? (k = i); i += 1;);
@@ -1916,14 +2002,14 @@ function umd_MxEl(igb, b, e, p) local(cs, lo, hi, db, i, k, dx)
 
 // The module igb (UMD_M0 + its id) in a pane (the host's show_Module) : its elements from top to bottom (step 2 : live
 // through bind ; the diffusion : its description, until step 3)
-function umd_Show(igb) local(k, b, ne, e, p, th, hneed, h, zzmi, np, nd, dpar, q, hv, dd, rc, nr, n2, wn, j, hmin)
+function umd_Show(igb) local(k, b, ne, e, p, th, hneed, h, zzmi, np, nd, dpar, q, hv, dd, rc, nr, n2, wn, j, hmin, nm, hbig)
 (
     k = igb - UMD_M0; b = umd_Blk(k);
     ne = (b > 0) ? b[3] : 0;
     th = ui_texth();
     keepBlockInfos(igb); // (uix_jsl_mod : the width of the labels of its sliders)
     hneed = ui_jd_ctgr + 8;
-    umd_dExtra = 0; nd = 0; hmin = 0;
+    umd_dExtra = 0; umd_mxF = 1; nd = nm = 0; hmin = 0; hbig = 0;
     // (the width of the elements : that of the pane, less the margins ui_pad(4, 2, 4, 2) below)
     (b > 0) ? (
         // (2026-12-16 : the matrices too share the room added ; 2026-12-17, the user : hmin, the rows of matrices at their
@@ -1931,8 +2017,14 @@ function umd_Show(igb) local(k, b, ne, e, p, th, hneed, h, zzmi, np, nd, dpar, q
         e = 0;
         loop(ne,
             h = umd_ElH(b, e, igb, ui_width() - 8); hneed += h; q = (b + UMD_HS + e * UMD_ES)[0];
-            ((q === UMD_TY_MATRIX) && !umd_MxNext(b, e)) ? ( hmin += min(h, umd_MxRowMin(b, e)); nd += 1; ) : (
-                hmin += h; (q === UMD_TY_DIFF) ? (nd += 1);
+            ((q === UMD_TY_MATRIX) && !umd_MxNext(b, e)) ? ( hmin += min(h, umd_MxRowMin(b, e)); nm += 1; ) : (
+                hmin += h;
+                (q === UMD_TY_DIFF) ? (
+                    // (2026-12-18) its matrix lower, or higher as far as the width allows
+                    nd += 1; wn = umd_DfNatH(ui_width() - 12, UMD_DFCS);
+                    hmin -= wn - umd_DfLeastH(wn);
+                    hbig += max(0, umd_DfNatH(ui_width() - 12, 10000) - wn);
+                );
             );
             e += 1;
         );
@@ -1942,11 +2034,14 @@ function umd_Show(igb) local(k, b, ne, e, p, th, hneed, h, zzmi, np, nd, dpar, q
     // (2026-12-12, the user) a module with a diffusion : its height chosen by the user (the line under it dragged, ui_jheight
     // in ui-lib-JJ-GUI ; saved with the project ; a double clic : the automatic height, its least), the room added shared
     // between its matrices (larger cells : the weights such as 0.25 shown)
-    (nd > 0) ? (
+    (nd + nm > 0) ? (
         dd ? (hmin += th + 4);
-        hv = ui_jheight(igb, hneed, min(hneed, max(hmin, ui_jd_ctgr + 8 + th)), ui_height());
-        umd_dExtra = floor(max(0, hv - hneed) / nd);
-        // (lower than its automatic height : its matrices in the room left, smaller cells, see umd_MxEl)
+        hv = ui_jheight(igb, hneed, min(hneed, max(hmin, ui_jd_ctgr + 8 + th)), min(hneed + hbig, ui_height()));
+        // (2026-12-18 : the room added goes to the diffusions ; the module no higher than its matrices ask)
+        umd_dExtra = (nd > 0) ? floor(max(0, hv - hneed) / nd) : 0;
+        // (lower than its automatic height, or than the pane : its rows of matrices share the room left, the elements under
+        // them still shown ; see umd_MxRowH)
+        (min(hv, ui_height()) < hneed) ? (umd_mxF = max(0, min(1, (min(hv, ui_height()) - hmin) / max(1, hneed - hmin))));
         hneed = (hv < hneed) ? hv : hneed + umd_dExtra * nd;
     );
     (ui_height() >= min(hneed, ui_jd_ctgr + 8 + th)) ? (
@@ -1996,7 +2091,7 @@ function umd_Show(igb) local(k, b, ne, e, p, th, hneed, h, zzmi, np, nd, dpar, q
                 (((k === UMD_TY_PAD) || (k === UMD_TY_SLIDER) || (k === UMD_TY_DIAL)) &&
                     (uix_mouse_y >= ui_top()) && (uix_mouse_y < ui_top() + h)) ? (umd_rcBusy = 1);
                 // (2026-12-16 : a matrix too high for the room left is shown in it, smaller cells ; see umd_MxEl)
-                ((h <= ui_height()) || ((k === UMD_TY_MATRIX) && (ui_height() >= th + 16))) ? (
+                ((h <= ui_height()) || ((k === UMD_TY_MATRIX) && (ui_height() >= 8)) || ((k === UMD_TY_DIFF) && (ui_height() >= th + 8))) ? (
                     (k === UMD_TY_PAD) ? (
                         ui_split_top(h);
                             ui_pad(1, 2, 2, 2);
@@ -2124,6 +2219,8 @@ function umd_Serialize() local(n, k, s, b, c)
                                             (non zero : On) : the state changed as by a clic, without event ; error 0900 :
                                             the module has no button
     umod(`on, module, `power, function)     the function of its button (ev[`elem] `power, ev[`val] 1 On, 0 Off)
+    umod(`on, module, `channels, function)  (2026-12-18, the user) the function called when the count of the channels of the
+                                            track changed : ev[`val] its outputs, ev[`cell] its inputs
     umod(`show, module)                     (2026-12-15) the module shown in the current tab (as the key show of its
                                             description, umd_ShowK) ; 1, 0 : no room
     umod(`menu, module, "A|B|C")            (2026-12-17, the user) a menu at the mouse (the syntax of gfx_showmenu : "#"
@@ -2391,7 +2488,8 @@ function umd_Op(argc, argv) local(cmd, k, b, e, p, r, rt, f, cell, gest, q, i, f
         // `set, `get, `apply, `on : an element, by its name
         e = (argc >= 3) ? umd_ElFind(b, argv[2]) : -1;
         // (2026-12-13) `on, `power : the function of the button On/Off
-        ((e < 0) && !((cmd === umd_kOn) && (argc >= 3) && (argv[2] === umd_kPower) && (b[11] > 0))) ?
+        // (2026-12-18) `on, `channels : the function of the changes of the channels of the track
+        ((e < 0) && !((cmd === umd_kOn) && (argc >= 3) && (((argv[2] === umd_kPower) && (b[11] > 0)) || (argv[2] === umd_kChans)))) ?
             umd_OpErr(0895, "umod(..., module, element ...) : the module has no element of this name") : (
             p = b + UMD_HS + e * UMD_ES;
             // (2026-12-16) a matrix : `get, `set, `size, `bind (umd_OpMx) ; `size, `bind : a matrix only

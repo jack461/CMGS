@@ -117,7 +117,8 @@ function d3_IsKeyword(w)
     (w === kxw_redefine) || // (2026-12-15)
     (w === kxw_vol) || (w === kxw_vadj) || (w === kxw_morpht) || (w === kxw_opmod) || (w === kxw_rdelay) ||
     (w === kxw_clear) || (w === kxw_pad) || (w === kxw_defaultconf) || (w === kxw_remove) || (w === kxw_prop) ||
-    (w === kxw_pload) || (w === kxw_actions) || (w === kxw_hppos) || (w === kxw_source) || (w === kxw_trajectory) ||
+    (w === kxw_pload) || (w === kxw_psave) || (w === kxw_csave) || (w === kxw_pfreeze) ||
+    (w === kxw_actions) || (w === kxw_hppos) || (w === kxw_source) || (w === kxw_trajectory) ||
     (w === kxw_bgcolor) || (w === jg_kGUI) || // (2026-11-21 : a part GUI, mSL_GUI)
     (w === crv_kCurve) || (w === mst_kMeta) || // (2026-11-24 : the blocks Curve, mSL_Curves, and MetaSurface, below)
     (w === mst_kSB) || // (2026-11-30 : the blocks SoundBrush)
@@ -1462,6 +1463,7 @@ local(i, n, off, sb, nc)
     unless it is that one ; the first one named becomes the layout in use when there is none. "hppos use "Studio" ;" : the
     layout in use (the spatial laws, Space 3D, the Live screen, the sources images of the speakers follow it) ; the layout in
     use without a name is kept as "default" when another one is taken. An hppos without a name changes the layout in use.
+    (2026-12-18, the user) "hppos use 12 ;" : by its number (1 ... HPL_N : its slot + 1, shown by the module Configurations).
     At most HPL_N layouts. Saved with the project (Espaces-Configurations, records 12 and 13), written by its export.
 */
 // the layout named s (case ignored), or -1
@@ -1484,6 +1486,36 @@ local(k, r)
         memset(hpl_col + r * 129, 0, 129); // (2026-12-16 : no color)
     );
     r;
+);
+// (2026-12-18, the user : 64 layouts) the items of the named layouts appended to the menu dst : "12 Studio  (8.1 speakers)" (8
+// speakers not Sub, 1 Sub), by sub-menus of 16 when there are more than 20 ; gr 1 : greyed ; lst 1 : the last one ends the
+// sub-menu that contains them. hpl_map : the slot of each item ; returns their count (the titles of the sub-menus do not
+// count in the numbers of gfx_showmenu)
+function hpl_Items(dst, gr, lst)
+local(i, k, n, j, a, p, c, g, na, nb, sub, q)
+(
+    n = 0; i = 0; loop(HPL_N, hpl_def[i] ? (hpl_map[n] = i; n += 1;); i += 1;);
+    sub = (n > 20);
+    j = 0;
+    loop(n,
+        k = hpl_map[j];
+        (sub && (j % 16 === 0)) ? (
+            q = min(n, j + 16) - 1;
+            sprintf(#hpl_it, "|%s>%s%d ... %d", (lst && (q === n - 1)) ? "<" : "",
+                ((hpl_cur >= k) && (hpl_cur <= hpl_map[q])) ? "!" : "", k + 1, hpl_map[q] + 1);
+            strcat(dst, #hpl_it);
+        );
+        // (the layout in use : its live arrays)
+        (k === hpl_cur) ? ( p = HP_Positions; c = (p > 0) ? p[-1] : 0; g = hp_Act; ) :
+            ( p = hpl_pos + k * HPL_PW; c = hpl_cnt[k]; g = hpl_geo + k * HPL_GW + 8; );
+        na = nb = 0; i = 0;
+        while (i < c) ( a = p[i]; ((a >= 1) && (a <= 128)) ? ( (g[a] === 2) ? (nb += 1) : (na += 1); ); i += 4; );
+        sprintf(#hpl_it, "|%s%s%s%d %s  (%d.%d speakers)", (sub ? ((j % 16 === 15) || (j === n - 1)) : (lst && (j === n - 1))) ? "<" : "",
+            gr ? "#" : "", (k === hpl_cur) ? "!" : "", k + 1, hpl_Name(k, #hpl_in), na, nb);
+        strcat(dst, #hpl_it);
+        j += 1;
+    );
+    n;
 );
 // the layout in use (HP_Positions, hp_Geo, hp_Act) copied into the slot k
 function hpl_Store(k)
@@ -1638,6 +1670,397 @@ local(t, err, sp)
     err;
 );
 
+/*
+    (2026-12-18, the user) The table of the presets of the projectors : "prop n "name" ( ... )" (n : 0 ... proprescnt - 1 ; the
+    pads of the APCmini, its page 1, load 0 ... 63), loaded by "pload p n ;" or "pload p "name" ;" ; "psave p n "name" ;" (or
+    "psave p n ;", "psave p "name" ;") saves the state of the projector p as a preset (the number n, else that of the preset of
+    this name, else the first free one ; replaced if it exists, whatever "redefine"). The cells Preset and Save of the modules
+    "Projector A" ..., and the view Presets of the module "Configurations", do it too. A preset saved has the status, the mode,
+    the times, the blur, the Hyper Slider (its position, ambitus, mode), the volume, indiff, outdiff, the source, the place (sgi)
+    and, when the configuration loaded is not the one of this place, its number (config). Not : the settings of the module Space,
+    the reverbs, the modulation inputs, the MetaSurfaces and the Sound Brushes.
+    Their names : prp_nm, saved with the project (Espaces-Configurations, record 16).
+*/
+// the name of the preset k into dst ("" : none) ; its name set to s (cut to PRP_NL - 1 characters ; a quote becomes ')
+function prp_Name(k, dst)
+local(a, i, c)
+(
+    a = prp_nm + k * PRP_NL;
+    strcpy(dst, "");
+    i = 0;
+    while ((i < PRP_NL) && ((c = a[i]) > 0)) ( sprintf(#prp_ch, "%c", c); strcat(dst, #prp_ch); i += 1; );
+    dst;
+);
+function prp_SetName(k, s)
+local(a, n, i, c)
+(
+    a = prp_nm + k * PRP_NL;
+    n = min(PRP_NL - 1, strlen(s));
+    i = 0; loop(n, c = str_getchar(s, i, 'cu'); a[i] = (c === 34) ? 39 : (c === '|') ? '/' : c; i += 1;); // (| : the menus)
+    a[n] = 0;
+);
+// the preset named s (case ignored), or -1 ; the first free number (from 1, then 0), or -1
+function prp_Find(s)
+local(k, r)
+(
+    r = -1; k = 0;
+    (strlen(s) > 0) ? loop(proprescnt,
+        ((r < 0) && (proprerefs[k] > 0) && (prp_nm[k * PRP_NL] > 0)) ? ((stricmp(prp_Name(k, #prp_fn), s) === 0) ? (r = k));
+        k += 1;
+    );
+    r;
+);
+function prp_Free()
+local(k)
+(
+    k = 1; while ((k < proprescnt) && (proprerefs[k] > 0)) (k += 1;);
+    (k < proprescnt) ? k : (proprerefs[0] > 0) ? -1 : 0;
+);
+// the number typed and the name typed (s : "12", "12 Nappe", "Nappe") : prp_tN (-1 : none), #prp_tNm
+function prp_Parse(s)
+local(l, i, k, n, c)
+(
+    l = strlen(s);
+    while ((l > 0) && (str_getchar(s, l - 1, 'cu') === ' ')) (l -= 1;);
+    i = 0; while ((i < l) && (str_getchar(s, i, 'cu') === ' ')) (i += 1;);
+    k = i; n = 0;
+    while ((k < l) && ((c = str_getchar(s, k, 'cu')) >= '0') && (c <= '9')) ( n = n * 10 + c - '0'; k += 1; );
+    ((k > i) && ((k >= l) || (str_getchar(s, k, 'cu') === ' '))) ? (
+        prp_tN = n;
+        i = k; while ((i < l) && (str_getchar(s, i, 'cu') === ' ')) (i += 1;);
+    ) : (prp_tN = -1);
+    (i < l) ? strcpy_substr(#prp_tNm, s, i, l - i) : strcpy(#prp_tNm, "");
+);
+// the number v into dst, without useless zeros
+function prp_Num(dst, v)
+local(l)
+(
+    (abs(v) < 0.0000005) ? (v = 0);
+    sprintf(dst, "%.6f", v);
+    l = strlen(dst);
+    while ((l > 1) && (str_getchar(dst, l - 1, 'cu') === '0')) (l -= 1;);
+    (str_getchar(dst, l - 1, 'cu') === '.') ? (l -= 1);
+    str_setlen(dst, l);
+    dst;
+);
+// the field f of the preset k (Undef : not given) ; the fields of a preset that begins with "default" and has the default
+// value : 1 (not written : prp_Text)
+function prp_F(k, f)
+local(b, i)
+(
+    b = proprerefs[k];
+    (b > 0) ? (
+        b += 1; // (its number first)
+        i = 0; while ((i < f) && (b[i] !== endmark)) (i += 1;); // (nothing after the end mark)
+        (b[i] === endmark) ? Undef : b[f];
+    ) : Undef;
+);
+// (2026-12-18) its color, 0 ... 15 (none given : 0) : the key of the APCmini, the round of its cell (PsetColors, PsetRGB)
+function prp_Color(k) local(v) ( v = prp_F(k, prx_pcolor); ((v >= 0) && (v < 16)) ? (0|v) : 0; );
+function prp_Def(k, f, v) ( (prp_F(k, prx_activity) !== Undef) && (v === defaultprojector[f]); );
+// the characteristics of the preset k as the settings write them, into dst : "Active, Manual, morpht 2, ... sgi 1 1 3"
+function prp_Text(k, dst)
+local(v, l)
+(
+    strcpy(dst, "");
+    (prp_F(k, prx_activity) !== Undef) ? strcat(dst, " default,");
+    ((v = prp_F(k, prx_savprjst)) !== Undef) ? strcat(dst, (v === 1) ? " Active," : (v === 2) ? " Mute," : (v === 3) ? " Solo," : " Off,");
+    ((v = prp_F(k, prx_savopmod)) !== Undef) ? strcat(dst, (v === 1) ? " Manual," : (v === 2) ? " Random1," : (v === 3) ? " Random2," :
+        (v === 4) ? " Random4," : (v === 5) ? " Random8," : (v === 6) ? " Random16," : (v === 7) ? " HyperSlider," : "");
+    ((v = prp_F(k, prx_svmorph)) !== Undef) ? (sprintf(#prp_w, " morpht %s,", prp_Num(#prp_f, v)); strcat(dst, #prp_w););
+    ((v = prp_F(k, prx_svrdlay)) !== Undef) ? (sprintf(#prp_w, " rdelay %s,", prp_Num(#prp_f, v)); strcat(dst, #prp_w););
+    (((v = prp_F(k, prx_blurval)) !== Undef) && !prp_Def(k, prx_blurval, v)) ? (sprintf(#prp_w, " blur %d,", v); strcat(dst, #prp_w););
+    (((v = prp_F(k, prx_svhypsl)) !== Undef) && !prp_Def(k, prx_svhypsl, v)) ? (sprintf(#prp_w, " hyper %s,", prp_Num(#prp_f, v)); strcat(dst, #prp_w););
+    (((v = prp_F(k, prx_svhypam)) !== Undef) && !prp_Def(k, prx_svhypam, v)) ? (sprintf(#prp_w, " ambitus %d,", v); strcat(dst, #prp_w););
+    (((v = prp_F(k, prx_hypmode)) !== Undef) && !prp_Def(k, prx_hypmode, v)) ? strcat(dst, (v === 1) ? " Circular," : (v === 2) ? " Infinite," : " Linear,");
+    ((v = prp_F(k, prx_pvdb)) !== Undef) ? ((v <= -120) ? strcat(dst, " volume Off,") : (sprintf(#prp_w, " volume %s,", prp_Num(#prp_f, v)); strcat(dst, #prp_w);));
+    ((v = prp_F(k, prx_pcolor)) !== Undef) ? (sprintf(#prp_w, " color %d,", v); strcat(dst, #prp_w););
+    (((v = prp_F(k, prx_indiff)) !== Undef) && !prp_Def(k, prx_indiff, v)) ? (sprintf(#prp_w, " indiff %d,", v); strcat(dst, #prp_w););
+    (((v = prp_F(k, prx_outdiff)) !== Undef) && !prp_Def(k, prx_outdiff, v)) ? (sprintf(#prp_w, " outdiff %d,", v); strcat(dst, #prp_w););
+    (((v = prp_F(k, prx_space)) !== Undef) && !prp_Def(k, prx_space, v)) ? (
+        (v === SP_MONO) ? strcpy(#prp_w, " space Mono,") : sprintf(#prp_w, " space %d,", v); strcat(dst, #prp_w);
+    );
+    ((v = prp_F(k, prx_cpadadd)) >= 0) ? ( // (Undef < 0)
+        sprintf(#prp_w, " pad %d %d %d,", floor(v / 256) + 1, floor(v / 16) % 16 + 1, v % 16 + 1); strcat(dst, #prp_w);
+    );
+    ((v = prp_F(k, prx_sgi)) >= 0) ? (
+        sprintf(#prp_w, " sgi %d %d %d,", floor(v / 256) + 1, floor(v / 16) % 16 + 1, v % 16 + 1); strcat(dst, #prp_w);
+    );
+    ((v = prp_F(k, prx_pconf)) > 0) ? (sprintf(#prp_w, " config %d,", v); strcat(dst, #prp_w););
+    // (the last comma removed)
+    l = strlen(dst); ((l > 0) && (str_getchar(dst, l - 1) === ',')) ? str_setlen(dst, l - 1);
+    dst;
+);
+// 'preset 12 "Nappe"' into dst
+function prp_Label(k, dst) ( (strlen(prp_Name(k, #prp_ln)) > 0) ? sprintf(dst, "preset %d \"%s\"", k, #prp_ln) : sprintf(dst, "preset %d", k); dst; );
+// the preset n defined, or replaced, by the sz words of src (its number first) ; the former block freed later (@block may be
+// reading it) ; returns 0, or 2540
+function prp_Put(n, src, sz)
+local(b, o)
+(
+    b = mSL_Dyn_Alloc(sz, 'prop', 0);
+    (b > 0) ? (
+        memcpy(b, src, sz); b[0] = n;
+        o = proprerefs[n];
+        proprerefs[n] = b;
+        (o > 0) ? cf_Retire(o);
+        prp_led = 1; // (the keys of the APCmini : prv_Block)
+        0;
+    ) : 2540;
+);
+function prp_Delete(n)
+local(o)
+(
+    o = proprerefs[n];
+    proprerefs[n] = 0; prp_nm[n * PRP_NL] = 0; prp_led = 1;
+    (o > 0) ? cf_Retire(o);
+);
+// (2026-12-18, the user) the color c (0 ... 15) given to the preset n, the rest as it is ; returns 0, or 2540
+function prp_SetColor(n, c)
+local(b, i)
+(
+    b = proprerefs[n];
+    memset(prp_wk, Undef, projsize + 8);
+    i = 0; while ((i <= projsize) && (b[i] !== endmark)) (prp_wk[i] = b[i]; i += 1;);
+    prp_wk[1 + prx_pcolor] = c;
+    i = max(i, prx_pcolor + 2); prp_wk[i] = endmark;
+    prp_Put(n, prp_wk, i + 1);
+);
+// a setting of the projector p (as prv_Get, Espaces-Projectors)
+function prp_G(p, f, sv)
+local(v)
+(
+    (p === slprjcur) ? sv : (
+        v = projectors[(p - 1) * projsize + f];
+        (v === Undef) ? defaultprojector[f] : v;
+    );
+);
+// the state of the projector p (1 ...) saved as the preset n ; s : its name ("" : the former one kept) ; returns 0, or 2540
+function prp_Save(p, n, s)
+local(w, pp, m, c, g, st, k, err)
+(
+    memset(prp_wk, Undef, projsize + 8);
+    prp_wk[0] = n; w = prp_wk + 1;
+    pp = projectors + (p - 1) * projsize;
+    w[prx_savprjst] = st = max(0, min(3, 0|prp_G(p, prx_savprjst, slprjstat)));
+    m = 0|prp_G(p, prx_savopmod, sldopmod);
+    ((m >= 1) && (m <= 7)) ? (w[prx_savopmod] = m);
+    w[prx_svmorph] = prp_G(p, prx_svmorph, sldcmrphtim);
+    w[prx_svrdlay] = prp_G(p, prx_svrdlay, sldrndch);
+    w[prx_blurval] = prp_G(p, prx_blurval, sldblur);
+    w[prx_svhypsl] = prp_G(p, prx_svhypsl, sldhypersl);
+    w[prx_svhypam] = prp_G(p, prx_svhypam, sldhypambi);
+    w[prx_hypmode] = max(0, min(2, 0|serialBlock[Pr7_HypMode + p - 1]));
+    w[prx_pvdb] = serialBlock[Pr7_PrjVol + p - 1];
+    w[prx_indiff] = max(0, 0|serialBlock[Pr7_PrjInD + p - 1]);
+    w[prx_outdiff] = max(0, 0|serialBlock[Pr7_PrjOutD + p - 1]);
+    w[prx_space] = max(0, 0|serialBlock[Pr7_PrjSpace + p - 1]);
+    // its color : a preset replaced keeps its own, as its name (2026-12-18) ; else that of the projector
+    ((c = prp_F(n, prx_pcolor)) < 0) ? (c = pp[prx_pcolor]);
+    (c >= 0) ? (w[prx_pcolor] = c);
+    ((c = pp[prx_cpadadd]) >= 0) ? (w[prx_cpadadd] = c);
+    // its place, and its configuration when it is not the one of this place (the random modes : their choice is not kept ;
+    // the Hyper Slider : its base ; Off : one asked by a preset only, the place is taken when the projector leaves Off)
+    g = (max(1, min(16, prp_G(p, prx_svscene, sldconfscn))) - 1) * 256 + (max(1, min(16, prp_G(p, prx_svgroup, sldconfgrp))) - 1) * 16 +
+        max(1, min(16, prp_G(p, prx_savitem, sldconfitm))) - 1;
+    w[prx_sgi] = g;
+    c = (pp[prx_pconf] > 0) ? pp[prx_pconf] : (st === prx__statoff) ? 0 : (m === 7) ? pp[prx_hypbase] : (m <= 1) ? pp[prx_numconf] : 0;
+    ((c > 0) && (c < conflsize - 1) && (conflist[c] > 0) && (groupdefs[g] !== c)) ? (w[prx_pconf] = c);
+    k = projsize; while (prp_wk[k] === Undef) (k -= 1;);
+    prp_wk[k + 1] = endmark;
+    err = prp_Put(n, prp_wk, k + 2);
+    !err ? (
+        (strlen(s) > 0) ? prp_SetName(n, s);
+        pp[prx_presetid] = n;
+        sprintf(#prp_lg, "Projector %d saved as the %s :%s", p, prp_Label(n, #prp_l2), prp_Text(n, #prp_l3));
+        mSL_log(SysLogBox, #prp_lg);
+    );
+    err;
+);
+// the items of the presets appended to the menu dst, by sub-menus of 16 when there are more than 20 (cur checked) ; prp_map :
+// the number of each item ; returns their count (as hpl_Items)
+function prp_Items(dst, cur)
+local(i, k, n, j, sub, q, m)
+(
+    n = 0; i = 0; loop(proprescnt, (proprerefs[i] > 0) ? (prp_map[n] = i; n += 1;); i += 1;);
+    sub = (n > 20);
+    j = 0; m = n;
+    while (j < m) (
+        k = prp_map[j];
+        (sub && (j % 16 === 0)) ? (
+            (strlen(dst) > 14000) ? (m = j) : ( // (the length of a string : 16k ; the view Presets shows them all)
+                q = min(n, j + 16) - 1;
+                sprintf(#prp_it, "|>%s%d ... %d", ((cur >= k) && (cur <= prp_map[q])) ? "!" : "", k, prp_map[q]);
+                strcat(dst, #prp_it);
+            );
+        );
+        (j < m) ? (
+            sprintf(#prp_it, "|%s%s%d  %s", (sub && ((j % 16 === 15) || (j === n - 1))) ? "<" : "", (k === cur) ? "!" : "", k, prp_Name(k, #prp_in));
+            strcat(dst, #prp_it);
+            j += 1;
+        );
+    );
+    m;
+);
+
+/*
+    (2026-12-18, the user) The keys @ and # (in all the tabs ; a module that uses the key takes it first : @ in the views Space) :
+    @ : the current projector frozen : its morphing stops where it is (the matrix heard becomes its target), its random changes
+      wait, its Hyper Slider no more modulated ; the MetaSurface or the Sound Brush that drives it : its motion and its
+      rotation paused, its fades and its cells stopped, until its brush or its settings are touched again (frz_Held). All
+      the rest may still be changed. Again, when nothing moves any more : the end of it, all goes on from there.
+      The other projectors go on (the global Freeze, interpallowed, stops them all, and the brushes too).
+    # : the matrix of the current projector, as heard when the key is hit, saved as a configuration of the library : a number,
+      a name, or both are asked ; used already : replace, change, cancel.
+    The settings : "pfreeze p On|Off ;", "csave p n "name" ;" ("csave p n ;", "csave p "name" ;" : as psave).
+    The saved matrix is without the volume of the projector, and without its diffusions of the inputs and of the outputs : a
+    projector that loads it applies its own (frz_Grab : undone when each channel goes to one channel only ; else the matrix
+    as heard, and a line in the log).
+    Here : the data, the capture and the save ; frz_Block, frz_Ask, the questions : Espaces-Projectors, part 2.
+*/
+frz_st = make_array(akousmax + 2);  // [p] 1 : the projector p is frozen
+frz_int = make_array(akousmax + 2); // [p] 1 : its matrix is no more that of its configuration (a morphing stopped), which is not loaded again by itself
+frz_rq = make_array(akousmax + 2);  // [p] asked by @gfx, taken by @block (frz_Block) : 1 released, 2 frozen
+frz_sq = make_array(akousmax + 2);  // [p] asked by the settings, taken by gl_Gfx (frz_Ask) : 1 released, 2 frozen
+frz_pv = make_array(akousmax + 2);  // [p] the view (+ 1) paused with it ; its pauses before : the motion, the rotation
+frz_pm = make_array(akousmax + 2); frz_pr = make_array(akousmax + 2);
+frz_vh = make_array(16); frz_vk = make_array(16); frz_vt = make_array(16); // [v] the view held, the sum of its settings, since when
+frz_mat = make_array(matrsiz); frz_wk = make_array(matrsiz); // the matrix captured ; work
+frz_ip = make_array(128); frz_ia = make_array(128); frz_op = make_array(128); frz_ob = make_array(128); frz_on = make_array(128);
+frz_dif = 0; // the diffusions not undone in frz_mat (1 the inputs, 2 the outputs)
+frz_gp = 0;  // the projector captured
+
+// the matrix of the projector p as heard now into frz_mat, without its diffusions ; returns 0, or an error
+function frz_Grab(p)
+local(pp, i, l, m, k, n, c, g, ind, oud)
+(
+    pp = projectors + (p - 1) * projsize; frz_gp = p; frz_dif = 0;
+    (pp[prx_spv] > 0) ? 2543 :
+    ((pp[prx_poutp] <= 0) || (prp_G(p, prx_savprjst, slprjstat) === prx__statoff)) ? 2544 : (
+        memcpy(frz_mat, pp[prx_poutp], matrsiz); // (at once : @block may be changing it)
+        n = 0; i = 0; loop(matrsiz, (abs(frz_mat[i]) > 0.0001) ? (n += 1) : (frz_mat[i] = 0); i += 1;);
+        ind = cf_Blk(pp[prx_indiff]); oud = cf_Blk(pp[prx_outdiff]);
+        (n === 0) ? 2544 : ((ind <= 0) && (oud <= 0)) ? 0 : (
+            // the input frz_ip[l] (gain frz_ia) that gives the channel l ; the output frz_op[m] (gain frz_ob) of the channel m
+            i = 0; loop(128, frz_ip[i] = frz_op[i] = i; frz_ia[i] = frz_ob[i] = 1; frz_on[i] = 0; i += 1;);
+            (ind > 0) ? (
+                memset(frz_ia, 0, 128);
+                k = ind + 1;
+                while (k[0] > 0) (
+                    m = k[0] - 1; k += 1; c = 0;
+                    while ((l = k[0]) > 0) (
+                        (k[1] > 0) ? (c += 1; (frz_ia[l - 1] === 0) ? (frz_ia[l - 1] = k[1]; frz_ip[l - 1] = m;););
+                        k += 2;
+                    );
+                    (c > 1) ? (frz_dif |= 1);
+                    k += 1;
+                );
+                (frz_dif & 1) ? (i = 0; loop(128, frz_ip[i] = i; frz_ia[i] = 1; i += 1;););
+            );
+            (oud > 0) ? (
+                memset(frz_ob, 0, 128);
+                k = oud + 1;
+                while (k[0] > 0) (
+                    m = k[0] - 1; k += 1;
+                    while ((l = k[0]) > 0) (
+                        (k[1] > 0) ? (
+                            frz_on[l - 1] += 1; (frz_on[l - 1] > 1) ? (frz_dif |= 2);
+                            (frz_ob[m] === 0) ? (frz_ob[m] = k[1]; frz_op[m] = l - 1;);
+                        );
+                        k += 2;
+                    );
+                    k += 1;
+                );
+                (frz_dif & 2) ? (i = 0; loop(128, frz_op[i] = i; frz_ob[i] = 1; i += 1;););
+            );
+            memcpy(frz_wk, frz_mat, matrsiz); memset(frz_mat, 0, matrsiz);
+            l = 0;
+            loop(128,
+                (frz_ia[l] > 0) ? (
+                    m = 0;
+                    loop(128,
+                        (frz_ob[m] > 0) ? (
+                            g = frz_wk[frz_ip[l] * chmax + frz_op[m]];
+                            (g !== 0) ? (frz_mat[l * chmax + m] = g / (frz_ia[l] * frz_ob[m]));
+                        );
+                        m += 1;
+                    );
+                );
+                l += 1;
+            );
+            0;
+        );
+    );
+);
+// a free number for a new configuration : the highest one below "copy", not in the ring of the Conf Editor (as ce_NewNum) ; 0 : none
+function frz_Free()
+local(n, i, ok)
+(
+    n = conflsize - 2; ok = 0;
+    while (!ok && (n > 1)) (
+        n -= 1; ok = (conflist[n] <= 0);
+        ok ? (i = 0; loop(ce_rn, (ce_ring[i] === n) ? (ok = 0); i += 1;););
+    );
+    ok ? n : 0;
+);
+// the configuration named s (0 : none)
+function frz_Named(s)
+local(n, r)
+(
+    r = 0; n = 1;
+    while (!r && (n < conflsize - 1)) (
+        ((cf_W(n) > 0) && (conflist[n] > 0)) ? ((strcmp(cf_Name(n, #frz_n1), s) === 0) ? (r = n));
+        n += 1;
+    );
+    r;
+);
+// the matrix captured (frz_mat) saved as the configuration n, its name s ("" : the one it has) : its volume v, the largest root
+// of the sum of the squares of the gains of an input ; the weights (g / v)^2 give the same gains again (as ce_Adopt, cf_Build ;
+// a sum of 1 : the smallest weight 1, those near an integer rounded) ; heard at once by the projectors that use n ; 0, or 2546
+function frz_Save(n, s)
+local(i, j, p, q, r, t, v, m, w, ni, b, wb)
+(
+    strcpy(#frz_n2, s); (strlen(#frz_n2) === 0) ? cf_Name(n, #frz_n2);
+    v = 0; i = 0;
+    loop(128, p = frz_mat + i * chmax; t = 0; j = 0; loop(128, t += sqr(p[j]); j += 1;); v = max(v, sqrt(t)); i += 1;);
+    (v <= 0) ? (v = 1);
+    q = ce_tmp; ni = 0; i = 0;
+    loop(128,
+        p = frz_mat + i * chmax; t = 0; m = 10^30;
+        j = 0; loop(128, (p[j] !== 0) ? (w = sqr(p[j] / v); t += w; m = min(m, w);); j += 1;);
+        (t > 0) ? (
+            ni += 1; m = (t > 0.999) ? m : 1;
+            q[0] = i + 1; q += 1;
+            j = 0;
+            loop(128,
+                (p[j] !== 0) ? (
+                    w = sqr(p[j] / v) / m;
+                    ((t > 0.999) && (abs(w - floor(w + 0.5)) < 0.001)) ? (w = floor(w + 0.5));
+                    q[0] = j + 1; q[1] = w; q += 2;
+                );
+                j += 1;
+            );
+            q[0] = -1; q += 1;
+        );
+        i += 1;
+    );
+    wb = cf_NewW(n, v, #frz_n2, ce_tmp, q - ce_tmp);
+    b = (wb > 0) ? cf_Build(n, wb) : 0;
+    (b > 0) ? (
+        cf_Replace(n, b);
+        sprintf(#frz_lg, "Projector %d : its matrix saved as the configuration %d \"%s\" (%d inputs, volume %.1f dB)", frz_gp, n,
+            cf_Name(n, #frz_n1), ni, 20 * log10(v));
+        mSL_log(SysLogBox, #frz_lg);
+        frz_dif ? (
+            sprintf(#frz_lg, "Projector %d : the diffusion of its %s could not be undone, it is part of the configuration %d : none to be set with it",
+                frz_gp, (frz_dif === 3) ? "inputs and that of its outputs" : (frz_dif === 1) ? "inputs" : "outputs", n);
+            mSL_log(SysLogBox, #frz_lg);
+        );
+        0;
+    ) : 2546;
+);
+strcpy(#frz_n1, ""); strcpy(#frz_n2, ""); strcpy(#frz_lg, "");
+
 // (2026-11-19) The explanation of an error of the analysis of the settings (codes 0202 ... 0299 : written 202 ... before,
 // as in CMGS-Erreurs.tsv ; 0269, 0297, 0298 : the former 69 ; 0299 : the former 99)
 function d3_StErrMsg(c)
@@ -1674,11 +2097,17 @@ function d3_StErrMsg(c)
     (c === 0231) ? "prop : a configuration number is expected" :
     (c === 0233) ? "defaultconf : a configuration number is expected" :
     (c === 0234) ? "prop pad / sgi : a scene number is expected" :
-    (c === 0235) ? "pload : a projector number is expected" :
+    (c === 0235) ? "pload, psave, csave, pfreeze : a projector number is expected" :
     (c === 0236) ? "pload : this projector preset is not defined" :
-    (c === 0237) ? "pload : a projector preset number is expected" :
+    (c === 0237) ? "pload, psave : the number or the \"name\" of a projector preset is expected" :
     (c === 0238) ? "remove prop : a preset number is expected" :
     (c === 0239) ? "prop color : a color number is expected" :
+    (c === 0241) ? "prop blur [0, 100], hyper [0, 1], ambitus [2, 32], volume [-120, 0] (dB, or Off) : a value is expected" :
+    (c === 2540) ? "psave : no memory, or no more free number for the preset" :
+    (c === 2543) ? "csave : the matrix of a spatial projector (its source) is not a configuration" :
+    (c === 2544) ? "csave : this projector is Off, or its matrix is empty" :
+    (c === 2545) ? "csave : the number (1 ... 4094) or the \"name\" of the configuration is expected" :
+    (c === 2546) ? "csave : no memory, or no more free number for the configuration" :
     (c === 0240) ? "actions : a color in [0, 15] is expected after /" :
     (c === 0250) ? "hppos : a speaker number (1 ... 128), frame, size or \";\" is expected" :
     (c === 0251) ? "hppos : \"<\", On or Off is expected after a speaker number" :
@@ -1715,8 +2144,8 @@ function d3_StErrMsg(c)
     (c === 2431) ? "Meta : too many blocks, lines, outputs or metas" :
     (c === 2432) ? "Meta : this label is not that of a block declared before" :
     (c === 2433) ? "Meta : not a setting of the block" :
-    (c === 2459) ? "hppos use : this layout of the speakers is not defined" :
-    (c === 2469) ? "hppos : too many named layouts of the speakers (8 at most)" :
+    (c === 2459) ? "hppos use : this layout of the speakers (its name, or its number) is not defined" :
+    (c === 2469) ? "hppos : too many named layouts of the speakers (64 at most)" :
     (c === 2499) ? "source n : speakers [first last] ; : two speaker numbers in [1, 128], first <= last, are expected" :
     (c === 2498) ? "space : a source number in [0, 255] is expected" :
     "see ? n in the mSL Console";
@@ -1751,6 +2180,8 @@ local(i, b, n, k, p, pp)
     i = 1; loop(conflsize - 2, ((b = conflist[i]) > 0) ? cg_Rec(1, i, b, b[-1]); i += 1;);
     i = 1; loop(conflsize - 2, ((b = cf_wts[i]) > 0) ? cg_Rec(10, i, b, cf_WSize(b)); i += 1;); // (2026-11-20)
     i = 0; loop(proprescnt, ((b = proprerefs[i]) > 0) ? cg_Rec(2, i, b, b[-1]); i += 1;);
+    // (2026-12-18) 16 the name of a preset, if any
+    i = 0; loop(proprescnt, ((proprerefs[i] > 0) && (prp_nm[i * PRP_NL] > 0)) ? cg_Rec(16, i, prp_nm + i * PRP_NL, PRP_NL); i += 1;);
     i = 0; loop(actlsize, ((b = actlist[i]) > 0) ? cg_Rec(3, i, b, b[-1]); i += 1;);
     (HP_Positions > 0) ? cg_Rec(4, 0, HP_Positions, HP_Positions[-1]);
     cg_Rec(9, 0, hp_Geo, 8 + 129); // (the frame, the size, the activations of the speakers)
@@ -1823,6 +2254,10 @@ local(pos, kd, idx, n, body, b, pp, j, v, nc, np, ns)
         ((kd === 2) && (idx >= 0) && (idx < proprescnt) && (n > 0)) ? (
             b = mSL_Dyn_Alloc(n, 'prop', 0);
             (b > 0) ? (memcpy(b, body, n); proprerefs[idx] = b; np += 1;);
+        ) :
+        ((kd === 16) && (idx >= 0) && (idx < proprescnt) && (n >= 1)) ? (
+            // (2026-12-18) the name of the preset idx
+            memcpy(prp_nm + idx * PRP_NL, body, min(n, PRP_NL)); prp_nm[idx * PRP_NL + PRP_NL - 1] = 0;
         ) :
         ((kd === 3) && (idx >= 0) && (idx < actlsize) && (n > 0)) ? (
             b = mSL_Dyn_Alloc(n, 'actn', 0);
@@ -2349,6 +2784,63 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
                     ) :
                     (curcod === kxw_pload) ? (
                         state = 42; un = 0;
+                    ) :
+                    (curcod === kxw_psave) ? (
+                        // (2026-12-18, the user) "psave p n "name" ;" (n, or the name, alone too) : the projector p saved as a preset
+                        un = 0;
+                        ((ptr < itc) && (mSL_value_type(tbl[ptr]) === 'intg') && ((ip = mSL_v_val) > 0) && (ip <= projucnt)) ? (
+                            ptr += 1; c = -1; strcpy(#prp_rdn, "");
+                            ((ptr < itc) && (mSL_value_type(tbl[ptr]) === 'intg')) ? (
+                                c = mSL_v_val; ptr += 1;
+                                ((c < 0) || (c >= proprescnt)) ? (xErr = 0237);
+                            );
+                            (!xErr && (ptr < itc) && (mSL_value_type(tbl[ptr]) === 'strg')) ? (strcpy(#prp_rdn, mSL_v_val); ptr += 1;);
+                            (!xErr && (c < 0)) ? (
+                                (strlen(#prp_rdn) === 0) ? (xErr = 0237) : (
+                                    c = prp_Find(#prp_rdn); (c < 0) ? (c = prp_Free());
+                                    (c < 0) ? (xErr = 2540);
+                                );
+                            );
+                            !xErr ? (xErr = prp_Save(ip, c, #prp_rdn));
+                        ) : (
+                            xErr = 0235; // a projector number is expected
+                        );
+                    ) :
+                    (curcod === kxw_pfreeze) ? (
+                        // (2026-12-18, the user) "pfreeze p On|Off ;" (On alone understood) : as the key @ (frz_Ask, at the next run)
+                        un = 0;
+                        ((ptr < itc) && (mSL_value_type(tbl[ptr]) === 'intg') && ((ip = mSL_v_val) > 0) && (ip <= projucnt)) ? (
+                            ptr += 1; c = 2;
+                            ((ptr < itc) && (mSL_value_type(tbl[ptr]) === 'idnt') && ((mSL_v_val === kxw_On) || (mSL_v_val === kxw_Off))) ? (
+                                c = (mSL_v_val === kxw_On) ? 2 : 1; ptr += 1;
+                            );
+                            frz_sq[ip] = c;
+                        ) : (
+                            xErr = 0235; // a projector number is expected
+                        );
+                    ) :
+                    (curcod === kxw_csave) ? (
+                        // (2026-12-18, the user) "csave p n "name" ;" (n, or the name, alone too) : the matrix of the projector p, as
+                        // heard now, saved as a configuration (as the key #)
+                        un = 0;
+                        ((ptr < itc) && (mSL_value_type(tbl[ptr]) === 'intg') && ((ip = mSL_v_val) > 0) && (ip <= projucnt)) ? (
+                            ptr += 1; c = 0; strcpy(#prp_rdn, "");
+                            ((ptr < itc) && (mSL_value_type(tbl[ptr]) === 'intg')) ? (
+                                c = mSL_v_val; ptr += 1;
+                                ((c < 1) || (c > conflsize - 2)) ? (xErr = 2545);
+                            );
+                            (!xErr && (ptr < itc) && (mSL_value_type(tbl[ptr]) === 'strg')) ? (strcpy(#prp_rdn, mSL_v_val); ptr += 1;);
+                            (!xErr && (c < 1)) ? (
+                                (strlen(#prp_rdn) === 0) ? (xErr = 2545) : (
+                                    c = frz_Named(#prp_rdn); (c < 1) ? (c = frz_Free());
+                                    (c < 1) ? (xErr = 2546);
+                                );
+                            );
+                            !xErr ? (xErr = frz_Grab(ip));
+                            !xErr ? (xErr = frz_Save(c, #prp_rdn));
+                        ) : (
+                            xErr = 0235; // a projector number is expected
+                        );
                     ) :
                     (curcod === kxw_actions) ? (
                         state = 45; un = 0;
@@ -3199,6 +3691,7 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
                     d3_pold = proprerefs[curcod];
                     ptaddr = proprerefs + curcod;
                     tmpwork[0] = curcod; // preset number
+                    strcpy(#prp_rdn, ""); // (2026-12-18 : its name, none yet)
                     ptconfs = tmpwork+1;
                     // create an "undefined" status
                     memset(ptconfs, Undef, projsize);
@@ -3216,6 +3709,10 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
 
                 //===32===//
                 // expect a "(" for thelocal definitions
+                (un === 'strg') ? (
+                    strcpy(#prp_rdn, curcod); // (2026-12-18) "prop n "name" ( ... )"
+                    un = 0;
+                ) :
                 ((un === 'char') && (curcod === '(')) ? (
                     // create an "undefined" status
                     un = 0; state = 33;
@@ -3267,7 +3764,34 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
                         un = 0; ptpro[prx_savopmod] = 7;
                     ) :
                     (curcod === kxw_morpht) ? (
+                        addprx = prx_svmorph; d3_pnl = sldconfswtimmin; d3_pnh = sldconfswtimmax; d3_pnE = 0228; sign = 1;
                         un = 0; state = 35;
+                    ) :
+                    // (2026-12-18) blur (%), hyper (the position of the Hyper Slider, 0 ... 1), ambitus, Linear | Circular |
+                    // Infinite (its mode), volume (dB, or Off), config n (a configuration loaded as it is)
+                    (curcod === kxw_blur) ? (
+                        addprx = prx_blurval; d3_pnl = 0; d3_pnh = 100; d3_pnE = 0241; sign = 1;
+                        un = 0; state = 35;
+                    ) :
+                    (curcod === kxw_hyper) ? (
+                        addprx = prx_svhypsl; d3_pnl = 0; d3_pnh = 1; d3_pnE = 0241; sign = 1;
+                        un = 0; state = 35;
+                    ) :
+                    (curcod === kxw_ambitus) ? (
+                        addprx = prx_svhypam; d3_pnl = 2; d3_pnh = 32; d3_pnE = 0241; sign = 1;
+                        un = 0; state = 35;
+                    ) :
+                    (curcod === kxw_volume) ? (
+                        addprx = prx_pvdb; d3_pnl = -120; d3_pnh = 0; d3_pnE = 0241; sign = 1;
+                        un = 0; state = 35;
+                    ) :
+                    ((curcod === kxw_Linear) || (curcod === kxw_Circular) || (curcod === kxw_Infinite)) ? (
+                        ptpro[prx_hypmode] = (curcod === kxw_Linear) ? 0 : (curcod === kxw_Circular) ? 1 : 2;
+                        un = 0;
+                    ) :
+                    (curcod === kxw_config) ? (
+                        addprx = prx_pconf;
+                        un = 0; state = 37;
                     ) :
                     (curcod === kxw_rdelay) ? (
                         un = 0; state = 36;
@@ -3322,7 +3846,9 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
                 // (2026-12-15) a number already used, and different : the rule of "redefine" (Replace : the former freed)
                 c = 1;
                 d3_pold ? (
-                    ((d3_pold[-1] >= i) && d3_SameW(d3_pold, tmpwork, i)) ? (c = 0) : (
+                    // (2026-12-18 : the same fields, and the same name or none given)
+                    ((d3_pold[-1] >= i) && d3_SameW(d3_pold, tmpwork, i) && ((strlen(#prp_rdn) === 0) ||
+                        (strncmp(prp_Name(tmpwork[0], #prp_fn), #prp_rdn, PRP_NL - 1) === 0))) ? (c = 0) : (
                         sprintf(#d3_rdw, "prop %d", tmpwork[0]);
                         c = d3_Rdf(1, #d3_rdw);
                         xErr = d3_rdErr;
@@ -3336,6 +3862,7 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
                         // copy the entry in the area
                         memcpy(px, tmpwork, i);
                         d3_pold ? mSL_Dyn_Free(d3_pold);
+                        prp_SetName(tmpwork[0], #prp_rdn); // (2026-12-18)
                     );
                 );
                 d3_pold = 0;
@@ -3347,13 +3874,21 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
 
 
                 //===35===//
-                // Expect a "morph time"
-                (((un === 'intg') || (un === 'numb')) && (curcod <= sldconfswtimmax) && (curcod >= sldconfswtimmin)) ? (
-                    ptpro[prx_svmorph] = curcod;
+                // Expect a value in [d3_pnl, d3_pnh] for the field addprx : a "morph time" (2026-12-18 : and blur, hyper,
+                // ambitus, volume ; d3_pnE : the error)
+                ((un === 'char') && (curcod === '-') && (sign > 0) && (d3_pnl < 0)) ? (
+                    sign = -1; un = 0;
+                ) :
+                ((un === 'idnt') && (curcod === kxw_Off) && (addprx === prx_pvdb)) ? (
+                    ptpro[addprx] = d3_pnl; // (volume Off)
+                    un = 0; state = 33;
+                ) :
+                (((un === 'intg') || (un === 'numb')) && (sign * curcod <= d3_pnh) && (sign * curcod >= d3_pnl)) ? (
+                    ptpro[addprx] = ((addprx === prx_blurval) || (addprx === prx_svhypam)) ? floor(curcod + 0.5) : sign * curcod;
                     un = 0; state = 33;
                 ) : (
                     // syntax error
-                    xErr = 0228; // a "morph" value is exoected
+                    xErr = d3_pnE; // a "morph" value is exoected
                 );
                 //===35===//
 
@@ -3485,7 +4020,15 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
 
 
                 //===43===//
-                // A projector preset number is expected
+                // A projector preset number is expected ; (2026-12-18) or its name
+                (un === 'strg') ? (
+                    ((c = prp_Find(curcod)) >= 0) ? (
+                        projectorload(ptpro, proprerefs[c]);
+                        un = 0; state = 1;
+                    ) : (
+                        xErr = 0236; // projector preset undefined
+                    );
+                ) :
                 ((un === 'intg') && (curcod >= 0) && (curcod < proprescnt)) ? (
                     // A preset number
                     (proprerefs[curcod] != 0) ? (
@@ -3514,6 +4057,7 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
                         // memfree(proprerefs[curcod]);
                         mSL_Dyn_Free(proprerefs[curcod]);
                         proprerefs[curcod] = 0;
+                        prp_nm[curcod * PRP_NL] = 0; // (2026-12-18 : its name)
                     );
                     un = 0; state = 1;
                 ) : (
@@ -3750,6 +4294,15 @@ local (state, un, rstate, c, i, pcnf, pt, px, ip, sum, sz, cglvol, ptaddr, sign,
                 ) :
                 ((un === 'idnt') && (curcod === kxw_hpcolor)) ? (
                     hp_cw = 1; un = 0;
+                ) :
+                // (2026-12-18, the user) "use" then a number : the named layout of this number in use
+                ((un === 'intg') && hpl_umode) ? (
+                    hlk = curcod - 1;
+                    ((hlk < 0) || (hlk >= HPL_N) || !hpl_def[max(0, min(HPL_N - 1, hlk))]) ? (
+                        xErr = 2459; // hppos use : this layout is not defined
+                    ) : (
+                        xErr = hpl_Use(hlk); hpl_umode = 0; hpl_used = 1; un = 0;
+                    );
                 ) :
                 ((un === 'intg') && (curcod > 0) && (curcod <= 128)) ? (
                     hp_cw = 0;
