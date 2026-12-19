@@ -1,0 +1,111 @@
+desc:FiFTyz, step 0 : the cost of a long file (test, not a CMGS plugin)
+noindex: true
+options:maxmem=268435456
+options:no_meter
+options:gfx_idle
+options:gmem=FiFTyz_Step0
+
+/*
+    FiFTyz-File.jsfx  (2026-12-20)
+
+    Started by fz_file.lua (see fz_step0.sh, FZ_TEST=file) : reads a sound file in the memory, in @gfx, and measures
+        1  the reading of the file (file_mem)
+        2  its analysis, window 4096, 4 frames per window, the spectra kept as re, im : 2 words per bin (amplitude and phase)
+        3  its analysis in amplitude, exact frequency and phase : 3 words per bin (sqrt, atan2)
+        4  a head that reads the spectra kept (re, im) : the amplitudes, the rotations from the frame before
+        5  a head that reads the sound itself : two frames analysed on demand (p and p - hop), then the same
+    4 and 5 : at random places of the file (the cache : the worst case). The results in gmem[16 ...]
+*/
+
+@init
+ext_noinit = 1;
+FL_TAU = 2*$pi; FL_N = 4096; FL_NB = 2048; FL_HOP = 1024;
+FL_WB = 0; FL_W2 = 65536; FL_WIN = 2*65536; FL_OUT = 3*65536; FL_LST = 4*65536; // work areas
+FL_SND = 8*65536;                       // the sound, interleaved
+FL_SPC = 1024*65536;                    // the spectra (a ring of FL_RNG frames of 8192 words)
+FL_RNG = 8192;                          // (67 M words)
+i_ = 0; loop(FL_N, FL_WIN[i_] = 0.5 - 0.5*cos(FL_TAU*i_/FL_N); i_ += 1; );
+fl_state = 0;
+
+// A frame of the channel c, its first sample at p, windowed into d, transformed (the permuted order of the FFT)
+function fl_frame(d, c, p)
+local(s, w, e)
+(
+    s = FL_SND + p*fl_nch + c; w = FL_WIN; e = d;
+    loop(FL_N, e[0] = s[0]*w[0]; e += 1; w += 1; s += fl_nch; );
+    fft_real(d, FL_N);
+);
+// The amplitudes and the rotations between two spectra a (now) and b (the frame before)
+function fl_rot(o, a, b)
+local(re, im, pr, qi, m, d)
+(
+    loop(FL_NB,
+        re = a[0]; im = a[1]; pr = b[0]; qi = b[1];
+        m = re*re + im*im; d = m*(pr*pr + qi*qi);
+        o[0] = sqrt(m); o[1] = 0;
+        d > 0 ? ( d = 1/sqrt(d); o[8192] = (re*pr + im*qi)*d; o[8193] = (im*pr - re*qi)*d; ) : ( o[8192] = 1; o[8193] = 0; );
+        o += 2; a += 2; b += 2;
+    );
+);
+// Amplitude, advance, phase : 3 words (o, the last phases l)
+function fl_three(o, a, l)
+local(k, re, im, ph, d)
+(
+    k = 0;
+    loop(FL_NB,
+        re = a[0]; im = a[1];
+        o[0] = sqrt(re*re + im*im); ph = atan2(im, re);
+        d = ph - l[0] - k*FL_TAU/4; o[1] = k*FL_TAU/4 + d - FL_TAU*floor(d/FL_TAU + 0.5);
+        o[2] = l[0] = ph;
+        o += 3; a += 2; l += 1; k += 1;
+    );
+);
+
+@gfx 400 100
+gfx_x = 10; gfx_y = 10; gfx_set(1, 1, 1); gfx_printf("FiFTyz, a long file : state %d", fl_state);
+g_end = time_precise() + 0.05; // a slice of 50 ms
+fl_state === 0 && gmem[0] === 1 ? (
+    strcpy(#path, ""); g_i = 0; loop(gmem[100], str_setchar(#path, g_i, gmem[101 + g_i]); g_i += 1; );
+    fl_h = file_open(#path); fl_nch = 0;
+    fl_h >= 0 ? ( file_riff(fl_h, fl_nch, fl_sr); fl_tot = file_avail(fl_h); );
+    gmem[16] = __memtop(); gmem[17] = fl_nch; gmem[18] = fl_sr; gmem[19] = fl_tot/max(1, fl_nch);
+    fl_pos = 0; fl_t1 = fl_t2 = fl_t3 = fl_t4 = fl_t5 = 0;
+    fl_tot > FL_SPC - FL_SND ? fl_tot = floor((FL_SPC - FL_SND)/fl_nch)*fl_nch;
+    fl_state = fl_h >= 0 && fl_nch > 0 ? 1 : 9;
+) :
+fl_state === 1 ? (
+    while(fl_pos < fl_tot && time_precise() < g_end) (
+        g_n = min(65536, fl_tot - fl_pos); g_t = time_precise();
+        file_mem(fl_h, FL_SND + fl_pos, g_n); fl_pos += g_n; fl_t1 += time_precise() - g_t;
+    );
+    fl_pos >= fl_tot ? (
+        file_close(fl_h); fl_len = floor(fl_tot/fl_nch); fl_nfr = floor((fl_len - FL_N)/FL_HOP);
+        gmem[20] = fl_t1; gmem[21] = fl_len; fl_f = 0; fl_c = 0; fl_state = 2;
+    );
+) :
+(fl_state === 2 || fl_state === 3) ? (
+    while(fl_f < fl_nfr && time_precise() < g_end) (
+        g_t = time_precise();
+        fl_frame(FL_WB, fl_c, fl_f*FL_HOP);
+        g_o = FL_SPC + (fl_state === 2 ? ((fl_f*fl_nch + fl_c) % FL_RNG)*8192 : ((fl_f*fl_nch + fl_c) % 4096)*8192);
+        fl_state === 2 ? ( memcpy(g_o, FL_WB, FL_N); fl_t2 += time_precise() - g_t; ) :
+            ( fl_three(g_o, FL_WB, FL_LST + fl_c*4096); fl_t3 += time_precise() - g_t; );
+        (fl_c += 1) >= fl_nch ? ( fl_c = 0; fl_f += 1; );
+    );
+    fl_f >= fl_nfr ? (
+        gmem[22] = fl_nfr*fl_nch; gmem[23] = fl_t2; gmem[24] = fl_t3; fl_f = 0; fl_c = 0;
+        fl_state === 2 ? ( fl_state = 4; ) : ( fl_state = 8; );
+    );
+) :
+fl_state === 4 ? (
+    // the heads : 10000 frames each, at random places
+    while(fl_f < 10000 && time_precise() < g_end) (
+        g_p = 1 + floor(rand(FL_RNG - 2)); g_t = time_precise();
+        fl_rot(FL_OUT, FL_SPC + g_p*8192, FL_SPC + (g_p - 1)*8192); g_t2 = time_precise(); fl_t4 += g_t2 - g_t;
+        g_p = FL_HOP + floor(rand(fl_len - FL_N - FL_HOP)); g_t2 = time_precise();
+        fl_frame(FL_WB, 0, g_p); fl_frame(FL_W2, 0, g_p - FL_HOP); fl_rot(FL_OUT, FL_WB, FL_W2);
+        fl_t5 += time_precise() - g_t2;
+        fl_f += 1;
+    );
+    fl_f >= 10000 ? ( gmem[25] = fl_t4/fl_f; gmem[26] = fl_t5/fl_f; fl_f = 0; fl_c = 0; fl_state = 3; );
+) : fl_state >= 8 ? ( gmem[27] = fl_state; gmem[0] = 2; fl_state = 10; );
