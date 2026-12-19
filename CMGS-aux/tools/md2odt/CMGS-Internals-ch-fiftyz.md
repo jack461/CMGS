@@ -7,7 +7,8 @@ lang: fr-FR
 
 *Première conception, 19 et 20 décembre 2026. L'auteur a décidé que les traitements spectraux feraient l'objet d'un nouveau
 plugin, nommé FiFTyz. Ses inspirations : les GRM Tools spectraux, Soundpaint, et surtout MetaSynth et SPEAR, pour le dessin du
-son. Ce chapitre résume ce que leur documentation publique en dit, puis propose une architecture. Rien n'est réalisé ; les
+son. Ce chapitre résume ce que leur documentation publique en dit, puis propose une architecture. Seul l'essai de l'étape 0 est
+réalisé ; les
 choix marqués « proposé » attendent l'avis de l'auteur.*
 
 ## L'idée en quelques lignes
@@ -180,6 +181,12 @@ La phase est refaite à la synthèse, de trois façons :
 | au hasard | lisse, sans attaque | flou, nappes, canaux décorrélés |
 
 Le mode « d'origine » demande de garder aussi la phase : trois mots par raie au lieu de deux.
+
+**Des rotations, pas des angles.** Recalculer chaque phase demande un sinus et un cosinus par raie et par sortie. L'étape 0 a
+montré qu'il vaut mieux garder chaque phase sous la forme d'un nombre complexe de module 1, et son avance comme une rotation :
+avancer d'une trame est alors une multiplication complexe, que JSFX sait faire en code natif sur tout un spectre
+(`convolve_c`). La fréquence lue sur la bande est changée en rotation une seule fois par trame, et sert à toutes les sorties.
+Une phase au hasard, un filtre, une bande de fréquences sont des multiplications du même genre.
 
 ### Les tailles
 
@@ -481,17 +488,51 @@ peut ainsi être calculé de bout en bout.
   mots : chacun sera aligné. Le résultat doit être divisé par la taille.
 - **Un seul cœur.** Une instance calcule tout dans le fil audio. Plusieurs instances sur des pistes différentes peuvent se
   répartir sur plusieurs cœurs.
-- **Les pointes de calcul.** Avec une fenêtre de 4 096, une trame arrive d'un coup tous les 1 024 échantillons. Si 32 canaux
-  calculent la leur en même temps, un seul bloc audio supporte toute la charge. Les canaux seront donc décalés les uns des
-  autres.
+- **Les pointes de calcul.** Avec une fenêtre de 4 096, une trame arrive d'un coup tous les 1 024 échantillons. Si tous les
+  canaux calculent la leur en même temps, un seul bloc audio supporte toute la charge. Chaque entrée aura donc son propre
+  moment, et ses sorties seront calculées avec elle.
 - **Le dessin n'utilise pas de calcul audio.** Peindre se fait dans `@gfx`, qui tourne en même temps que le son : une case ou un
   point doit toujours être écrit d'un seul coup, et un partiel retiré seulement après que le son l'a quitté.
-- **Le coût.** Avec 8 canaux analysés et 32 canaux de sortie, il faut 40 transformées par trame, soit environ 1 900 par
-  seconde. La transformée est du code natif, donc rapide ; les boucles EEL2 sur les 2 048 raies de chaque canal coûteront
-  sans doute davantage. C'est à **mesurer avant tout le reste**, car la réponse fixe le nombre de voies et de canaux.
+- **Le coût.** La transformée est du code natif, donc rapide ; ce sont les boucles EEL2 sur les raies qui coûtent. Il faut les
+  remplacer partout où c'est possible par les fonctions natives : `convolve_c`, `memcpy`, `memset`.
 
-Trois économies sont prévues : une voie silencieuse ne calcule rien ; les raies sous un seuil sont sautées ; les réglages
-sont calculés une fois par trame, et non à chaque échantillon.
+Deux économies sont prévues : une voie silencieuse ne calcule rien ; les réglages sont calculés une fois par trame, et non à
+chaque échantillon.
+
+## Ce que l'étape 0 a mesuré
+
+L'effet d'essai (`CMGS-aux/tools/fiftyz-step0`) a été écrit et mesuré le 20 décembre 2026, sur un Apple M1 Max, à 48 kHz, par
+blocs de 512, avec une fenêtre de 4 096. La pointe est le bloc le plus long, en part de sa durée.
+
+| Configuration | Part d'un cœur | Pointe |
+|-----------------------------------------------------|------------------|-------------|
+| filtre, 8 entrées, 64 sorties | 14 % | 15 % |
+| phase continue, 8 entrées, 64 sorties, boucles EEL2 | 36 % | 41 % |
+| la même, `convolve_c` | 16 % | 20 % |
+| phase continue, 8 entrées, 128 sorties | 27 % | 34 % |
+| phase au hasard, 8 entrées, 128 sorties | 25 % | 28 % |
+| 500 partiels sur 8 canaux | 4 % | 5 % |
+| 2 000 partiels sur 64 canaux | 19 % | 21 % |
+| 32 entrées, 128 sorties, 2 000 partiels | 64 % | 75 % |
+
+Sauf la deuxième, toutes ces lignes utilisent les fonctions natives. Le son est juste : une chaîne qui ne change rien rend le
+son d'entrée à -200 dB près ; un partiel isolé sort au niveau voulu, et le reste est à -94 dB.
+
+Ce que l'on en retient :
+
+- **Les fonctions natives** divisent par sept le travail sur les raies pour 64 sorties (de 21,7 % à 3,0 % d'un cœur). Ce qui
+  coûte ensuite, ce sont les fenêtres et l'addition des trames, qui restent en EEL2.
+- **La taille de la fenêtre** ne change presque pas le coût moyen.
+- **Les pointes** : avec 8 entrées et 32 sorties, calculer tout ensemble donne une pointe de 19 % ; chaque entrée à son moment,
+  11 %. Étaler aussi les sorties n'apporte rien de plus, et ajoute un quart de fenêtre de retard.
+- **L'espacement des tampons** des canaux ne doit pas être une puissance de deux : le cache du processeur les gère alors mal, et
+  les entrées et sorties de 64 canaux coûtent deux fois plus.
+- **`mdct`**, l'autre transformée de JSFX, coûte moins encore (8 % pour 64 sorties). Elle convient aux filtres, mais n'a pas de
+  phase : ni gel, ni étirement. Elle est limitée à 4 096 points.
+
+**Pas encore mesuré** : la bande et ses têtes, les traitements, l'image. Une transposition ou un accord demandent les angles, donc un
+sinus et un cosinus par raie, une fois par trame. Il faut garder de la marge, d'autant que tous les ordinateurs ne sont pas aussi
+rapides.
 
 ## Les étapes
 
@@ -499,7 +540,7 @@ Le dessin vient tôt, comme le souhaite l'auteur.
 
 | Étape | Contenu | Ce que l'on peut déjà faire |
 |---------|-------------------------------------------|------------------------------------|
-| 0 | un petit effet d'essai : analyse, synthèse, 1 à 64 canaux, 500 partiels ; mesure du coût | décider des capacités |
+| 0 | fait : un effet d'essai, analyse, synthèse, partiels ; mesure du coût | décider des capacités |
 | 1 | le squelette CMGS, une voie, la bande, une tête, les trois phases, le sonagramme | gel, étirement, flou |
 | 2 | l'image : échelles, cinq brosses, les deux rôles, la teinte comme lieu | peindre du son dans l'espace |
 | 3 | les transformations, les autres brosses, l'import d'images | échos, rythmes, photos |
@@ -513,8 +554,7 @@ Les essais automatiques vérifieront d'abord qu'une chaîne vide, avec la phase 
 annoncé et une erreur inférieure à -100 dB ; puis qu'une sinusoïde gelée, étirée ou transposée a la fréquence et le niveau
 attendus ; enfin, qu'une case peinte sonne à la fréquence, au niveau et sur les canaux voulus.
 
-Comme pour les opérations du FilePlayer, il est conseillé de ne commencer qu'après la version 1.0. L'étape 0 fait
-exception : c'est un essai isolé, qui ne touche à aucun plugin.
+Comme pour les opérations du FilePlayer, il est conseillé de ne commencer l'étape 1 qu'après la version 1.0.
 
 ## Les décisions
 
@@ -532,7 +572,8 @@ exception : c'est un essai isolé, qui ne touche à aucun plugin.
 3. **Le direct** : est-ce un outil de studio d'abord, comme le dessin le suggère, ou faut-il pouvoir le jouer en concert avec un
    retard de 21 à 43 ms ?
 4. **Les capacités** : quatre voies, 8 canaux analysés par voie, jusqu'à 128 canaux de sortie, des images de 1 024 sur 256 : est-ce
-   le bon ordre de grandeur ? L'étape 0 dira ce qui est possible.
+   le bon ordre de grandeur ? L'étape 0 montre que c'est possible sur un M1 Max, sans les
+   traitements.
 5. **La chaîne** : des traitements en série dans chaque voie (proposé), ou un patch libre, avec des câbles spectraux, comme dans
    Interstys ?
 
