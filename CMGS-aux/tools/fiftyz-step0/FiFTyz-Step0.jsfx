@@ -1,0 +1,512 @@
+desc:FiFTyz, step 0 : the cost of the spectral processing (test, not a CMGS plugin)
+noindex: true
+options:maxmem=16777216
+options:no_meter
+options:gmem=FiFTyz_Step0
+
+/*
+    FiFTyz-Step0.jsfx  (2026-12-20)
+
+    The step 0 of the design of FiFTyz (CMGS-Internals, "FiFTyz, le plugin spectral (projet)") : an isolated effect, that
+    uses nothing of CMGS. It analyses 1 ... 64 channels, makes 1 ... 128 channels from their spectra, and adds up to
+    4096 partials ; it measures its cost (in % of one core) and checks that the sound is right.
+
+    A chain, 4 frames per window, Hann windows at the analysis and at the synthesis (their product : a constant sum, 1.5) :
+        Direct    the spectrum as it is, one gain per bin (filters, contrasts)
+        Vocoder   amplitude and exact frequency of each bin, the phase made again (stretch, freeze, transposition)
+        Random    amplitude, a random phase (blur, uncorrelated channels)
+        MDCT      the mdct / imdct of JSFX (its own windows, 2 frames per window, real coefficients, window <= 4096)
+    The loops on the bins (slider "Loops") :
+        EEL2      written in EEL2 : atan2 at the analysis, cos and sin for each bin of each output
+        Native    convolve_c, the native product of two arrays of complex numbers : the phases are unit vectors, their
+                  advance in a hop is a rotation (a unit vector too) ; a gain or a band is a complex array (g, 0). The
+                  spectra stay in the permuted order of the FFT (no fft_permute)
+    The partials : as SPEAR, 9 bins per partial written into a spectrum (a window of 1024, a frame each 256 samples), the
+    window of Blackman-Harris (its main lobe is exactly 9 bins, the rest under -92 dB).
+
+    The frames of the channels (slider "Frames") :
+        Together    all at the same sample : the highest peaks
+        By input    each input at its own time, its outputs with it : no more delay, peaks if few inputs feed many outputs
+        Spread      each input and each output at its own time : the lowest peaks, 1/4 of window of delay more
+
+    The series (the slider "Series", or a click on the button) : the configurations of fz_row, one after the other, the
+    output muted, the results in the window and in gmem (read by fz_step0.lua).
+*/
+
+slider1:fz_sN=2<0,4,1{1024,2048,4096,8192,16384}>Window
+slider2:fz_sIn=8<1,64,1>Inputs
+slider3:fz_sOut=8<1,128,1>Outputs
+slider4:fz_sMode=0<0,4,1{Direct,Vocoder,Random,Off,MDCT}>Chain
+slider5:fz_sSpat=0<0,1,1{Copy,Bands}>Outputs take
+slider6:fz_sStag=2<0,2,1{Together,By input,Spread}>Frames
+slider7:fz_sPart=0<0,4096,1>Partials
+slider8:fz_sSrc=0<0,2,1{Track,Noise,Sine 1000 Hz}>Source
+slider9:fz_sVol=-12<-120,0,0.1>Output (dB)
+slider10:fz_sPdc=1<0,1,1{Direct,Compensated}>Delay
+slider11:fz_sSer=0<0,1,1{-,Run}>Series
+slider12:fz_sNat=1<0,1,1{EEL2,Native}>Loops
+slider13:fz_sWarm=0<0,1,1{As it is,Full speed}>Core
+
+@init
+ext_noinit = 1;
+gfx_clear = 0x202020;
+
+// ---- memory. The FFT must not cross a boundary of 65536 words
+FZ_WB = 0;              // the work area of the chain (16384)
+FZ_PW = 65536;          // the spectra of the partials, one per output (128 x 1024)
+FZ_WIN = 3*65536;       // the window of the analysis (16384)
+FZ_WSY = FZ_WIN+16384;  // the window of the synthesis, scaled (16384)
+FZ_GAIN = FZ_WSY+16384; // one gain per bin (the direct chain, 8192)
+FZ_RES = FZ_GAIN+8192;  // the results of the series (64 x 16)
+FZ_CFG = FZ_RES+1024;   // the configurations of the series (64 x 8)
+FZ_MOT = 4*65536;       // the spectrum of the Blackman-Harris window (9 bins and a margin, FZ_MOV points per bin)
+FZ_MOV = 4096;
+FZ_RND = 5*65536;       // 65536 random unit vectors (cos, sin)
+FZ_NOI = 7*65536;       // 65536 values of noise
+FZ_PAR = 8*65536;       // the partials : 8 words each
+FZ_SPC = 9*65536;       // the spectra of the inputs : 4 x 16384 words each (64)
+FZ_SPZ = 65536;
+FZ_PHA = FZ_SPC+64*FZ_SPZ;  // the phases of the outputs, 16384 words each (128)
+FZ_INB = FZ_PHA+128*16384;   // the input rings, FZ_RMX words each (64)
+FZ_OUB = FZ_INB+64*(32768+136); // the output rings, FZ_RMX words each (128)
+FZ_BND = 202*65536;         // (after the rings) the bands of the outputs, complex, permuted, 16384 words each (128)
+FZ_RMX = 32768 + 136;       // from a ring to the next : not a power of 2 (the same lines of the cache for all the channels)
+FZ_TAU = 2*$pi;
+
+// ---- the tables
+fz_i = 0; loop(65536,
+    fz_a = rand(1)*FZ_TAU;
+    FZ_RND[2*fz_i] = cos(fz_a); FZ_RND[2*fz_i+1] = sin(fz_a);
+    FZ_NOI[fz_i] = (rand(2)-1)*0.25;
+    fz_i += 1;
+);
+function fz_sinc(x) ( abs(x) < 0.0000001 ? 1 : sin($pi*x)/($pi*x); );
+// The transform of the window, centered, for N = 1 : x in bins
+function fz_bh(x)
+(
+    0.35875*fz_sinc(x) + 0.48829/2*(fz_sinc(x-1)+fz_sinc(x+1)) + 0.14128/2*(fz_sinc(x-2)+fz_sinc(x+2))
+        + 0.01168/2*(fz_sinc(x-3)+fz_sinc(x+3));
+);
+fz_i = 0; loop(11*FZ_MOV, FZ_MOT[fz_i] = fz_bh(fz_i/FZ_MOV - 5.5); fz_i += 1; );
+
+// The scale of fft_real : fz_kb : forward then inverse gives the sound x fz_kb ; fz_kf : a cosine of amplitude 1 gives n/2 x
+// fz_kf in its bin ; fz_ksg : the sign of the phases (1 : a phase that grows with the time grows in the spectrum)
+function fz_calib(n)
+local(i, b)
+(
+    b = FZ_WB; memset(b, 0, n); b[3] = 1;
+    fft_real(b, n); ifft_real(b, n); fz_kb = b[3];
+    i = 0; loop(n, b[i] = cos(FZ_TAU*4*i/n); i += 1; );
+    fft_real(b, n); fft_permute(b, n/2); fz_kf = b[8]/(n/2);
+    i = 0; loop(n, b[i] = sin(FZ_TAU*4*i/n); i += 1; );
+    fft_real(b, n); fft_permute(b, n/2); fz_ksg = b[9] < 0 ? 1 : -1; // sin = cos(- pi/2)
+);
+
+// ---- the loops on the samples
+function fz_mul(d, s, w, n) ( loop(n, d[0] = s[0]*w[0]; d += 1; s += 1; w += 1; ); );
+function fz_ola(d, s, w, n) ( loop(n, d[0] += s[0]*w[0]; d += 1; s += 1; w += 1; ); );
+function fz_olk(d, s, k, n) ( loop(n, d[0] += s[0]*k; d += 1; s += 1; ); );
+
+// ---- the analysis of the input c, at the sample ta (its last sample)
+// The spectrum sp, EEL2 : direct : re, im ; else amplitudes, advances, last phases (8192 words each) ; DC, Nyquist : sp[0],
+// sp[8192]. Native : direct : re, im ; else amplitudes (a, 0), rotations, last unit vectors (16384 words each) ; DC, Nyquist :
+// sp[49152], sp[49153]
+function fz_analysis(c, ta)
+local(r, p, n1, sp, k, w, la, re, im, ph, d, am, fr, ex, t0, t1, t2, t3)
+(
+    t0 = time_precise();
+    sp = FZ_SPC + c*FZ_SPZ;
+    r = FZ_INB + c*FZ_RMX; p = (ta - fz_N + 1) & fz_msk; n1 = min(fz_N, fz_RS - p);
+    fz_mode === 4 ? (
+        memcpy(FZ_WB, r + p, n1); n1 < fz_N ? memcpy(FZ_WB + n1, r, fz_N - n1);
+        t1 = time_precise();
+        mdct(FZ_WB, fz_N);
+    ) : (
+        fz_mul(FZ_WB, r + p, FZ_WIN, n1);
+        n1 < fz_N ? fz_mul(FZ_WB + n1, r, FZ_WIN + n1, fz_N - n1);
+        t1 = time_precise();
+        fft_real(FZ_WB, fz_N); !fz_nat ? fft_permute(FZ_WB, fz_nb);
+    );
+    t2 = time_precise();
+    (fz_mode === 0 || fz_mode === 4) ? memcpy(sp, FZ_WB, fz_N) :
+    fz_nat ? (
+        sp[49152] = FZ_WB[0]; sp[49153] = FZ_WB[1];
+        w = FZ_WB + 2; am = sp + 2; fr = sp + 16386; la = sp + 32770;
+        fz_mode === 1 ? (
+            loop(fz_nb - 1,
+                re = w[0]; im = w[1];
+                am[0] = d = sqrt(re*re + im*im); // (am[1] : 0)
+                d > 0 ? ( d = 1/d; re *= d; im *= d; ) : re = 1;
+                p = la[0]; r = la[1];
+                fr[0] = re*p + im*r; fr[1] = im*p - re*r; // the rotation from the last frame
+                la[0] = re; la[1] = im;
+                w += 2; am += 2; fr += 2; la += 2;
+            );
+        ) : (
+            loop(fz_nb - 1, am[0] = sqrt(sqr(w[0]) + sqr(w[1])); w += 2; am += 2; );
+        );
+    ) :
+    fz_mode === 1 ? (
+        w = FZ_WB + 2; am = sp + 1; fr = sp + 8193; la = sp + 16385; k = 1; ex = FZ_TAU/4; // the advance of a bin in a hop
+        sp[0] = FZ_WB[0]; sp[8192] = FZ_WB[1];
+        loop(fz_nb - 1,
+            re = w[0]; im = w[1]*fz_ksg;
+            am[0] = sqrt(re*re + im*im);
+            ph = atan2(im, re);
+            d = ph - la[0] - k*ex;
+            fr[0] = k*ex + d - FZ_TAU*floor(d/FZ_TAU + 0.5);
+            la[0] = ph;
+            w += 2; am += 1; fr += 1; la += 1; k += 1;
+        );
+    ) : (
+        w = FZ_WB + 2; am = sp + 1; sp[0] = FZ_WB[0]; sp[8192] = FZ_WB[1];
+        loop(fz_nb - 1, am[0] = sqrt(sqr(w[0]) + sqr(w[1])); w += 2; am += 1; );
+    );
+    t3 = time_precise();
+    fz_tWin += t1 - t0; fz_tFft += t2 - t1; fz_tBin += t3 - t2;
+);
+
+// ---- the synthesis of the output o, from the spectrum of the input c analysed at the sample ta
+function fz_synthesis(o, c, ta)
+local(r, p, n1, sp, w, g, am, fr, la, ph, lo, n, a, x, t0, t1, t2, t3)
+(
+    t0 = time_precise();
+    sp = FZ_SPC + c*FZ_SPZ;
+    fz_mode === 4 ? (
+        memcpy(FZ_WB, sp, fz_nb); w = FZ_WB; g = FZ_GAIN; loop(fz_nb, w[0] *= g[0]; w += 1; g += 1; );
+    ) :
+    fz_nat ? ( // everything by convolve_c
+        memcpy(FZ_WB, sp, fz_N);
+        fz_mode === 0 ? (
+            x = FZ_WB[0]; a = FZ_WB[1];
+            convolve_c(FZ_WB, fz_spat ? FZ_BND + o*16384 : FZ_BND + 128*16384, fz_nb);
+        ) : (
+            x = sp[49152]; a = sp[49153];
+            fz_mode === 1 ? (
+                ph = FZ_PHA + o*16384;
+                fz_first[o] ? ( fz_first[o] = 0; memcpy(ph, sp + 32768, fz_N); ) : convolve_c(ph, sp + 16384, fz_nb);
+            ) : ph = FZ_RND + 65536*floor(rand(2)) + 2*floor(rand((65536 - fz_N)/2)); // (in one half : the boundary)
+            convolve_c(FZ_WB, ph, fz_nb);
+            fz_spat ? convolve_c(FZ_WB, FZ_BND + o*16384, fz_nb);
+        );
+        (fz_spat && o > 0) ? (x = a = 0);
+        FZ_WB[0] = x; FZ_WB[1] = a; // DC and Nyquist : two real numbers
+    ) : (
+        lo = 1; n = fz_nb - 1;
+        fz_spat ? ( // the part o of the spectrum
+            lo = max(1, floor(o*fz_nb/fz_nout)); n = floor((o+1)*fz_nb/fz_nout) - lo;
+            memset(FZ_WB, 0, fz_N);
+        );
+        (!fz_spat || o === 0) ? ( FZ_WB[0] = sp[0]; FZ_WB[1] = fz_mode === 0 ? sp[1] : sp[8192]; );
+        w = FZ_WB + 2*lo;
+        fz_mode === 0 ? (
+            sp += 2*lo; g = FZ_GAIN + lo;
+            loop(n, a = g[0]; w[0] = sp[0]*a; w[1] = sp[1]*a; w += 2; sp += 2; g += 1; );
+        ) : fz_mode === 1 ? (
+            am = sp + lo; fr = am + 8192; la = fr + 8192; ph = FZ_PHA + o*16384 + lo;
+            fz_first[o] ? ( fz_first[o] = 0; loop(n, ph[0] = la[0] - fr[0]; ph += 1; la += 1; fr += 1; );
+                ph -= n; fr -= n; );
+            loop(n,
+                x = (ph[0] += fr[0]); a = am[0];
+                w[0] = a*cos(x); w[1] = a*sin(x)*fz_ksg;
+                w += 2; am += 1; fr += 1; ph += 1;
+            );
+        ) : (
+            am = sp + lo; g = FZ_RND + 2*floor(rand(65536 - 8192));
+            loop(n, a = am[0]; w[0] = a*g[0]; w[1] = a*g[1]; w += 2; g += 2; am += 1; );
+        );
+    );
+    t1 = time_precise();
+    fz_mode === 4 ? imdct(FZ_WB, fz_N) : ( !fz_nat ? fft_ipermute(FZ_WB, fz_nb); ifft_real(FZ_WB, fz_N); );
+    t2 = time_precise();
+    r = FZ_OUB + o*FZ_RMX; p = (ta - fz_N + 1 + fz_lat) & fz_msk; n1 = min(fz_N, fz_RS - p);
+    fz_mode === 4 ? (
+        fz_olk(r + p, FZ_WB, 1, n1);
+        n1 < fz_N ? fz_olk(r, FZ_WB + n1, 1, fz_N - n1);
+    ) : (
+        fz_ola(r + p, FZ_WB, FZ_WSY, n1);
+        n1 < fz_N ? fz_ola(r, FZ_WB + n1, FZ_WSY + n1, fz_N - n1);
+    );
+    t3 = time_precise();
+    fz_tBin += t1 - t0; fz_tFft += t2 - t1; fz_tWin += t3 - t2;
+);
+
+// ---- the partials : a frame of 1024 centered 512 samples after the sample t. A partial : frequency (bins), amplitude, phase,
+// advance of the phase in a hop, channel, its two gains. (Between 5 bins and the Nyquist less 5 : no folding here)
+function fz_partials(t)
+local(q, o, k, b, s, a, re, im, m, w, v, v2, r, p, n1, h, t0)
+(
+    t0 = time_precise();
+    memset(FZ_PW, 0, 1024*fz_nout);
+    q = FZ_PAR;
+    loop(fz_np,
+        a = (q[2] += q[3]); a > $pi ? (q[2] = (a -= FZ_TAU));
+        b = q[0]; k = floor(b + 0.5) - 4;
+        s = (k & 1) ? -q[1] : q[1];             // the center of the window : (-1)^k
+        re = s*cos(a); im = s*sin(a)*fz_ksg;
+        m = FZ_MOT + floor((k - b + 5.5)*FZ_MOV + 0.5);
+        w = FZ_PW + 1024*q[4] + 2*k; v2 = FZ_PW + 1024*q[5] + 2*k - w;
+        h = q[6]; a = q[7];
+        loop(9,
+            v = m[0]; s = v*im; v *= re;
+            w[0] += v*h; w[1] += s*h;
+            w[v2] += v*a; w[v2+1] += s*a;
+            re = -re; im = -im; w += 2; m += FZ_MOV;
+        );
+        q += 8;
+    );
+    p = (t + 1) & fz_msk; n1 = min(1024, fz_RS - p);
+    o = 0; loop(fz_nout,
+        w = FZ_PW + 1024*o; r = FZ_OUB + o*FZ_RMX;
+        fft_ipermute(w, 512); ifft_real(w, 1024);
+        fz_olk(r + p, w, fz_kp, n1);
+        n1 < 1024 ? fz_olk(r, w + n1, fz_kp, 1024 - n1);
+        o += 1;
+    );
+    fz_tPar += time_precise() - t0;
+);
+
+// ---- a configuration
+function fz_meters_zero()
+(
+    fz_tWin = fz_tFft = fz_tBin = fz_tPar = fz_tAll = fz_peak = fz_over = fz_aud = 0;
+    ck_n = ck_e = ck_x = ck_c = ck_s = ck_w = 0;
+);
+
+function fz_setup(wn, ni, no, mo, spt, stg, np, nat)
+local(i, q, f, th, k)
+(
+    fz_nat = nat;
+    fz_N = 1024 << (mo === 4 ? min(wn, 2) : wn); fz_nb = fz_N/2; fz_H = mo === 4 ? fz_N/2 : fz_N/4; fz_RS = 2*fz_N; fz_msk = fz_RS - 1;
+    fz_nin = ni; fz_nout = no; fz_mode = mo; fz_spat = spt; fz_stag = stg; fz_np = np;
+    fz_lat = fz_N + (stg === 2 ? fz_H : 0);
+    fz_slot = stg === 1 ? floor(fz_H/ni) : floor(fz_H/(ni + no));
+    fz_calib(1024); fz_kp = 0.5*1024*fz_kf/fz_kb/(4*0.35875); // the partials : 4 windows of mean 0.35875 overlap
+    fz_calib(fz_N);
+    i = 0; loop(fz_N,
+        FZ_WIN[i] = 0.5 - 0.5*cos(FZ_TAU*i/fz_N);
+        FZ_WSY[i] = FZ_WIN[i]/(1.5*fz_kb);
+        i += 1;
+    );
+    i = 0; loop(8192, FZ_GAIN[i] = 1; i += 1; );
+    memset(FZ_BND, 0, 129*16384); // one band per output, the last one : all the bins
+    i = 1; loop(fz_nb - 1,
+        k = min(no - 1, floor(i*no/fz_nb));
+        FZ_BND[k*16384 + 2*i] = 1; FZ_BND[128*16384 + 2*i] = 1;
+        i += 1;
+    );
+    i = 0; loop(129, fft_ipermute(FZ_BND + i*16384, fz_nb); i += 1; );
+    q = FZ_PAR; i = 0;
+    loop(np,
+        f = i === 0 ? 1000 : 250*exp(rand(1)*log(48)); // 250 ... 12000 Hz, the first one : 1000 Hz (the check)
+        q[0] = f*1024/srate; q[1] = 0.25/sqrt(np); q[2] = 0;
+        q[3] = FZ_TAU*f*256/srate; q[3] -= FZ_TAU*floor(q[3]/FZ_TAU);
+        q[4] = i % no; q[5] = (i + 1) % no;
+        th = np === 1 ? 0 : rand(1)*$pi/2; q[6] = cos(th); q[7] = sin(th);
+        q += 8; i += 1;
+    );
+    memset(FZ_SPC, 0, 64*FZ_SPZ); memset(FZ_INB, 0, 64*FZ_RMX); memset(FZ_OUB, 0, 128*FZ_RMX);
+    i = 0; loop(128, fz_first[i] = 1; i += 1; );
+    fz_st = 0;
+    fz_settle = 0.6*srate; // before the measure (more than the longest delay)
+    fz_meters_zero();
+);
+fz_first = FZ_CFG + 512; // the first frame of each output (128) : the phase of the analysis is taken
+
+// ---- the series
+function fz_row(wn, ni, no, mo, spt, stg, np, nat)
+local(q)
+(
+    q = FZ_CFG + 8*fz_rows; q[0] = wn; q[1] = ni; q[2] = no; q[3] = mo; q[4] = spt; q[5] = stg; q[6] = np; q[7] = nat; fz_rows += 1;
+);
+fz_rows = 0;
+// window (0 : 1024), inputs, outputs, chain, take, frames, partials, native
+fz_row(2,  1,   1, 1, 0, 2, 0, 0);   // one channel, the checks with a sine
+fz_row(2,  1,   1, 1, 0, 2, 0, 1);
+fz_row(2,  8,  32, 0, 0, 2, 0, 0);   // the chains, EEL2 and native
+fz_row(2,  8,  32, 0, 0, 2, 0, 1);
+fz_row(2,  8,  64, 0, 0, 2, 0, 0);
+fz_row(2,  8,  64, 0, 0, 2, 0, 1);
+fz_row(2,  8,  32, 4, 0, 2, 0, 0);
+fz_row(2,  8,  64, 4, 0, 2, 0, 0);
+fz_row(2,  8,  32, 1, 0, 2, 0, 0);
+fz_row(2,  8,  32, 1, 0, 2, 0, 1);
+fz_row(2,  8,  64, 1, 0, 2, 0, 0);
+fz_row(2,  8,  64, 1, 0, 2, 0, 1);
+fz_row(2,  8, 128, 1, 0, 2, 0, 1);
+fz_row(2,  8,  64, 2, 0, 2, 0, 0);
+fz_row(2,  8,  64, 2, 0, 2, 0, 1);
+fz_row(2,  8, 128, 2, 0, 2, 0, 1);
+fz_row(2,  8,  64, 1, 1, 2, 0, 0);   // each output takes its band
+fz_row(2,  8,  64, 1, 1, 2, 0, 1);
+fz_row(0,  8,  32, 1, 0, 2, 0, 1);   // the windows
+fz_row(4,  8,  32, 1, 0, 2, 0, 1);
+fz_row(2,  8,  32, 1, 0, 0, 0, 1);   // the frames together, by input
+fz_row(2,  8,  32, 1, 0, 1, 0, 1);
+fz_row(2,  1,   2, 3, 0, 2, 1, 1);   // the partials
+fz_row(2,  1,   8, 3, 0, 2, 500, 1);
+fz_row(2,  1,   8, 3, 0, 2, 2000, 1);
+fz_row(2,  1,  64, 3, 0, 2, 500, 1);
+fz_row(2,  1,  64, 3, 0, 2, 2000, 1);
+fz_row(2, 32,  64, 1, 1, 2, 1000, 1); // 4 ways of 8 channels, 64 outputs, 1000 partials
+fz_row(2, 32, 128, 1, 1, 2, 2000, 1);
+fz_ser = -1; // the current row, -1 : none
+
+// The results of the last second (or of the series) : % of a core
+function fz_results(q)
+local(t)
+(
+    t = max(0.000001, fz_aud)/100;
+    q[0] = fz_tAll/t; q[1] = fz_peak*100; q[2] = fz_tFft/t; q[3] = fz_tBin/t; q[4] = fz_tWin/t; q[5] = fz_tPar/t;
+    q[6] = q[0] - q[2] - q[3] - q[4] - q[5]; q[7] = fz_over;
+    // the checks, on the output 1 : the error of the chain "Direct" ; the sine of 1000 Hz : its level, the rest
+    q[8] = ck_x > 0 ? 10*log10(max(ck_e/ck_x, 10^-20)) : 0;
+    t = ck_n > 0 ? 2/ck_n*sqrt(sqr(ck_c) + sqr(ck_s)) : 0;
+    q[9] = 20*log10(max(t, 10^-6));
+    q[10] = ck_w > 0 ? 10*log10(max(1 - 2*(sqr(ck_c) + sqr(ck_s))/(ck_n*ck_w), 10^-20)) : 0;
+);
+
+function fz_from_sliders() ( fz_setup(fz_sN, fz_sIn, fz_sOut, fz_sMode, fz_sSpat, fz_sStag, fz_sPart, fz_sNat); );
+function fz_next_row()
+local(q)
+(
+    q = FZ_CFG + 8*fz_ser;
+    fz_setup(q[0], q[1], q[2], q[3], q[4], q[5], q[6], q[7]);
+    // the source : noise, but the sine for the checks of the vocoder (one channel)
+    fz_src = (q[3] === 1 && q[2] === 1) ? 2 : 1;
+);
+fz_dirty = 1;
+
+@slider
+fz_dirty = 1;
+
+@block
+// the end of a measure (1 second ; 1.2 in a series)
+fz_aud >= (fz_ser >= 0 ? 1.2 : 1) ? (
+    fz_results(fz_ser >= 0 ? FZ_RES + 16*fz_ser : FZ_RES + 16*63);
+    fz_shown = 1;
+    fz_meters_zero();
+    fz_ser >= 0 ? (
+        (fz_ser += 1) < fz_rows ? fz_next_row() : (
+            fz_ser = -1; fz_sSer = 0; fz_done = 1; fz_dirty = 1; sliderchange(fz_sSer);
+            b_i = 0; loop(16*64, gmem[16 + b_i] = FZ_RES[b_i]; gmem[1040 + b_i] = FZ_CFG[b_i]; b_i += 1; );
+            gmem[1] = fz_rows; gmem[2] = srate; gmem[3] = samplesblock; gmem[0] = 2; // the end
+        );
+    );
+);
+fz_dirty ? (
+    fz_dirty = 0;
+    fz_sSer && fz_ser < 0 ? ( fz_ser = 0; fz_done = 0; gmem[0] = 1; fz_next_row(); ) :
+    !fz_sSer ? ( fz_ser = -1; fz_src = fz_sSrc; fz_from_sliders(); );
+    pdc_delay = (fz_ser < 0 && fz_sPdc) ? fz_lat : 0; pdc_bot_ch = 0; pdc_top_ch = max(fz_nin, fz_nout);
+);
+fz_warm = fz_ser >= 0 || fz_sWarm;
+fz_vol = fz_ser >= 0 ? 0 : 10^(fz_sVol/20);
+gmem[4] = fz_ser;
+s_n = 0;
+
+@sample
+s_n === 0 ? s_ts = time_precise();
+
+// the inputs
+s_p = fz_st & fz_msk; s_r = FZ_INB + s_p; s_c = 0;
+fz_mode != 3 ? (
+    fz_src === 0 ? ( loop(fz_nin, s_r[0] = s_c < num_ch ? spl(s_c) : 0; s_r += FZ_RMX; s_c += 1; ); ) :
+    fz_src === 1 ? ( loop(fz_nin, s_r[0] = FZ_NOI[(fz_st + s_c*977) & 65535]; s_r += FZ_RMX; s_c += 1; ); ) :
+        ( s_v = 0.25*cos(FZ_TAU*1000*(fz_st % srate)/srate); loop(fz_nin, s_r[0] = s_v; s_r += FZ_RMX; ); );
+
+    // the frames
+    s_h = fz_st & (fz_H - 1);
+    fz_stag === 0 ? (
+        s_h === 0 ? (
+            s_c = 0; loop(fz_nin, fz_analysis(s_c, fz_st); s_c += 1; );
+            s_c = 0; loop(fz_nout, fz_synthesis(s_c, s_c % fz_nin, fz_st); s_c += 1; );
+        );
+    ) : (
+        s_q = s_h/fz_slot;
+        s_q === floor(s_q) ? (
+            s_q < fz_nin ? (
+                fz_analysis(s_q, fz_st); FZ_SPC[s_q*FZ_SPZ + FZ_SPZ - 1] = fz_st; // (the date of the frame)
+                fz_stag === 1 ? ( s_c = s_q; while(s_c < fz_nout) ( fz_synthesis(s_c, s_q, fz_st); s_c += fz_nin; ); );
+            ) : fz_stag === 2 && s_q < fz_nin + fz_nout ? (
+                s_c = s_q - fz_nin; s_i = s_c % fz_nin;
+                fz_synthesis(s_c, s_i, FZ_SPC[s_i*FZ_SPZ + FZ_SPZ - 1]);
+            );
+        );
+    );
+);
+fz_np > 0 && (fz_st & 255) === 0 ? fz_partials(fz_st);
+
+// the outputs
+s_r = FZ_OUB + s_p; s_o = s_r[0]; s_c = 0;
+loop(fz_nout, s_c < num_ch ? spl(s_c) = s_r[0]*fz_vol; s_r[0] = 0; s_r += FZ_RMX; s_c += 1; );
+
+// the checks, on the output 1 (1 second : whole periods of the sine)
+fz_settle > 0 ? fz_settle -= 1 : ck_n < srate ? (
+    s_v = (FZ_INB + ((fz_st - fz_lat) & fz_msk))[0];
+    ck_e += sqr(s_o - s_v); ck_x += s_v*s_v; ck_w += s_o*s_o;
+    s_a = FZ_TAU*1000*(fz_st % srate)/srate;
+    ck_c += s_o*cos(s_a); ck_s += s_o*sin(s_a); ck_n += 1;
+);
+fz_st += 1;
+
+// the time of the block
+s_n += 1;
+s_n === samplesblock ? (
+    fz_settle <= 0 ? (
+        s_t0 = time_precise() - s_ts; fz_tAll += s_t0; fz_aud += samplesblock/srate;
+        s_t0 *= srate/samplesblock; fz_peak = max(fz_peak, s_t0); s_t0 > 1 ? fz_over += 1;
+    ) : fz_meters_zero();
+    // a core with little to do is slowed down by macOS, and everything seems to cost more : kept busy 70 % of the block
+    fz_warm ? ( s_t0 = s_ts + 0.7*samplesblock/srate; while(time_precise() < s_t0) ( 0; ); );
+);
+
+@gfx 1010 640
+function g_at(x, s) ( gfx_x = x; gfx_drawstr(s); );
+function g_num(x, v, f) ( gfx_x = x; gfx_printf(f, v); );
+function g_line(q, c, y)
+(
+    gfx_y = y;
+    g_num(10, 1024 << c[0], "%d"); g_num(70, c[1], "%d"); g_num(110, c[2], "%d");
+    g_at(155, c[3] === 0 ? "Direct" : c[3] === 1 ? "Vocoder" : c[3] === 2 ? "Random" : c[3] === 4 ? "MDCT" : "-");
+    c[3] < 3 && c[7] ? g_at(205, "N");
+    g_at(225, c[3] === 3 ? "-" : c[4] ? "Bands" : "Copy");
+    g_at(280, c[3] === 3 ? "-" : c[5] === 0 ? "Together" : c[5] === 1 ? "By input" : "Spread");
+    g_num(365, c[6], "%d");
+    q ? (
+        q[1] > 100 ? gfx_set(1, 0.4, 0.3) : q[1] > 60 ? gfx_set(1, 0.8, 0.3) : gfx_set(0.5, 1, 0.6);
+        g_num(425, q[0], "%5.1f %%"); g_num(500, q[1], "%5.1f %%"); gfx_set(0.75, 0.75, 0.75);
+        g_num(580, q[2], "%5.1f"); g_num(640, q[3], "%5.1f"); g_num(700, q[4], "%5.1f"); g_num(760, q[5], "%5.1f");
+        g_num(820, q[6], "%5.1f");
+        (c[3] === 0 || c[3] === 4) && !c[4] && c[6] === 0 ? g_num(880, q[8], "error %.0f dB") :
+        (c[6] === 1 && c[3] === 3) || (c[2] === 1 && c[3] === 1) ?
+            ( gfx_x = 880; gfx_printf("%.2f dB, rest %.0f", q[9], q[10]); );
+    );
+);
+gfx_setfont(1, "Arial", 14); gfx_set(0.9, 0.9, 0.9);
+gfx_y = 8; gfx_x = 10;
+gfx_printf("FiFTyz, step 0    %d Hz, blocks of %d, track of %d channels", srate, samplesblock, num_ch);
+// the button
+gfx_set(0.25, 0.4, 0.6); gfx_rect(760, 5, 240, 24); gfx_set(1, 1, 1); gfx_x = 775; gfx_y = 9;
+fz_ser >= 0 ? gfx_printf("Series : %d / %d (click : stop)", fz_ser + 1, fz_rows) : gfx_drawstr("Run the series (output muted)");
+g_dn = mouse_cap & 1;
+g_dn && !g_was && mouse_x > 760 && mouse_y < 30 ? ( fz_sSer = fz_ser < 0; fz_dirty = 1; sliderchange(fz_sSer); );
+g_was = g_dn;
+gfx_set(0.6, 0.75, 1); gfx_y = 40;
+g_at(10, "Window"); g_at(70, "In"); g_at(110, "Out"); g_at(155, "Chain"); g_at(225, "Take"); g_at(280, "Frames");
+g_at(365, "Partials"); g_at(425, "Core"); g_at(500, "Peak"); g_at(580, "FFT"); g_at(640, "Bins"); g_at(700, "Windows");
+g_at(760, "Partials"); g_at(820, "Samples"); g_at(880, "Check");
+gfx_set(0.75, 0.75, 0.75);
+g_c = FZ_CFG + 8*62;
+g_c[0] = fz_sN; g_c[1] = fz_sIn; g_c[2] = fz_sOut; g_c[3] = fz_sMode; g_c[4] = fz_sSpat; g_c[5] = fz_sStag; g_c[6] = fz_sPart; g_c[7] = fz_sNat;
+fz_ser < 0 ? g_line(fz_shown ? FZ_RES + 16*63 : 0, g_c, 60);
+gfx_set(0.4, 0.4, 0.4); gfx_line(10, 80, 1000, 80); gfx_set(0.75, 0.75, 0.75);
+g_i = 0; loop(fz_rows,
+    g_line(fz_done || g_i < fz_ser ? FZ_RES + 16*g_i : 0, FZ_CFG + 8*g_i, 84 + 17*g_i);
+    gfx_set(0.75, 0.75, 0.75);
+    g_i += 1;
+);
+gfx_y = 595; gfx_x = 10; gfx_set(0.6, 0.6, 0.6);
+gfx_drawstr("Core : the mean, % of one core. Peak : the longest audio block, % of its duration (over 100 : the sound breaks).");
+gfx_y = 615; gfx_x = 10;
+gfx_drawstr("N : native loops (convolve_c). Then the parts : the Fourier transforms, the loops on the bins, the windows, the partials, the samples in and out.");
