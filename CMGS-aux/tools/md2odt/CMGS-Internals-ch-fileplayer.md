@@ -6,7 +6,8 @@ lang: fr-FR
 # Les nouvelles opérations du FilePlayer (projet)
 
 *Conception du 19 décembre 2026, à la demande de l'auteur, après la relecture de toute la logique des FilePlayers.
-Quatorze opérations sont décrites, des plus simples aux plus expérimentales. Rien n'est encore réalisé ; il est
+Quatorze opérations sont décrites, des plus simples aux plus expérimentales ; l'une d'elles, le traitement spectral (13),
+ira dans un nouveau plugin, FiFTyz. Rien n'est encore réalisé ; il est
 conseillé de ne commencer qu'après la version 1.0.*
 
 ## L'existant, et ce qui est libre
@@ -88,7 +89,7 @@ numéro de trajet, qui n'a pas de valeur intermédiaire : il prendra celui du pr
 | 2 | début et fin de la portion jouée |
 | 1 | facteur d'étirement et recouvrement, dans un seul mot |
 | 2 | niveaux des départs FX1 et FX2 |
-| 2 | loi de rythme, ou opération des wavesets, ou traitement spectral, et ses valeurs (un son n'utilise qu'un des trois) |
+| 2 | loi de rythme, ou opération des wavesets, et ses valeurs (un son n'utilise que l'une ou l'autre) |
 | 1 | réglages des grains : descripteur du choix, fin du balayage, division du tempo, lecteur suivi |
 | 1 | second clip et mode de croisement |
 | 1 | numéros des trois courbes |
@@ -352,23 +353,29 @@ est joué seul et le journal le dit.
 
 **Dépend de** l'analyse (10) pour « Épouser » et « Répondre ».
 
-### Le gel et le flou spectral
+### Le gel et le flou spectral : le plugin FiFTyz
 
-**Ce qu'on entend.** Un instant du clip tenu indéfiniment, sans la répétition que l'on entend avec des grains ; ou le clip
-entier devenu flou, comme vu à travers un verre dépoli.
+*Décision de l'auteur, le 19 décembre 2026 : les traitements spectraux ne seront pas dans le FilePlayer. Ils feront l'objet
+d'un nouveau plugin, FiFTyz, dont la conception reste à faire.*
 
-**Réglages.** Facette `Spect` : gel, flou, ou seuil (ne garder que les composantes les plus fortes), et la valeur. La
-position suit `Dyn.Position` et le balayage (6) : on peut donc geler, avancer un peu, geler de nouveau.
+**Pourquoi.** C'était l'opération la plus coûteuse des quatorze, à multiplier par douze lecteurs. Un plugin séparé ne fait ce
+calcul qu'une fois, et peut traiter n'importe quel son : celui d'un lecteur, d'Interstys, d'Espaces ou d'une entrée.
 
-**Algorithme.** Une fenêtre de 4 096 ou 8 192 échantillons, recouverte quatre fois ; la transformée de Fourier de REAPER
-(`fft`), les amplitudes gardées, les phases tirées au hasard, puis la transformée inverse. Les tampons ne doivent pas
-traverser une limite de 65 536 mots : leur place sera alignée.
+**Dans le FilePlayer.** Rien à ajouter : un lecteur enverra son signal à FiFTyz par ses départs d'effets (3) ou par les
+connexions de REAPER. Le balayage à la vitesse 0 (6) donne déjà un gel, fait de grains.
 
-**Sur beaucoup de canaux.** Une seule analyse suffit pour produire plusieurs sorties : il suffit de phases différentes pour
-chacune. Huit canaux décorrélés à partir d'un clip mono donnent une nappe très large.
+**Ce qui était prévu**, et peut servir de point de départ à FiFTyz :
 
-**Coût.** Le plus élevé des quatorze. Les transformées des différents canaux seront décalées dans le temps pour éviter les
-pointes. Proposition : 8 sorties au plus par lecteur, et une mesure sérieuse avec douze lecteurs avant de décider.
+- le gel : un instant tenu indéfiniment, sans la répétition que l'on entend avec des grains ; on peut geler, avancer un peu,
+  geler de nouveau ;
+- le flou : le son entier comme vu à travers un verre dépoli ;
+- le seuil : ne garder que les composantes les plus fortes ;
+- l'algorithme : une fenêtre de 4 096 ou 8 192 échantillons, recouverte quatre fois ; la transformée de Fourier de REAPER
+  (`fft`), les amplitudes gardées, les phases tirées au hasard, puis la transformée inverse. Les tampons ne doivent pas
+  traverser une limite de 65 536 mots ;
+- beaucoup de canaux : une seule analyse suffit pour plusieurs sorties, avec des phases différentes pour chacune. Huit canaux
+  décorrélés à partir d'un son mono donnent une nappe très large. Les calculs des canaux sont décalés dans le temps, pour
+  éviter les pointes.
 
 ### Les courbes
 
@@ -395,17 +402,17 @@ acceptable si le manuel le dit.
 |-----------------------|--------------------------------|---------------------------|
 | 1. Étirement | — | — |
 | 2. Portion | — | 10 |
-| 3. Départs d'effets | — | — |
+| 3. Départs d'effets | — | 13 (FiFTyz) |
 | 4. Synchronisation | — | 9 |
 | 5. Modulation | — | — |
-| 6. Balayage | socle | 13 |
+| 6. Balayage | socle | — |
 | 7. Trajectoire | socle, bloc de grain de 32 mots | — |
 | 8. Variations | socle, bloc de grain de 32 mots | — |
 | 9. Rythmes | — | — |
 | 10. Contenu | 2 de préférence | 12 |
 | 11. Wavesets | — | — |
 | 12. Croisement | 10, bloc de grain de 32 mots | — |
-| 13. Spectral | 6 | — |
+| 13. Spectral | dans FiFTyz | — |
 | 14. Courbes | bibliothèque dans le Game Master | — |
 
 ## L'ordre proposé
@@ -421,7 +428,9 @@ acceptable si le manuel le dit.
 | 6 | l'étirement (1), la modulation (5) | moyen |
 | 7 | le contenu (10), puis le croisement (12) | grand |
 | 8 | les courbes (14) | moyen |
-| 9 | le spectral (13), suivre un autre lecteur (4, niveau 3) | grand |
+| 9 | suivre un autre lecteur (4, niveau 3) | moyen |
+
+Le spectral (13) n'est pas dans cette liste : FiFTyz aura sa propre conception.
 
 Chaque étape est utilisable seule, et finit par des essais automatiques, une écoute, et la section du manuel du Game
 Master.
@@ -447,6 +456,6 @@ permanence : ils servent aussi aux modules Displayer.
 4. **Le play log** : 80 000 entrées de 99 mots (proposé), ou 60 000 entrées plus grandes ?
 5. **Les courbes** : dans le Game Master seul (proposé), ou une bibliothèque commune à Espaces, Interstys et au Game
    Master ?
-6. **Le spectral** : dans le FilePlayer (proposé, à confirmer par les mesures), ou plutôt comme un effet d'Interstys, où
-   une seule instance servirait à tous les lecteurs ?
-7. **L'ordre des étapes** : convient-il, ou faut-il commencer par les wavesets ?
+6. **L'ordre des étapes** : convient-il, ou faut-il commencer par les wavesets ?
+
+Une question est déjà réglée : le spectral ira dans FiFTyz.
