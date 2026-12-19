@@ -16,7 +16,7 @@ choix marqués « proposé » attendent l'avis de l'auteur.*
 FiFTyz transforme le son en une suite de spectres, travaille sur ces spectres, puis refait du son. Il offre trois matières,
 que l'on peut écouter ensemble :
 
-1. **La bande.** Les spectres analysés sont gardés dans une mémoire, comme sur une bande magnétique, et des têtes de lecture
+1. **La bande.** Le son est gardé dans une mémoire, comme sur une bande magnétique, et des têtes de lecture spectrales
    la parcourent à la vitesse que l'on veut : gel, étirement, flou, retards.
 2. **L'image.** Une toile où l'on peint du son : la hauteur est la fréquence, l'horizontale le temps. Elle sert d'instrument,
    ou de filtre pour la bande. C'est la leçon de MetaSynth.
@@ -148,29 +148,28 @@ l'on croise.
 
 | Étape | Rôle |
 |--------------|------------------------------------------------------------------------|
-| Analyse | 1 à 8 canaux d'entrée par voie, changés en trames |
-| Bande | garde les dernières secondes de trames, ou un son fixé |
+| Bande | garde le son de 1 à 8 canaux d'entrée par voie |
 | Image | une toile peinte, jouée comme un instrument ou comme un filtre |
 | Traces | des partiels tirés de la bande, importés ou dessinés |
-| Têtes | 1 à 8 par voie : où, à quelle vitesse, dans quelle zone de fréquences |
+| Têtes | 1 à 8 par voie : elles analysent la bande où l'on veut, à la vitesse et dans la zone de fréquences voulues |
 | Traitements | jusqu'à 8 par voie, dans l'ordre que l'on veut |
 | Répartition | quelle partie du spectre va sur quel canal de sortie |
 | Synthèse | les trames redeviennent du son, 1 à 128 canaux |
 
 ```
-entrée -> analyse -> BANDE -> têtes --+
-                       |              | (filtre)
-                       +-> IMAGE -----+-> traitements
-                       +-> TRACES ----+       |
+entrée -> BANDE -> têtes (analyse) ---+
+            |                         | (filtre)
+            +-> IMAGE ----------------+-> traitements
+            +-> TRACES ---------------+       |
                                               |
       sortie <- synthèse <- répartition <-----+
 ```
 
 ### La trame
 
-Une trame contient, pour chaque **raie** du spectre, une amplitude et une fréquence exacte. La fréquence exacte est déduite
-de l'avance de la phase entre deux trames (le principe du vocodeur de phase). Garder la fréquence plutôt que la phase permet
-de lire la bande à n'importe quelle vitesse, et de déplacer une raie, sans se soucier du passé.
+Une trame est le spectre d'un court instant. C'est un nombre complexe par **raie**, qui contient à la fois l'amplitude et la
+phase. En comparant deux trames voisines, on connaît l'avance de la phase, donc la fréquence exacte (le principe du vocodeur de
+phase). C'est ce qui permet de lire la bande à n'importe quelle vitesse.
 
 La phase est refaite à la synthèse, de trois façons :
 
@@ -180,12 +179,10 @@ La phase est refaite à la synthèse, de trois façons :
 | continue | net, un peu « vocodeur » | étirement, transposition, gel d'un son tenu |
 | au hasard | lisse, sans attaque | flou, nappes, canaux décorrélés |
 
-Le mode « d'origine » demande de garder aussi la phase : trois mots par raie au lieu de deux.
-
 **Des rotations, pas des angles.** Recalculer chaque phase demande un sinus et un cosinus par raie et par sortie. L'étape 0 a
 montré qu'il vaut mieux garder chaque phase sous la forme d'un nombre complexe de module 1, et son avance comme une rotation :
 avancer d'une trame est alors une multiplication complexe, que JSFX sait faire en code natif sur tout un spectre
-(`convolve_c`). La fréquence lue sur la bande est changée en rotation une seule fois par trame, et sert à toutes les sorties.
+(`convolve_c`). La rotation est calculée une seule fois par trame, et sert à toutes les sorties.
 Une phase au hasard, un filtre, une bande de fréquences sont des multiplications du même genre.
 
 ### Les tailles
@@ -209,12 +206,38 @@ studio) ou **Direct** (REAPER n'est pas prévenu, pour jouer en public).
 
 ### La mémoire
 
-Avec une fenêtre de 4 096, une trame compte 2 048 raies de deux mots, et une seconde compte 47 trames. Un canal prend donc
-environ 192 000 mots par seconde, soit 11,5 millions de mots (92 Mo) par minute. Cette quantité ne dépend pas de la taille de
-la fenêtre. Proposition : 30 s par voie, réglable selon le nombre de canaux, dans une mémoire de 128 millions de mots, comme
-Interstys.
+**La règle, posée par l'auteur** : le spectre complexe ne doit pas tenir plus de place que le son lui-même.
 
-La bande a trois états : **Enregistre** (elle défile), **Ajoute** (les nouvelles trames se mélangent aux anciennes), **Tient**
+C'est possible, car une transformée ne crée pas de données : N échantillons donnent N/2 nombres complexes, donc N mots, et l'on
+revient au son sans perte. Ce qui prend de la place, c'est le **recouvrement**. Pour lire un son à une autre vitesse, il faut une
+trame tous les quarts de fenêtre ; chaque échantillon est alors dans quatre trames, et les garder toutes prend quatre fois la
+place du son.
+
+| On garde (un canal à 48 kHz) | Mots par minute | Durée possible |
+|------------------------------------------------------|-------------------|-------------------|
+| le son | 2,9 millions | 46 min |
+| ses spectres complexes, sans recouvrement | 2,9 millions | 46 min |
+| ses spectres complexes, avec quatre recouvrements | 11,5 millions | 11 min |
+| amplitude, fréquence et phase, quatre recouvrements | 17,3 millions | 7 min |
+
+La durée possible est celle d'un seul canal qui occuperait toute la mémoire : 128 millions de mots au plus, la limite de REAPER 7
+pour un JSFX, soit 1 Go. La taille de la fenêtre ne change pas ces quantités.
+
+Les deux premières lignes contiennent exactement la même information. Mais des spectres sans recouvrement ne peuvent pas être lus
+directement à une autre vitesse : il faudrait d'abord revenir au son. **La bande garde donc le son**, qui est la forme la plus
+compacte de son spectre complexe, et chaque tête calcule les trames dont elle a besoin, là où elle se trouve. Mesuré le 20
+décembre 2026 : 0,48 % d'un cœur par tête et par canal lu, contre 0,20 % si les trames étaient gardées. On y gagne une position
+continue, et le droit de changer la taille de la fenêtre à tout moment.
+
+Ce qui en découle :
+
+- la bande garde 1 minute par voie par défaut, réglable ;
+- un petit **cache** de trames, de taille fixe (une dizaine de secondes), sert aux réglages qui lisent plusieurs instants à la fois
+  (`Tilt`, `Jitter`, `Spread`). Il ne grandit pas avec la durée du son ;
+- l'image et les traces ne modifient pas la bande : l'une est un filtre, les autres une copie ;
+- quand on veut fixer un travail sur le spectre, le résultat est réécrit comme du son, et prend la même place.
+
+La bande a trois états : **Enregistre** (elle défile), **Ajoute** (le nouveau son se mélange à l'ancien), **Tient**
 (elle ne change plus, et l'on joue avec son contenu).
 
 ### Les têtes
@@ -428,7 +451,7 @@ rue en accord.
 
 Le « Relais » demande de repérer les attaques : une hausse soudaine de l'énergie sur beaucoup de raies à la fois. Ce repérage
 sert aussi à prendre les instantanés, et à remettre les phases à leur valeur d'origine pour garder la netteté des
-percussions : la bande doit alors contenir la phase.
+percussions.
 
 ## Le spectre dans l'espace
 
@@ -530,7 +553,12 @@ Ce que l'on en retient :
 - **`mdct`**, l'autre transformée de JSFX, coûte moins encore (8 % pour 64 sorties). Elle convient aux filtres, mais n'a pas de
   phase : ni gel, ni étirement. Elle est limitée à 4 096 points.
 
-**Pas encore mesuré** : la bande et ses têtes, les traitements, l'image. Une transposition ou un accord demandent les angles, donc un
+**Un fichier long.** Cinq minutes de stéréo, à 24 bits, sont lues en 0,2 s (le fichier étant déjà dans le cache du disque) et
+analysées en entier en 0,9 s. Ni la lecture ni l'analyse ne sont donc un obstacle : la limite est la mémoire. Avec 23 minutes de
+stéréo, ou près de 6 minutes en 8 canaux, elle est pleine, sans rien laisser au reste ; un fichier plus long se jouerait
+morceau par morceau, comme dans le FilePlayer.
+
+**Pas encore mesuré** : les traitements, l'image, la recherche des partiels. Une transposition ou un accord demandent les angles, donc un
 sinus et un cosinus par raie, une fois par trame. Il faut garder de la marge, d'autant que tous les ordinateurs ne sont pas aussi
 rapides.
 
@@ -562,19 +590,18 @@ Comme pour les opérations du FilePlayer, il est conseillé de ne commencer l'é
 
 - les trois matières, la bande, l'image et les traces, réalisées par étapes ;
 - la couleur est un lieu : la teinte donne la direction, la saturation la concentration, la luminosité le niveau ;
-- l'image d'abord, puis les traces.
+- l'image d'abord, puis les traces ;
+- FiFTyz est un outil de studio d'abord : la fenêtre de 4 096 par défaut, un retard compensé par REAPER ;
+- il enregistre son entrée dans un premier temps ; le chargement d'un fichier viendra ensuite ;
+- le spectre gardé ne tient pas plus de place que le son : la bande garde le son, analysé à la demande.
 
 **À prendre :**
 
 1. **L'import de SPEAR** avant notre propre analyse (proposé) ?
-2. **Les sons** : FiFTyz doit-il charger lui-même un fichier audio dans sa bande, ou seulement enregistrer son entrée (proposé
-   pour commencer) ?
-3. **Le direct** : est-ce un outil de studio d'abord, comme le dessin le suggère, ou faut-il pouvoir le jouer en concert avec un
-   retard de 21 à 43 ms ?
-4. **Les capacités** : quatre voies, 8 canaux analysés par voie, jusqu'à 128 canaux de sortie, des images de 1 024 sur 256 : est-ce
+2. **Les capacités** : quatre voies, 8 canaux analysés par voie, jusqu'à 128 canaux de sortie, des images de 1 024 sur 256 : est-ce
    le bon ordre de grandeur ? L'étape 0 montre que c'est possible sur un M1 Max, sans les
    traitements.
-5. **La chaîne** : des traitements en série dans chaque voie (proposé), ou un patch libre, avec des câbles spectraux, comme dans
+3. **La chaîne** : des traitements en série dans chaque voie (proposé), ou un patch libre, avec des câbles spectraux, comme dans
    Interstys ?
 
 ## Les documents consultés
