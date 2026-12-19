@@ -7088,6 +7088,13 @@ local(Xkmd, z, v1, v2, v3, part, bladd, klc, khc, newpart, primeX, k, p, pc, ic,
                 gmem[GPlUnit+RCB_DynPar+ii] = (v1 & DPInitMode) ? paramValues[p] : paramDynDefault68[p - p_Dyn_First] ;
                 ii += 1;
             );
+            // (2026-12-19) FLM1 : the facets of its flags take now the values of their parameters (the bit ii : the
+            // parameter paramDynNums[ii]), kept by the clip if FLM2 does not make them dynamic
+            ii = 0; loop(18,
+                p = paramDynNums[ii];
+                ((v1 & (1 << ii)) && (p > 0)) ? (gmem[GPlUnit+RCB_DynPar+p-p_Dyn_First] = paramValues[p]);
+                ii += 1;
+            );
         ) : (
             GvErr = 0517; // not a play command
             GvErrP4 = Xkmd;
@@ -7180,19 +7187,28 @@ local(Xkmd, z, v1, v2, v3, part, bladd, klc, khc, newpart, primeX, k, p, pc, ic,
 // flgs = 1 : loop  flgs = 2 : mute
 function
 doPlayRItem(item, flgs)  // result not used - Unit passed in GXUnit
-local (g, w, z, r, ii, newitem)
+local (g, w, z, r, ii, newitem, cn)
 (
     // allocate a player
     z = w = g = 0;
     (replayUnMute && (playAllow > 0)) ? ( // only if we do not limit number of player
         z = findPlayer();
         ((z >= UGAddr)) ? (
+            // (2026-12-19) nothing left of the last clip of this player (as in doPlayClip)
+            ii = 0; loop(RCB_ActualSize, gmem[z+ii] = 0; ii += 1;);
             gmem[z+RCB_Log_Entry] = item;
             gmem[z+RCB_Rec_Entry] = - item[plLEntGRef]; // the gmem entry where you copy the info
             gmem[z+cbClipLoop] = flgs;
             gmem[z+RCB_Cl_Flgs] = 0; // reset previous flags
             gmem[z+RCB_Rec_Flag] = 0; // do not rechain it right now
             r = gmem[z+RCB_Rec_Entry];
+            // (2026-12-19) the name of the clip, if it is an alias (the entry only keeps an address in the first player :
+            // the File Player takes the name given here)
+            cn = gmem[r+RCB_ClipNb];
+            ((cn >= 0) && (cn < clTSize) && (gmem[clClAlias+cn] != 0)) ? (
+                getClipName(cn, aclnAliases);
+                mSL_g6packStr(z+RCB_Alias_Name, #fname, 0, 63, 0);
+            );
             gmem[playLogRef] = item[plLEINum];
             gmem[playLogDate] = item[plLEntRcrd];
             recOptRecReplay ? (
@@ -7225,6 +7241,39 @@ local (g, w, z, r, ii, newitem)
     );
     z;
 );//doPlayRItem
+
+// (2026-12-19) The clip of the player un played also by another one (the command "Duplicate" of its menu), both locked :
+// the words of its block that the play log keeps (see plSaveX ; until 2026-12-19 neither the HP configurations, the
+// algorithm nor the count of grains) ; returns the other player, 0 : none free
+function dupPlayer(un)
+local (z, ii)
+(
+    z = findPlayer();
+    (z >= UGAddr) ? (
+        gmem[un+RCB_Cl_Flgs] |= 1;
+        ii = 0; loop(RCB_ActualSize, gmem[z+ii] = 0; ii += 1;); // nothing left of its last clip
+        ii = 0; loop(RCB_Saved_Size, gmem[z+ii] = gmem[un+ii]; ii += 1;);
+        gmem[z+RCB_Algo_enu] = gmem[un+RCB_Algo_enu];
+        gmem[z+RCB_AlParam] = gmem[un+RCB_AlParam];
+        gmem[z+RCB_Channels_conf1] = gmem[un+RCB_Channels_conf1];
+        gmem[z+RCB_Channels_conf2] = gmem[un+RCB_Channels_conf2];
+        gmem[z+RCB_Channels_cnfDup] = gmem[un+RCB_Channels_cnfDup];
+        gmem[z+RCB_GrXpect] = gmem[un+RCB_GrXpect];
+        gmem[z+RCB_Gr_FdType] = gmem[un+RCB_Gr_FdType];
+        // the name of an alias, in its own block
+        (gmem[un+RCB_ClpName] != 0) ? (
+            ii = 0; loop(64, gmem[z+RCB_Alias_Name+ii] = gmem[un+RCB_Alias_Name+ii]; ii += 1;);
+            gmem[z+RCB_ClpName] = z+RCB_Alias_Name;
+        );
+        gmem[z+RCB_Rec_Entry] = 0; // (the entry of the play log stays the one of the first player)
+        gmem[z+RCB_KmdAlt] = 0;
+        // last, the command
+        gmem[z+RCB_Kmd] = gmem[un+cbLKmd];
+    ) : (
+        z = 0;
+    );
+    z;
+);//dupPlayer
 
 function markerDate(ent)
 local (r)
@@ -20554,17 +20603,7 @@ local(upla, WUAdd, id, u, uix_jneed, unitmod, uix_jmini, zzmi, h1, h2, h3, ix, v
                                     gmem[WUAdd+RCB_Cl_Flgs] |= 1;
                                 ) :
                                 (wok && (xx === bplDuplicate)) ? (
-                                    z = findPlayer();
-                                    ((z >= UGAddr)) ? (
-                                        gmem[WUAdd+RCB_Cl_Flgs] |= 1;
-                                        // Copy our entry in the new one
-                                        ix =0; loop(RCB_Saved_Size,
-                                            gmem[z+ix] = gmem[WUAdd+ix];
-                                            ix += 1;
-                                        );
-                                        // arm the command
-                                        gmem[z+RCB_Kmd] = gmem[WUAdd+cbLKmd];
-                                    );
+                                    dupPlayer(WUAdd);
                                 ) :
                                 (wok && (xx === bplHPConf)) ? (
                                     SMAddr = dSMAddr;
