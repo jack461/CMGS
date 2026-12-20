@@ -9,7 +9,8 @@ lang: fr-FR
 qui débute dans la multiphonie. Elle travaillera probablement avec des sons mono ou stéréo, préparés dans d'autres logiciels ou
 dans d'autres projets REAPER. L'auteur en approuve l'approche et a choisi le nom du module ; ses décisions du même jour
 (nombre de sons, couleurs, sons stéréo, hauteur, automation) sont intégrées au texte. L'étape 1, « placer », est écrite ;
-l'auteur l'a essayée et la garde comme première version. Les choix marqués « proposé » restent à confirmer.*
+l'auteur l'a essayée et la garde comme première version. Le soir même, après une réunion avec JFM, s'y ajoutent la rotation et l'écartement
+d'une paire, et les tableaux avec leur automation. Les choix marqués « proposé » restent à confirmer.*
 
 ## L'idée en quelques lignes
 
@@ -88,12 +89,13 @@ modules d'Espaces.
 Son       1 Voix | 2 Cloche | 3 Eau
           + Ajouter | Mono | Stéréo | ✓ Couplés
           Mute | Solo | Masquer autres
-          Niveau      Largeur      Réverb
+          Niveau      Spread       Réverb
 Geste     Fixe | Traverse | Balance | Tourne
           Approche | Erre | Saute | Envahit
           Durée       Ampleur
 Départ    Avec le son | En continu | À la main
-Tableaux  1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | Garder
+Tableaux  1 | 2 | 3 | 4 | 5 | 6 | 7 | 8
+          9 | 10 | 11 | 12 | 13 | 14 | 15 | 16
           Passage (s)      Résonance
 ```
 
@@ -103,7 +105,10 @@ le canal gauche, `+` le canal droit. Le son 2 est mono ; il se déplace, et l'on
 ### Ajouter un son
 
 **Un son est une piste REAPER**, donc deux canaux, et il occupe un projecteur d'Espaces. D'où la limite de seize. Le son *n* reçoit
-les canaux 2*n* − 1 et 2*n*.
+par défaut les canaux 2*n* − 1 et 2*n*. Son menu (clic droit sur sa pastille ou sa cellule) a deux sous-menus, `Canal G` et `Canal D`, qui
+donnent à chacun de ses deux canaux l'une des entrées de la piste ; la même entrée peut servir plusieurs fois (un fichier mono sur les deux
+canaux, ou le même son à deux places). Comme son nom et sa couleur, ce choix appartient au son et non aux tableaux. Un script le règle par
+`bind Sound n inleft` et `inright`.
 
 | Pour | À la souris | Autrement |
 |------------------------|------------------------------|-------------------------------------|
@@ -141,10 +146,20 @@ Un son stéréo montre **deux pastilles de la même couleur** : `o` pour la gauc
 | La cellule | Tirer une pastille |
 |-------------|---------------------------------------------------------------------|
 | `✓ Couplés`, allumée | les deux se déplacent ensemble, en gardant leur écart et leur orientation |
-| `Couplés`, éteinte | elle seule bouge ; l'autre reste en place |
+| `Couplage`, éteinte | elle seule bouge ; l'autre reste en place |
 
 Les pastilles sont couplées au départ. Alt pendant le geste donne l'autre mode, le temps d'un déplacement : on écarte un canal, puis
 l'on reprend la paire. Une petite marque, au milieu du trait, déplace **toujours** les deux, couplées ou non.
+
+Trois gestes changent la forme de la paire sans la déplacer. Ils valent que les pastilles soient couplées ou non :
+
+| Tirer `o` ou `+` avec | Effet |
+|-----------------------|---------------------------------------------------------------|
+| Cmd (Ctrl sous Windows) | la paire **tourne** autour de son milieu, en gardant son écart |
+| Shift | elle s'**écarte** ou se resserre, sans tourner |
+| Cmd et Shift | la pastille suit la souris, l'autre lui reste opposée |
+
+La touche `c` couple ou découple le son choisi.
 
 Un son **mono** n'a qu'une pastille pleine. Ce choix doit être fait à la main. Le module pourrait reconnaître deux canaux identiques,
 mais un son qui change de nature en cours de route changerait alors sa mise en espace. Il se contentera donc de le **proposer** :
@@ -166,7 +181,7 @@ mono, sur deux pistes.
   les sons se rapprochent. On n'a donc jamais à régler un zoom, ni à chercher un son sorti de l'image.
 - `Masquer autres` ne montre plus que le son choisi, pour travailler sa place sans gêne. Les autres s'entendent toujours : pour ne plus les
   entendre, c'est `Solo`.
-- Le halo d'une pastille montre la largeur du son, son éclat montre son niveau.
+- Le halo d'une pastille montre l'étalement du son (`Spread`), son éclat montre son niveau.
 - Chaque haut-parleur s'éclaire selon ce qu'il reçoit : on voit ce que l'on entend, et l'on apprend.
 
 ### Les trois réglages du son
@@ -174,25 +189,31 @@ mono, sur deux pistes.
 | Réglage | De | À |
 |--------------|-----------------------------|----------------------------------------------|
 | Niveau | silence | 0 dB |
-| Largeur | un point | toute la salle |
+| Spread | le haut-parleur le plus proche | toute la salle |
 | Réverb | un son sec | un son noyé dans la réverbération commune |
 
 `Résonance`, en bas du module, règle la durée de cette réverbération, commune à tous les sons.
 
-**La largeur** est l'étalement de chaque pastille sur les haut-parleurs voisins. L'écart entre la gauche et la droite est autre chose :
+**Le spread** (d'abord appelé « largeur », renommé par l'auteur le 20 décembre 2026) est l'étalement de chaque pastille sur les haut-parleurs voisins. L'écart entre la gauche et la droite est autre chose :
 il se voit, et se tire, sur le plan.
 
-| Largeur | Ce que l'on entend |
+| Spread | Ce que l'on entend |
 |-----------|-------------------------------------------------------------------------|
-| 0 % | un seul haut-parleur, ou deux quand le son est entre eux ; un mouvement passe de l'un à l'autre sans à-coups |
-| 50 % | un secteur de la salle |
-| 100 % | tous les haut-parleurs |
+| 0 % | le haut-parleur le plus proche, seul : un mouvement saute de l'un à l'autre |
+| 20 % (au départ) | un seul haut-parleur, ou deux quand le son est entre eux ; un mouvement passe de l'un à l'autre sans à-coups |
+| 50 % | un secteur de la salle, environ un côté |
+| 75 % | la plus grande partie de la salle ; le côté opposé, nettement plus faible |
+| 100 % | tous les haut-parleurs, à égalité |
 
-Au centre exact de la salle, tous les haut-parleurs sont à égale distance : le son y est partout, quelle que soit sa largeur.
+La course a été revue le soir du 20 décembre : 75 % touchait déjà toute la salle, et le dernier quart ne changeait presque plus rien. Les vues Space
+montrent maintenant les gains en dB, de leur taille pleine à 0 dB jusqu'à rien à −60 dB, et non plus rapportés au plus fort : un son étalé
+n'allume plus tous les haut-parleurs en plein, et un son qui s'éloigne pâlit avant de se taire.
+
+Au centre exact de la salle, tous les haut-parleurs sont à égale distance : le son y est partout, quel que soit son spread.
 
 Une limite à dire dès la première séance : un son mono envoyé partout n'enveloppe pas, car l'oreille le place dans le
 haut-parleur le plus proche. Pour remplir une salle, il faut des canaux différents : un son stéréo, de la réverbération, ou
-plusieurs sons voisins. Si le besoin se confirme, une décorrélation ajoutée à `Largeur` serait la première extension du moteur.
+plusieurs sons voisins. Si le besoin se confirme, une décorrélation ajoutée à `Spread` serait la première extension du moteur.
 
 ### Les huit gestes
 
@@ -205,7 +226,7 @@ plusieurs sons voisins. Si le besoin se confirme, une décorrélation ajoutée �
 | Approche | vient du lointain jusqu'à sa place, ou l'inverse | la distance de départ, et le sens |
 | Erre | se promène lentement, au hasard | l'étendue de la promenade |
 | Saute | change de place d'un coup, plusieurs fois | la distance des sauts |
-| Envahit | part d'un point et gagne toute la salle | la largeur atteinte |
+| Envahit | part d'un point et gagne toute la salle | le spread atteint |
 
 `Durée` est le temps d'un geste entier, de 0,2 s à 5 min. Un geste qui tourne ou qui va et vient recommence ; les autres se font une
 fois et s'arrêtent à leur terme. Tirer la pastille pendant un geste déplace tout le geste.
@@ -214,15 +235,38 @@ Le chemin est dessiné sur le plan. Pour `Traverse`, on peut tirer son arrivée 
 
 ### Les tableaux
 
-Un **tableau** est la photographie de la scène : quels sons y sont, et pour chacun ses pastilles, sa largeur, sa réverbération, son
-geste. `Garder` puis une case : le tableau est noté. Un clic sur une case : tous les sons vont vers ce tableau dans le temps du
-`Passage` (0 à 60 s). Un son absent du nouveau tableau s'éteint pendant le passage ; un son qui y entre apparaît à sa place.
+Un **tableau** est un instantané de la scène (un *snapshot*) : quels sons y sont, et pour chacun ses pastilles, son niveau, son spread, sa
+réverbération, son mute, son solo ; et la résonance, commune à tous. Il y en a seize. Ni le nom ni la couleur d'un son n'en font partie : ils
+appartiennent à sa piste.
+
+| Pour | Faire |
+|------------------------------|-------------------------------------------------------------------|
+| noter la scène actuelle | cliquer une case vide ; ou le menu d'une case (clic droit), `Remplacer par la scène actuelle` |
+| rappeler un tableau | cliquer sa case ; les chiffres `1` à `9`, `0` pour le 10 ; les flèches gauche et droite, pour le précédent et le suivant |
+| l'effacer | le menu de sa case |
+| revenir en arrière | `z` : la scène d'avant le rappel |
+
+Un point après le numéro (« 3 • ») dit que la scène a changé depuis le rappel du tableau 3. `Passage` (0 à 60 s) est le temps mis pour aller à un
+tableau ; à 0, le changement est immédiat, sans clic. Un son absent du nouveau tableau s'éteint sans bouger et reste dans la liste, hors de
+scène ; un son qui y entre apparaît à sa place. Pendant un passage, le milieu d'une paire va tout droit, et ses deux pastilles tournent et
+s'écartent autour de lui.
 
 Le nombre de sons peut donc changer d'un tableau à l'autre, jusqu'à seize à la fois. Comme une piste peut porter beaucoup de sons
 successifs, seize pistes suffisent à des pièces bien plus peuplées. Si ce n'était pas le cas, un tableau pourrait un jour choisir aussi
 ses pistes : Espaces reçoit 128 canaux, soit 64 sons stéréo, dont seize en scène et les autres en coulisses.
 
-Le niveau ne fait pas partie du tableau (proposé), car une compositrice règle déjà ses niveaux par les enveloppes de REAPER.
+**Par une courbe d'automation.** Le paramètre `Ctl 61 (Scene : tableau)` du plugin va de 0 à 16 :
+
+| Valeur de la courbe | Effet |
+|---------------------|----------------------------------------------------------------------|
+| 0 | la scène est libre : la courbe ne commande rien |
+| 1 à 16 | ce tableau |
+| entre deux nombres | entre les deux tableaux : 2,5 est à mi-chemin du 2 et du 3 |
+
+Une courbe **en marches** (forme de point *Square* dans REAPER) change de tableau à l'instant du point, dans le temps de `Passage`. Une courbe **en
+pente** fait le passage elle-même, à la vitesse dessinée. Quand l'enveloppe est en écriture (Touch, Latch, Write), rappeler un tableau à la
+souris ou au clavier l'écrit : on peut donc jouer les tableaux en écoutant la pièce, puis corriger la courbe. Le même paramètre s'apprend sur un
+contrôleur MIDI. La dernière commande l'emporte : tirer une pastille arrête un passage, et le point suivant de la courbe reprend la main.
 
 C'est ce qui transforme un outil de placement en outil de forme : la pièce devient une suite de tableaux, avec des sons qui ont
 leur vie propre à l'intérieur de chacun.
@@ -249,8 +293,8 @@ Passer de 8 à 16 ou 24 haut-parleurs ne change rien pour elle : le plan en mont
 haut-parleurs placés **à l'intérieur** du cercle, au milieu du public, ne posent pas de problème non plus. Trois précautions dans le
 module :
 
-- **La largeur se règle d'après l'écart entre les haut-parleurs**, et non en mètres. Sinon, le même réglage allumerait deux
-  haut-parleurs sur huit, mais cinq sur vingt-quatre. Le module mesure cet écart dans la disposition en usage, et « 0 % » vaut
+- **Le spread se règle d'après l'écart entre les haut-parleurs**, et non en mètres. Sinon, le même réglage allumerait deux
+  haut-parleurs sur huit, mais cinq sur vingt-quatre. Le module mesure cet écart dans la disposition en usage, et « 20 % » vaut
   toujours un cinquième d'écart : assez peu pour n'entendre qu'un haut-parleur, assez pour passer au suivant sans trou ni saut.
 - Les numéros des haut-parleurs disparaissent quand ils se touchent ; la souris les montre.
 - Les haut-parleurs sont dessinés plus pâles que les pastilles, qui doivent rester ce que l'on voit d'abord.
@@ -316,14 +360,14 @@ sont superposés, il a moins de sens.
 | Élément | Avec plusieurs niveaux |
 |---------------------|----------------------------------------------------------------------|
 | Son stéréo | couplés, les deux canaux montent ensemble ; libres, l'un peut être en haut et l'autre en bas |
-| Largeur | s'étend d'abord dans le niveau du son ; les autres niveaux ne sont gagnés que dans le dernier quart |
+| Spread | s'étend d'abord dans le niveau du son ; les autres niveaux ne sont gagnés que dans le dernier quart |
 | Tourne | reste à la hauteur du son |
 | Monte | un neuvième geste, visible seulement dans ce cas : le son monte d'un niveau à l'autre, ou redescend |
 | Envahit | gagne aussi les autres niveaux |
-| Tableaux | gardent la hauteur |
+| Tableaux | gardent déjà la hauteur |
 | Casque | la réduction stéréo ne rend pas la hauteur : il faut l'essayer dans la salle |
 
-La règle de `Largeur` est la seule qui demande un réglage nouveau du moteur : un poids pour les distances verticales, propre à
+La règle de `Spread` est la seule qui demande un réglage nouveau du moteur : un poids pour les distances verticales, propre à
 chaque projecteur. Sans lui, élargir un son dans une salle basse l'enverrait aussitôt au plafond.
 
 **D'une salle plane à une salle à étages, et retour.** La hauteur est gardée en proportion, du niveau le plus bas au plus haut, et non
@@ -355,13 +399,13 @@ son, le geste commence à cet instant. Un silence est un niveau inférieur à -6
 **En continu**, la position du geste est calculée d'après la position du projet, et non accumulée de bloc en bloc. Les gestes au
 hasard (`Erre`, `Saute`) utilisent un hasard calculé de la même façon : même endroit du projet, même errance.
 
-**L'automation de REAPER** vient en plus, pour écrire précisément. Elle prend les 64 curseurs existants, par groupes de quatre, avec
-une règle fixe que l'on peut retenir :
+**L'automation de REAPER** vient en plus, pour écrire précisément. Elle prend les 64 curseurs existants, avec
+une règle fixe que l'on peut retenir. Seul le tableau est fait (voir « Les tableaux ») :
 
 | Curseurs | Rôle |
 |------------------------|-------------------------------------------------------------|
-| `Ctl` 4*n* − 3 à 4*n* | le son *n*, de 1 à 15 : X, Y, hauteur, largeur |
-| `Ctl 61` | le tableau |
+| `Ctl` 4*n* − 3 à 4*n* | le son *n*, de 1 à 15 : X, Y, hauteur, spread |
+| `Ctl 61` | le tableau *(fait)* |
 | `Ctl 62` | la résonance |
 | `Ctl 63`, `Ctl 64` | libres |
 
@@ -412,7 +456,7 @@ module ne peut pas lire le nom des pistes, donc on renomme un son dans la Scène
 | étages | positions et lois en 3D | l'échelle, les niveaux, le poids vertical |
 | le plan | rien dans les modules utilisateur | un nouvel élément, `plan` |
 | automation | 64 curseurs sans effet | les relier, 62 sur 64 |
-| tableaux | préréglages d'un projecteur, sans sa place | l'état des sons en scène, le passage |
+| tableaux | *(fait)* seize états de la scène, dans le moteur | |
 | annuler | rien dans les modules utilisateur | un historique |
 
 Quatre ajouts principaux sont donc nécessaires dans Espaces, et tous serviront ailleurs :
@@ -420,10 +464,11 @@ Quatre ajouts principaux sont donc nécessaires dans Espaces, et tous serviront 
 1. *(fait)* **L'élément `plan`** des modules utilisateur : une vue de dessus, son échelle de hauteur s'il y a des étages, des pastilles que l'on
    tire, liées à des projecteurs, ses touches et son menu. Tout autre module pourra s'en servir.
 2. *(fait)* **De nouvelles liaisons** : l'objet `Sound`, à côté de `Projector`. `bind Sound 0 level` désigne le son choisi sur le plan,
-   `bind Sound 3 level` le son 3. Réglages : `level`, `width`, `reverb`, `decay` ; pads : `list`, `options`, `tools`.
+   `bind Sound 3 level` le son 3. Réglages : `level`, `width`, `reverb`, `decay`, `pass` ; pads : `list`, `options`,
+   `tools`, `snaps`.
 3. **Le temps des mouvements** : trois clés du bloc `Space`, par exemple `play Loop|Once`, `duration t` et `start Free|Project|Sound`.
    Les modules Space A à D en profiteront.
-4. **Les curseurs `Ctl`** : lus par la Scène, et écrits par `slider_automate`, comme le fait déjà Interstys.
+4. **Les curseurs `Ctl`** : lus par la Scène, et écrits par `slider_automate`, comme le fait déjà Interstys. *(fait pour `Ctl 61`)*
 
 La description du module (`CMGS-data/Scripts/Scene.mSL`) :
 
@@ -435,7 +480,7 @@ UserModule "Scène"  power On  columns 8  show
     pad    genre    cells "+ Ajouter|Mono|Stéréo|Couplés|..."
                     bind Sound 0 options
     dial   niveau   label "Niveau"   bind Sound 0 level
-    dial   largeur  label "Largeur"  bind Sound 0 width
+    dial   spread   label "Spread"   bind Sound 0 width
     ...
     pad    outils   cells "Annuler|Ouvrir|Salle|Casque"
                     bind Sound 0 tools
@@ -462,8 +507,8 @@ tableaux et la réverbération partagée. Une seule instance est donc proposée.
 | 1 | `plan`, ajouter un son, mono et stéréo, trois réglages, casque, annuler | **placer** |
 | 2 | gestes, durée, départ avec le son | **mouvoir** |
 | 3 | l'échelle, le mode `Dôme`, le geste `Monte` | **élever** |
-| 4 | tableaux, passage | **composer une forme** |
-| 5 | automation, gestes en continu | **écrire précisément** |
+| 4 | *(fait)* tableaux, passage, leur automation | **composer une forme** |
+| 5 | automation des places, gestes en continu | **écrire précisément** |
 | 6 | un tutoriel de deux pages, trois sons d'exemple | travailler seule |
 
 Proposition pour la première réunion : les étapes 0 à 2, et **s'arrêter là**. Placer et mouvoir suffisent à une première séance, et
@@ -478,15 +523,32 @@ Le code est dans `Espaces-MiseEnScene.jsfx-inc` (préfixe `mes_`). Le test est `
 
 | Élément | Réalisation |
 |-----------------------|---------------------------------------------------------------------------|
-| un son | 16 mots dans `mes_tab` : en scène, stéréo, couplé, les deux pastilles (x, y, hauteur), niveau, largeur, réverbération, mute, solo, couleur |
-| deux pastilles | `mes_Apply` : le milieu (mode `Move`), la demi-distance (`size`), la direction (`yaw`, `roll`), la nouvelle source `Stereo` |
-| largeur | la portée de la loi `Equal`, d'un cinquième de l'écart moyen entre haut-parleurs (`MES_W0`, `mes_sp`) jusqu'à huit fois la demi-salle |
+| un son | 16 mots dans `mes_tab` : en scène, stéréo, couplé, les deux pastilles (x, y, hauteur), niveau, spread, réverbération, mute, solo, couleur |
+| deux pastilles | `mesb_Apply` : le milieu (mode `Move`), la demi-distance (`size`), la direction (`yaw`, `roll`), la nouvelle source `Stereo` ; un son mono est une paire fermée, 6 dB plus bas : même source et même matrice pour tous |
+| spread | la portée de la loi `Equal` (`mesb_Reach`) : 0 à 0 % (le haut-parleur le plus proche seul), un cinquième de l'écart moyen entre haut-parleurs à 20 % (`MES_W0`, `mes_sp`, `MES_WDEF`, la valeur de départ), huit fois la demi-salle à 100 %, une progression géométrique entre les deux ; les scènes sauvées avant le 20 décembre au soir passent de 0 ... 100 à 20 ... 100 % |
 | lointain | `mes_Out` : la distance au-delà des haut-parleurs, 30 dB par demi-salle, et plus de réverbération ; silence à deux demi-salles |
 | taille de la salle | `mes_z`, de 1 à 2,5 : une fonction de la place de la pastille tirée (`mes_ZofP`), pour qu'elle reste sous la souris |
 | matrice du projecteur | le mode `Target` (`tg_Publish`) : aucune configuration n'est créée dans la bibliothèque |
 | prendre, rendre | `mes_Frame` compare à chaque image ce qui est voulu et ce qui est pris ; l'état d'avant est gardé, projet compris |
+| tableaux | `mes_snp`, 16 états ; `mesb_Block` (`@block`) calcule l'état entendu, l'applique, et `mes_Frame` (`@gfx`) le recopie pour l'affichage |
 | annuler | 32 états ; un potentiomètre tourné d'un trait n'en compte qu'un |
-| sauvegarde | l'enregistrement `mes1`, le dernier de `@serialize` |
+| sauvegarde | l'enregistrement `mes1`, le dernier de `@serialize` : la scène, les tableaux, `Passage` |
+
+**Pourquoi les tableaux ne sont pas dans un script.** On avait pensé à une variable du script, un tableau dynamique créé au lancement du module. Deux
+raisons ont fait choisir le moteur. Un script tourne avec l'affichage : pendant un rendu rapide, il changerait de tableau trop tard. Et sa
+mémoire disparaît avec lui. Dans le moteur, un changement de tableau ne fait que modifier une dizaine de réglages par projecteur, sans charger
+aucune configuration ; et l'état est sauvé avec le projet, les présets de REAPER et ses annulations.
+
+La question de l'**état rémanent** reste entière pour les modules utilisateurs qui ont un script. Le chapitre 17 (« Le script attaché au module »)
+propose la réponse : un dictionnaire attaché au module, écrit par `umod(`keep, ...)`, relu par `umod(`kept, ...)`, et sauvé avec lui. Rien n'en est
+encore écrit.
+
+**Le rendu a été vérifié** sur un projet d'essai de huit canaux : une courbe de `Ctl 61` en marches, puis en pente, puis un passage d'une seconde. Les
+niveaux mesurés changent à l'instant de la courbe, dans un rendu quatre fois plus rapide que l'écoute. Une réserve : un projet rendu **dès son
+ouverture** (file de rendus) joue ses premiers instants avant que l'affichage d'Espaces ait pris les projecteurs ; une ou deux secondes
+de silence au début l'évitent.
+
+Depuis un script, `umod(`set, "Scène", `tableaux, 3)` rappelle le tableau 3, et `-3` y note la scène.
 
 L'auteur l'a essayée le jour même. Ses remarques sont intégrées : `+ Ajouter` en tête des réglages, les mots `Mute` et `Solo`, une seule
 cellule `Couplés` avec une coche, la marque au milieu d'une paire, les sons lointains et la salle qui rapetisse, `Masquer autres`.
@@ -523,12 +585,27 @@ ce fichier (`espaces_formats.py`) pourrait donc écrire aussi les dispositions.
 | Le nom du format | écrit sur le plan, dans un coin, pour savoir sur quoi l'on travaille |
 | Changer de format en cours de travail | les sons gardent leur place dans la salle ; seuls les haut-parleurs changent |
 
-Dans un format comme le 5.1, les haut-parleurs ne sont pas également espacés et l'arrière reste vide. Or la largeur se règle sur l'écart
+Dans un format comme le 5.1, les haut-parleurs ne sont pas également espacés et l'arrière reste vide. Or le spread se règle sur l'écart
 moyen : il faudra écouter si cela suffit.
+
+## La salle de la pièce
+
+*Indications de JFM, 20 décembre 2026 : le nombre de haut-parleurs dépendra de la salle ; sans doute au moins 24, au plus 48, sur une ou deux
+hauteurs.*
+
+| Sujet | Aujourd'hui | À faire |
+|-----------------------|--------------------------------------------|---------------------------------------------|
+| 24 à 48 haut-parleurs sur un cercle | tout fonctionne ; le spread se règle de lui-même sur leur écart | ajouter 32 et 48 au menu du plan ; leurs numéros, que le plan cesse d'écrire au-delà de 24 |
+| deux hauteurs | les sons restent au niveau le plus bas | l'étape 3, réduite à deux niveaux : bas, haut, et entre les deux |
+| le calcul | 16 sons stéréo sur 48 haut-parleurs : 1536 gains au plus ; une matrice de 84 sur 84, déjà essayée, en compte 7056 | rien |
+| composer avant de connaître la salle | les places sont celles de la salle, non des numéros : on change de disposition sans refaire la pièce | les formats standards, et quelques dispositions de 24 à 48 |
+
+**Conséquence proposée** : faire l'étape 3 (la hauteur) avant l'étape 2 (les gestes). La hauteur est déjà dans les données, tableaux compris : les pièces
+commencées maintenant la recevront sans rien perdre.
 
 ## À demander à la compositrice
 
-1. Sur combien de haut-parleurs travaillera-t-elle, et sur combien la pièce sera-t-elle jouée ? Y a-t-il des haut-parleurs en hauteur ?
+1. Sur combien de haut-parleurs travaillera-t-elle chez elle ? (La pièce : 24 à 48, sur une ou deux hauteurs.)
 2. Travaille-t-elle chez elle au casque, en stéréo, ou dans un studio équipé ?
 3. Utilise-t-elle déjà REAPER, et ses enveloppes d'automation ?
 4. Ses sons : beaucoup de sons courts, ou quelques longues séquences ? Combien à la fois ?
@@ -550,9 +627,10 @@ moyen : il faudra écouter si cela suffit.
 5. L'automation utilise les 64 curseurs existants.
 6. Un geste commence `Avec le son`, par défaut.
 7. Le choix `Mono / Stéréo` est fait à la main ; le module se contente de proposer.
+8. *(avec JFM)* Cmd fait tourner une paire, Shift l'écarte ; une touche la couple ; seize tableaux, rappelés au clavier ou par une courbe.
 
 **À prendre**
 
-1. Le niveau hors des tableaux.
+1. Le niveau dans les tableaux : il y est maintenant, puisqu'un tableau garde toute la scène.
 2. La hauteur : l'échelle à côté du plan, `Libre` par défaut, `Dôme` en option.
 3. Quinze sons automatisables et deux curseurs d'ensemble, ou seize sons et aucun.
