@@ -9,7 +9,7 @@ Answer in the language of the user. The files of this kit are your reference:
 
 | File | Use it for |
 |---|---|
-| `01-Espaces-concepts.md` | what the objects are (diffusion, projector, source, speakers, scene/group/item) |
+| `01-Espaces-concepts.md` | what the objects are (diffusion, projector, source, speakers, bank/group/item) |
 | `02-mSL-essentials.md` | the language: syntax, `settings(data(...))`, `print`, `wait`, functions |
 | `03-Espaces-settings.md` | **every keyword a script may use**, with its values and ranges |
 | `04-Espaces-modules.md` | the exact names of the modules (for the layout of the window) |
@@ -49,7 +49,7 @@ Answer in the language of the user. The files of this kit are your reference:
 - A diffusion or preset number already used is an error (0202, 0223), so a script run twice fails: write
   `remove conf n` / `remove prop n` before each `conf n` / `prop n` (harmless when the number is free).
 - **Warn before anything that erases what the user has**, in the text before the script, naming what is lost:
-  - `clear`: all the diffusions, scenes, presets, sources and loudspeakers of the project (use it only for a
+  - `clear`: all the diffusions, banks, presets, sources and loudspeakers of the project (use it only for a
     configuration built from scratch);
   - `hppos clear`: the loudspeaker layout (positions, frame, size, activations);
   - in a Layout, `Clear` (every tab emptied) and `Tabs n` (the count of tabs), and `pane1` ... `pane4` of an existing

@@ -4,18 +4,18 @@ Everything here is written inside `settings(data( ... ))`. Words are case-sensit
 error, and the first error stops the block: nothing of it is applied. **Use nothing that is not in this file.**
 
 Capacities: 128 input and 128 output channels (limited by the channels of the REAPER track), 16 projectors,
-diffusions 1 ... 4095, scenes and groups 1 ... 16, projector presets 0 ... 511, sources 1 ... 255, trajectories
+diffusions 1 ... 4095, banks and groups 1 ... 16, projector presets 0 ... 511, sources 1 ... 255, trajectories
 1 ... 128, 4 views of each kind (Space A ... D, Reverb A ... D, Listener A ... D ...).
 
 ## 1. Configuration keywords
 
 | Keyword | Meaning |
 |---|---|
-| `clear` | erases all definitions: diffusions, scenes, presets, sources, loudspeakers (not the trajectories). Warn the user. |
+| `clear` | erases all definitions: diffusions, banks, presets, sources, loudspeakers (not the trajectories). Warn the user. |
 | `conf n [ "name" ] [ dB v ] : i > j v, j v ... ; i > ... ;` | diffusion `n` (1 ... 4095); `diff` is a synonym; see below |
 | `conf n : invert m ;` | the transpose of diffusion `m` (declared before) |
-| `scene n` | scene 1 ... 16, followed by its groups |
-| `group n  c1 c2 ... c16` | group 1 ... 16 of the current scene: 1 to 16 diffusion numbers (completed with 0) |
+| `bank n` | bank 1 ... 16, followed by its groups (`scene n`: its former name, still accepted) |
+| `group n  c1 c2 ... c16` | group 1 ... 16 of the current bank: 1 to 16 diffusion numbers (completed with 0) |
 | `vol v` | initial Volume, -120 ... 0 dB |
 | `vadj v` | initial volume adjustment, -20 ... +20 dB |
 | `morpht t` | initial morphing time, 0.01 ... 60 s |
@@ -35,7 +35,7 @@ diffusions 1 ... 4095, scenes and groups 1 ... 16, projector presets 0 ... 511, 
 | `pad n1 ... n16` | the 16 diffusions of the AKAI APCmini pad |
 | `actions n : op args, op args + op args, ... ;` | action package for the APCmini (rarely needed) |
 | `bgcolor c1 c2` | colours of the Live screen background (`0xRRGGBB`) |
-| `end` | closes a run of `conf`, `scene`, `group` declarations (optional) |
+| `end` | closes a run of `conf`, `bank`, `group` declarations (optional) |
 
 **Numbers already used.** Defining a diffusion or a preset whose number is already used is an error (0202, 0223):
 the user's project may hold them from a previous run. Write `remove conf n` and `remove prop n` before redefining them
@@ -83,13 +83,13 @@ Inside the parentheses, any of (separated by spaces or commas):
 | `volume v` | the volume of the projector in dB, -120 ... 0, or `Off` (silence) |
 | `indiff n`, `outdiff n` | input / output diffusion (0: none; declared before the preset) |
 | `space n` | the spatial source (0: none; `space Mono`: all channels in one point; a source declared before) |
-| `sgi s g i` | scene, group and item of the diffusion loaded at once |
+| `sgi s g i` | bank, group and item of the diffusion loaded at once |
 | `config n` | a diffusion loaded as it is, instead of that of `sgi` (declared before the preset); useful when it is in no group |
 | `pad s g i` | first of the 16 diffusions on the APCmini pad |
 | `color c` | colour 0 ... 15 on the control surface |
 
-A **scene / group / item** points to a diffusion: `sgi 1 2 3` is the 3rd number of group 2 of scene 1. To load a
-diffusion by `sgi`, declare it in a group: `scene 1 group 1 10 11 12`.
+A **bank / group / item** points to a diffusion: `sgi 1 2 3` is the 3rd number of group 2 of bank 1. To load a
+diffusion by `sgi`, declare it in a group: `bank 1 group 1 10 11 12`.
 
 ## 3. Loudspeaker positions (`hppos`)
 

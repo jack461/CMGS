@@ -4,7 +4,7 @@ A line `ERR: nnnn ...` of the System Log, or the result `nnnn` of `settings(...)
 are in French (the language of the CMGS sources): translate them for the user. `tous`: every CMGS plugin.
 In the module *mSL Console*, `? nnnn` shows the explanation and the detail of the last occurrence.
 
-Families: 02xx the configuration (conf, scene, group, prop, actions); 08xx user modules; 1xxx to 23xx the
+Families: 02xx the configuration (conf, bank, group, prop, actions); 08xx user modules; 1xxx to 23xx the
 language (compilation, execution) and the shared rubrics (Layout, GUI, Curve); 24xx and 25xx the Espaces
 settings blocks (hppos, Edit, MetaSurface, Sound Brush, Space, Listener ...).
 
@@ -26,7 +26,7 @@ settings blocks (hppos, Edit, MetaSurface, Sound Brush, Space, Listener ...).
 - **0218** (Espaces) Table de diffusion : temps de morphing incorrect (morpht).
 - **0219** (Espaces) Table de diffusion : mode incorrect (opmod).
 - **0220** (Espaces) Table de diffusion : délai aléatoire incorrect (rdelay).
-- **0222** (Espaces) Table de diffusion : numéro de scène attendu.
+- **0222** (Espaces) Table de diffusion : numéro de banque attendu.
 - **0223** (Espaces) Settings : ce préset (prop) est déjà défini, et différent ; le chargement est annulé (règle redefine Cancel, par défaut pour prop ; voir redefine Warn, Keep, Replace).
 - **0224** (Espaces) Table de diffusion : numéro de préset ou parenthèse attendus après prop.
 - **0225** (Espaces) Table de diffusion : numéro de préset ou parenthèse attendus après prop.
@@ -37,7 +37,7 @@ settings blocks (hppos, Edit, MetaSurface, Sound Brush, Space, Listener ...).
 - **0230** (Espaces) Table de diffusion : diffusion non définie (indiff, outdiff, config) : elle doit être déclarée avant le préset.
 - **0231** (Espaces) Table de diffusion : numéro de diffusion attendu (indiff, outdiff, config).
 - **0233** (Espaces) Table de diffusion : numéro de diffusion attendu après defaultconf.
-- **0234** (Espaces) Table de diffusion : numéro de scène attendu (sgi, pad).
+- **0234** (Espaces) Table de diffusion : numéro de banque attendu (sgi, pad).
 - **0235** (Espaces) Table de diffusion : numéro de projecteur attendu (pload, psave, csave, pfreeze).
 - **0236** (Espaces) Table de diffusion : préset non défini (pload ; son numéro, ou son nom).
 - **0237** (Espaces) Table de diffusion : numéro ou nom de préset attendu (pload, psave).
@@ -337,7 +337,7 @@ settings blocks (hppos, Edit, MetaSurface, Sound Brush, Space, Listener ...).
 - **2513** (Espaces) `settings(data( Reverb ... ))` : après mod, une entrée est attendue (Decay, Damping, Size ; Dry p, Send p) ; après send, dry, mod Dry, mod Send, un numéro de projecteur de 1 à 24.
 - **2514** (Espaces) `settings(data( Reverb ... mod ... ))` : une source est attendue : B1 à B64 (ou 1 à 64), None ou Off.
 - **2515** (Espaces) Reverb, export : le script CMGS-auxiliary.eel ne tourne pas, est trop ancien ou est occupé, le texte est trop long, ou le fichier n’a pas pu être écrit.
-- **2516** (Espaces) Scenes, Type a number... : un numéro de configuration dans [0, 4094] est attendu (0 : l'item vidé ; un numéro non défini est gardé, marqué « n ? »).
+- **2516** (Espaces) Banks, Type a number... : un numéro de configuration dans [0, 4094] est attendu (0 : l'item vidé ; un numéro non défini est gardé, marqué « n ? »).
 - **2520** (Espaces) `settings(data( Listener X ... ))` : un point d’écoute A, B, C, D (ou 1 à 4) est attendu après Listener.
 - **2521** (Espaces) `settings(data( Listener ... ))` : une valeur hors de sa plage (channel 1 à 128 ou Auto ; level −60 à 24 dB ; at, room : des mètres, room 0,5 à 1000 ; yaw, roll −180 à 180 ; pitch −90 à 90 ; spacing 0 à 2 m ; angle 0 à 90 ; directivity 0 à 1 ; width 0 à 2 ; mindist 0,1 à 5 m ; outside 0, 1, 2 ou 4).
 - **2522** (Espaces) `settings(data( Listener ... ))` : un mot de la liste de la clé est attendu (output Off, Stereo ; mode Replace, Add ; mute On, Off ; pair AB, XY, ORTF, NOS, Blumlein, MS, Mono ; delays Real, Aligned ; gain Distance, None ; outside Off, On).

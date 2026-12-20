@@ -11,7 +11,7 @@ répond dans votre langue.
 | Fichier | Contenu |
 |---|---|
 | `00-Instructions.md` | le rôle de l'IA, sa démarche (questions, explication, script, vérification) et ses règles |
-| `01-Espaces-concepts.md` | les notions : diffusion, projecteur, scène / groupe / item, haut-parleurs, sources spatiales |
+| `01-Espaces-concepts.md` | les notions : diffusion, projecteur, banque / groupe / item, haut-parleurs, sources spatiales |
 | `02-mSL-essentials.md` | l'essentiel du langage mSL pour configurer Espaces |
 | `03-Espaces-settings.md` | la référence de tous les mots-clés des settings, avec leurs valeurs et leurs plages |
 | `04-Espaces-modules.md` | les noms exacts des modules |

@@ -16,7 +16,7 @@ Answer in the language of the user. The files of this kit are your reference:
 
 | File | Use it for |
 |---|---|
-| `01-Espaces-concepts.md` | what the objects are (diffusion, projector, source, speakers, scene/group/item) |
+| `01-Espaces-concepts.md` | what the objects are (diffusion, projector, source, speakers, bank/group/item) |
 | `02-mSL-essentials.md` | the language: syntax, `settings(data(...))`, `print`, `wait`, functions |
 | `03-Espaces-settings.md` | **every keyword a script may use**, with its values and ranges |
 | `04-Espaces-modules.md` | the exact names of the modules (for the layout of the window) |
@@ -56,7 +56,7 @@ Answer in the language of the user. The files of this kit are your reference:
 - A diffusion or preset number already used is an error (0202, 0223), so a script run twice fails: write
   `remove conf n` / `remove prop n` before each `conf n` / `prop n` (harmless when the number is free).
 - **Warn before anything that erases what the user has**, in the text before the script, naming what is lost:
-  - `clear`: all the diffusions, scenes, presets, sources and loudspeakers of the project (use it only for a
+  - `clear`: all the diffusions, banks, presets, sources and loudspeakers of the project (use it only for a
     configuration built from scratch);
   - `hppos clear`: the loudspeaker layout (positions, frame, size, activations);
   - in a Layout, `Clear` (every tab emptied) and `Tabs n` (the count of tabs), and `pane1` ... `pane4` of an existing
@@ -110,10 +110,10 @@ value is in dB (-6 is 0.5012), 0 is silence, positive values are normalized per 
 gives 0.707 on each). Numbers 1 ... 4095; up to 4095 diffusions in a project. An optional name and global level:
 `conf 12 "tutti" dB -6 : ...`.
 
-## Scenes, groups, items
+## Banks, groups, items
 
-Diffusions are arranged in 16 **scenes** of 16 **groups** of 16 **items**: an item holds a diffusion number. Choosing
-a scene, a group and an item chooses a diffusion. An undefined number N followed by defined N+1 ... N+p is a *virtual
+Diffusions are arranged in 16 **banks** of 16 **groups** of 16 **items**: an item holds a diffusion number. Choosing
+a bank, a group and an item chooses a diffusion. An undefined number N followed by defined N+1 ... N+p is a *virtual
 diffusion*: choosing it picks one of them at random.
 
 ## Projector
@@ -278,18 +278,18 @@ Everything here is written inside `settings(data( ... ))`. Words are case-sensit
 error, and the first error stops the block: nothing of it is applied. **Use nothing that is not in this file.**
 
 Capacities: 128 input and 128 output channels (limited by the channels of the REAPER track), 16 projectors,
-diffusions 1 ... 4095, scenes and groups 1 ... 16, projector presets 0 ... 511, sources 1 ... 255, trajectories
+diffusions 1 ... 4095, banks and groups 1 ... 16, projector presets 0 ... 511, sources 1 ... 255, trajectories
 1 ... 128, 4 views of each kind (Space A ... D, Reverb A ... D, Listener A ... D ...).
 
 ## 1. Configuration keywords
 
 | Keyword | Meaning |
 |---|---|
-| `clear` | erases all definitions: diffusions, scenes, presets, sources, loudspeakers (not the trajectories). Warn the user. |
+| `clear` | erases all definitions: diffusions, banks, presets, sources, loudspeakers (not the trajectories). Warn the user. |
 | `conf n [ "name" ] [ dB v ] : i > j v, j v ... ; i > ... ;` | diffusion `n` (1 ... 4095); `diff` is a synonym; see below |
 | `conf n : invert m ;` | the transpose of diffusion `m` (declared before) |
-| `scene n` | scene 1 ... 16, followed by its groups |
-| `group n  c1 c2 ... c16` | group 1 ... 16 of the current scene: 1 to 16 diffusion numbers (completed with 0) |
+| `bank n` | bank 1 ... 16, followed by its groups (`scene n`: its former name, still accepted) |
+| `group n  c1 c2 ... c16` | group 1 ... 16 of the current bank: 1 to 16 diffusion numbers (completed with 0) |
 | `vol v` | initial Volume, -120 ... 0 dB |
 | `vadj v` | initial volume adjustment, -20 ... +20 dB |
 | `morpht t` | initial morphing time, 0.01 ... 60 s |
@@ -309,7 +309,7 @@ diffusions 1 ... 4095, scenes and groups 1 ... 16, projector presets 0 ... 511, 
 | `pad n1 ... n16` | the 16 diffusions of the AKAI APCmini pad |
 | `actions n : op args, op args + op args, ... ;` | action package for the APCmini (rarely needed) |
 | `bgcolor c1 c2` | colours of the Live screen background (`0xRRGGBB`) |
-| `end` | closes a run of `conf`, `scene`, `group` declarations (optional) |
+| `end` | closes a run of `conf`, `bank`, `group` declarations (optional) |
 
 **Numbers already used.** Defining a diffusion or a preset whose number is already used is an error (0202, 0223):
 the user's project may hold them from a previous run. Write `remove conf n` and `remove prop n` before redefining them
@@ -357,13 +357,13 @@ Inside the parentheses, any of (separated by spaces or commas):
 | `volume v` | the volume of the projector in dB, -120 ... 0, or `Off` (silence) |
 | `indiff n`, `outdiff n` | input / output diffusion (0: none; declared before the preset) |
 | `space n` | the spatial source (0: none; `space Mono`: all channels in one point; a source declared before) |
-| `sgi s g i` | scene, group and item of the diffusion loaded at once |
+| `sgi s g i` | bank, group and item of the diffusion loaded at once |
 | `config n` | a diffusion loaded as it is, instead of that of `sgi` (declared before the preset); useful when it is in no group |
 | `pad s g i` | first of the 16 diffusions on the APCmini pad |
 | `color c` | colour 0 ... 15 on the control surface |
 
-A **scene / group / item** points to a diffusion: `sgi 1 2 3` is the 3rd number of group 2 of scene 1. To load a
-diffusion by `sgi`, declare it in a group: `scene 1 group 1 10 11 12`.
+A **bank / group / item** points to a diffusion: `sgi 1 2 3` is the 3rd number of group 2 of bank 1. To load a
+diffusion by `sgi`, declare it in a group: `bank 1 group 1 10 11 12`.
 
 ## 3. Loudspeaker positions (`hppos`)
 
@@ -692,8 +692,9 @@ The user can also add a module by hand: Shift + right clic in the window, Studio
 |---|---|
 | `Global` | the general settings: **Inputs n, Outputs n** (the channels used, 2 ... 128, chosen by hand in cells 0 and 1: no settings keyword), the current projector, Run / Hold / Freeze, the configuration file (File 1 ... 9), Volume and Adjust faders, one volume fader per projector |
 | `Projectors` | the 16 projectors at a glance: state (Off, Active, Mute, Solo), mode; clic: Active / Mute |
-| `Projector A` ... `Projector H` | one projector each (A shows projector 1, B projector 2 ...): state, mode, scene/group/item, diffusion, morphing, blur, volume, source, input/output diffusions |
+| `Projector A` ... `Projector H` | one projector each (A shows projector 1, B projector 2 ...): state, mode, bank/group/item, diffusion, morphing, blur, volume, source, input/output diffusions |
 | `Configurations` | three views (cell 1): the diffusions, the sources, the loudspeaker layouts (`Speakers`: the named layouts and the one in use; left click: put in use; right click: edit in Edit A ... D, rename, copy, export, delete); export of the configuration |
+| `Banks` | the banks of diffusions (named Scenes until December 2026): 16 banks of 16 groups of 16 items, edited, copied, exported |
 | `Conf Editor` | a matrix editor of the weights of a diffusion |
 | `Trajectories` | the library of trajectories |
 
@@ -764,8 +765,8 @@ Outputs 8.
 
 ```
 // Example 1 : a stereo (channels 1-2) on a ring of 8 loudspeakers.
-// Five diffusions in group 1 of scene 1 ; projector 1 plays them by hand (preset 1) or at random (preset 2).
-// CAUTION : clear erases the diffusions, scenes, presets, sources and loudspeakers of the project.
+// Five diffusions in group 1 of bank 1 ; projector 1 plays them by hand (preset 1) or at random (preset 2).
+// CAUTION : clear erases the diffusions, banks, presets, sources and loudspeakers of the project.
 var r = settings(data(
     clear
     vol 0  vadj 0  morpht 3
@@ -776,7 +777,7 @@ var r = settings(data(
     conf 5 "Croise"      : 1 > 2, 4 ; 2 > 1, 7 ;
     end
     // Random 1 draws among the 16 items of the group : the 5 diffusions repeated, none empty
-    scene 1
+    bank 1
     group 1   1 2 3 4 5   1 2 3 4 5   1 2 3 4 5   3
     end
     prop 1 (default Active Manual morpht 4 sgi 1 1 1)              // by hand, starting on "Frontal"
@@ -787,7 +788,7 @@ print(sprintf(0, "Example 1 : %d", r));    // 0 : everything was read
 wait(0.5);
 ```
 
-To go to the random mode later: `settings(data( pload 1 2 ; ));`. In the module *Projector A*, the cells Scene,
+To go to the random mode later: `settings(data( pload 1 2 ; ));`. In the module *Projector A*, the cells Bank,
 Group, Item and Config choose the diffusion by hand.
 
 ## 2. A stereo turning slowly around the room (spatial projector)
@@ -809,7 +810,7 @@ var r = settings(data(
     remove conf 1  remove prop 1
     // the projector passes its two channels unchanged to the source
     conf 1 "Stereo" : 1 > 1 ; 2 > 2 ;
-    scene 1  group 1  1
+    bank 1  group 1  1
     end
     prop 1 (default Active Manual sgi 1 1 1 space 1)
     pload 1 1 ;
@@ -925,7 +926,7 @@ A line `ERR: nnnn ...` of the System Log, or the result `nnnn` of `settings(...)
 are in French (the language of the CMGS sources): translate them for the user. `tous`: every CMGS plugin.
 In the module *mSL Console*, `? nnnn` shows the explanation and the detail of the last occurrence.
 
-Families: 02xx the configuration (conf, scene, group, prop, actions); 08xx user modules; 1xxx to 23xx the
+Families: 02xx the configuration (conf, bank, group, prop, actions); 08xx user modules; 1xxx to 23xx the
 language (compilation, execution) and the shared rubrics (Layout, GUI, Curve); 24xx and 25xx the Espaces
 settings blocks (hppos, Edit, MetaSurface, Sound Brush, Space, Listener ...).
 
@@ -947,7 +948,7 @@ settings blocks (hppos, Edit, MetaSurface, Sound Brush, Space, Listener ...).
 - **0218** (Espaces) Table de diffusion : temps de morphing incorrect (morpht).
 - **0219** (Espaces) Table de diffusion : mode incorrect (opmod).
 - **0220** (Espaces) Table de diffusion : délai aléatoire incorrect (rdelay).
-- **0222** (Espaces) Table de diffusion : numéro de scène attendu.
+- **0222** (Espaces) Table de diffusion : numéro de banque attendu.
 - **0223** (Espaces) Settings : ce préset (prop) est déjà défini, et différent ; le chargement est annulé (règle redefine Cancel, par défaut pour prop ; voir redefine Warn, Keep, Replace).
 - **0224** (Espaces) Table de diffusion : numéro de préset ou parenthèse attendus après prop.
 - **0225** (Espaces) Table de diffusion : numéro de préset ou parenthèse attendus après prop.
@@ -958,7 +959,7 @@ settings blocks (hppos, Edit, MetaSurface, Sound Brush, Space, Listener ...).
 - **0230** (Espaces) Table de diffusion : diffusion non définie (indiff, outdiff, config) : elle doit être déclarée avant le préset.
 - **0231** (Espaces) Table de diffusion : numéro de diffusion attendu (indiff, outdiff, config).
 - **0233** (Espaces) Table de diffusion : numéro de diffusion attendu après defaultconf.
-- **0234** (Espaces) Table de diffusion : numéro de scène attendu (sgi, pad).
+- **0234** (Espaces) Table de diffusion : numéro de banque attendu (sgi, pad).
 - **0235** (Espaces) Table de diffusion : numéro de projecteur attendu (pload, psave, csave, pfreeze).
 - **0236** (Espaces) Table de diffusion : préset non défini (pload ; son numéro, ou son nom).
 - **0237** (Espaces) Table de diffusion : numéro ou nom de préset attendu (pload, psave).
@@ -1258,7 +1259,7 @@ settings blocks (hppos, Edit, MetaSurface, Sound Brush, Space, Listener ...).
 - **2513** (Espaces) `settings(data( Reverb ... ))` : après mod, une entrée est attendue (Decay, Damping, Size ; Dry p, Send p) ; après send, dry, mod Dry, mod Send, un numéro de projecteur de 1 à 24.
 - **2514** (Espaces) `settings(data( Reverb ... mod ... ))` : une source est attendue : B1 à B64 (ou 1 à 64), None ou Off.
 - **2515** (Espaces) Reverb, export : le script CMGS-auxiliary.eel ne tourne pas, est trop ancien ou est occupé, le texte est trop long, ou le fichier n’a pas pu être écrit.
-- **2516** (Espaces) Scenes, Type a number... : un numéro de configuration dans [0, 4094] est attendu (0 : l'item vidé ; un numéro non défini est gardé, marqué « n ? »).
+- **2516** (Espaces) Banks, Type a number... : un numéro de configuration dans [0, 4094] est attendu (0 : l'item vidé ; un numéro non défini est gardé, marqué « n ? »).
 - **2520** (Espaces) `settings(data( Listener X ... ))` : un point d’écoute A, B, C, D (ou 1 à 4) est attendu après Listener.
 - **2521** (Espaces) `settings(data( Listener ... ))` : une valeur hors de sa plage (channel 1 à 128 ou Auto ; level −60 à 24 dB ; at, room : des mètres, room 0,5 à 1000 ; yaw, roll −180 à 180 ; pitch −90 à 90 ; spacing 0 à 2 m ; angle 0 à 90 ; directivity 0 à 1 ; width 0 à 2 ; mindist 0,1 à 5 m ; outside 0, 1, 2 ou 4).
 - **2522** (Espaces) `settings(data( Listener ... ))` : un mot de la liste de la clé est attendu (output Off, Stereo ; mode Replace, Add ; mute On, Off ; pair AB, XY, ORTF, NOS, Blumlein, MS, Mono ; delays Real, Aligned ; gain Distance, None ; outside Off, On).

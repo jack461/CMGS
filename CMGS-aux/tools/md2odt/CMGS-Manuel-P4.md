@@ -97,7 +97,7 @@ plus utilisés : ils concernaient les anciens fichiers de configuration séparé
 | 0218 | Espaces | Table de diffusion : temps de morphing incorrect (morpht). |
 | 0219 | Espaces | Table de diffusion : mode incorrect (opmod). |
 | 0220 | Espaces | Table de diffusion : délai aléatoire incorrect (rdelay). |
-| 0222 | Espaces | Table de diffusion : numéro de scène attendu. |
+| 0222 | Espaces | Table de diffusion : numéro de banque attendu. |
 | 0223 | Espaces | Table de diffusion : le numéro de préset est déjà utilisé. |
 | 0224 | Espaces | Table de diffusion : numéro de préset ou parenthèse attendus après prop. |
 | 0225 | Espaces | Table de diffusion : numéro de préset ou parenthèse attendus après prop. |
@@ -108,7 +108,7 @@ plus utilisés : ils concernaient les anciens fichiers de configuration séparé
 | 0230 | Espaces | Table de diffusion : diffusion non définie (indiff, outdiff) : elle doit être déclarée avant le préset. |
 | 0231 | Espaces | Table de diffusion : numéro de diffusion attendu (indiff, outdiff). |
 | 0233 | Espaces | Table de diffusion : numéro de diffusion attendu après defaultconf. |
-| 0234 | Espaces | Table de diffusion : numéro de scène attendu (sgi, pad). |
+| 0234 | Espaces | Table de diffusion : numéro de banque attendu (sgi, pad). |
 | 0235 | Espaces | Table de diffusion : numéro de projecteur attendu (pload). |
 | 0236 | Espaces | Table de diffusion : préset non défini (pload). |
 | 0237 | Espaces | Table de diffusion : numéro de préset attendu (pload). |

@@ -20,7 +20,7 @@ composition et à la diffusion de musique concrète. Elle comprend principalemen
 | **FilePlayer** | lecture des fichiers sonores, pilotée par le Game Master |
 | **ScriptMaster** | édition, mise au point et exécution des scripts mSL |
 | **Interstys** | lignes à retard fractionnaires modulaires (lignes, lecteurs, écrivains, effets) |
-| **Espaces** | spatialisation sur un grand nombre de haut-parleurs (projecteurs, scènes, morphing) |
+| **Espaces** | spatialisation sur un grand nombre de haut-parleurs (projecteurs, banques, morphing) |
 | **MIDI_In**, **MIDIduino** | entrée de commandes MIDI et de capteurs vers le Game Master |
 | **GMAuxiliary.eel** | script REAPER (ReaScript) qui réalise pour les plug-ins ce qu'ils ne peuvent pas faire eux-mêmes |
 

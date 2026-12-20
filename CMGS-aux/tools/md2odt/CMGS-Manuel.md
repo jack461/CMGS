@@ -57,7 +57,7 @@ important a en outre son propre manuel, dans le dossier `CMGS-docs` :
 | Fichier | Contenu |
 |---|---|
 | `GameMaster-Manuel` | le Game Master : clips, modes de jeu et d'espace, banques, jeu automatique, playlog |
-| `Espaces-Manuel` | Espaces : projecteurs, scènes, trajectoires, configurations, APCmini |
+| `Espaces-Manuel` | Espaces : projecteurs, banques, trajectoires, configurations, APCmini |
 | `Interstys-Manuel` | Interstys : lignes, lecteurs, enregistreurs, effets, courbes, liens MIDI |
 | `MCBM-Manuel` | les gestionnaires de basses MCBM-64 et MCBM-128 |
 | `SmoothMultiLimiter-Manuel` | le limiteur multicanal |
@@ -101,7 +101,7 @@ jusqu'à 128 canaux en entrée et en sortie. Il a d'abord été conçu pour diff
 sur un grand nombre de haut-parleurs ; il permet aussi d'essayer la spatialisation d'une piste pendant la composition,
 ou de projeter en concert plusieurs sources (un instrument joué en direct, des pistes d'accompagnement).
 
-Il propose 16 **projecteurs** indépendants, des **scènes** et le passage progressif de l'une à l'autre (*morphing*),
+Il propose 16 **projecteurs** indépendants, des **banques** de configurations et le passage progressif d'une configuration à l'autre (*morphing*),
 des **trajectoires** dans un espace en trois dimensions, avec une vue 3D, des **configurations** de haut-parleurs
 décrites en mSL, et la commande depuis un contrôleur **AKAI APCmini**.
 

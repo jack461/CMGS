@@ -156,7 +156,7 @@ instant (les valeurs des cases, la loi, le volume et sa modulation, les permutat
 la bibliothèque : le Conf Editor la crée (le plus grand numéro libre au-dessous de « copy », 4094 ; le nom « SB3 nom » ou « SB3 frozen ») et
 l'enregistre aussitôt ; elle devient la configuration courante de son anneau. Les diffusions d'entrée et de sortie du
 projecteur n'y sont pas : un projecteur qui charge la configuration applique les siennes. Rien ne sonne (aucune case
-active) : rien n'est créé, le journal le dit. On garde ainsi un état trouvé au pinceau, pour le rappeler par une scène,
+active) : rien n'est créé, le journal le dit. On garde ainsi un état trouvé au pinceau, pour le rappeler par une banque,
 le placer sur une MetaSurface ou le retoucher dans le Conf Editor.
 
 ## Les panneaux Power et Brush

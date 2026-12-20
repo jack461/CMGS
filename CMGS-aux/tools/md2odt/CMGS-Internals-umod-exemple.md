@@ -141,7 +141,7 @@ réglages existants, rangés à sa façon.
 |--|---------|-------------|
 | 1 | Espaces n'a aucun module utilisateur (`mSL_gui_ops` y est vide) | la bibliothèque commune `mSL_UserModules` (étapes 1 et 5 du projet) |
 | 2 | La liaison d'un élément à un réglage (`bind`) n'existe nulle part : les anciens modules ne liaient que des paramètres JSFX, et Espaces n'a plus que les curseurs génériques Ctl 1 … 64 | une table, par application, des réglages liables : leur nom (`Projector p status`, `volume`, `morph`, `mode`…), leur plage, leur format, la fonction qui les lit et celle qui les écrit (les requêtes `prv_Request` d'Espaces le font déjà pour les pads des projecteurs) |
-| 3 | Aucun moyen de charger une diffusion par son numéro dans un projecteur : un préset (`prop`) charge une diffusion par sa scène, son groupe et son item (`sgi`) | une clé `conf n` dans les présets (`prop 900 (conf 900)`, puis `pload 1 900`), ou un mot-clé direct `pconf p n` |
+| 3 | Aucun moyen de charger une diffusion par son numéro dans un projecteur : un préset (`prop`) charge une diffusion par sa banque, son groupe et son item (`sgi`) | une clé `conf n` dans les présets (`prop 900 (conf 900)`, puis `pload 1 900`), ou un mot-clé direct `pconf p n` |
 | 4 | Pas d'élément « ligne éditable » ni « matrice » dans les modules utilisateurs | l'élément `diffusion` : une ligne éditable en place (curseur, sélection, Cmd+V ; les invites actuelles de `ui-lib` sont des fenêtres de saisie, pas des lignes en place), analysée à chaque touche par l'analyse des configurations (sur une zone de travail : une erreur ne touche pas la diffusion en place), et une matrice en lecture qui écrit les gains en nombres |
 | 5 | Les événements n'ont qu'un code et deux paramètres (`event_Notify`) | un bloc de données par événement, gardé jusqu'à ce que la fonction l'ait lu |
 | 6 | Les diffusions n'ont qu'un numéro | les diffusions nommées : `conf "Proj-1" : …` (un nom ou un numéro, au choix) ; le nom reçoit un numéro libre, gardé avec le projet |
@@ -256,7 +256,7 @@ Avec cette étape, le module « Global » d'Espaces a deux actions de plus dans 
 - **Clear All** : chaque projecteur revient à son état de départ, comme dans une nouvelle instance, mais tous sont
   arrêtés, le projecteur 1 aussi (décision de l'auteur, 12 décembre 2026) ; le projecteur 1 reste le projecteur courant. Le morphing, le flou, le délai aléatoire et l'Hyper Slider
   reprennent leurs valeurs par défaut. Le volume revient à 0 dB, sans diffusion d'entrée ni de sortie, sans source. La
-  scène, le groupe et l'item reviennent à 1. Avant cela, tout ce qui agit d'autre sur le son est débranché et remis à
+  banque, le groupe et l'item reviennent à 1. Avant cela, tout ce qui agit d'autre sur le son est débranché et remis à
   zéro : les threads mSL sont tués ; les MetaSurfaces et les Sound Brushes rendent leurs projecteurs, leur bibliothèque
   est vidée et leurs vues passent en Edit ; les métas et les blocs de modulation sont effacés ; les entrées de
   modulation des projecteurs et des réverbérations sont retirées ; les réverbérations reprennent leurs réglages par
@@ -311,12 +311,12 @@ Réalisation : `umd_DiffToggle(b, p, i, j)` (lit les poids par `umd_HostDiffGet`
   le clic dans la ligne ; une neuvième fonction de l'application, `umd_HostDiffOn(o, n, c)`, que `umd_HostDiffSet`
   appelle aussi après avoir défini la configuration.
 - correction après l'essai de l'auteur : la première interaction donnait l'ancienne configuration du projecteur (sa
-  scène, son groupe et son item 1) ; Clear All laisse au projecteur le numéro de la configuration du module, mais le fait
+  banque, son groupe et son item 1) ; Clear All laisse au projecteur le numéro de la configuration du module, mais le fait
   choisir de nouveau. Un projecteur qui n'est pas actif reçoit donc toujours la configuration, même si son numéro n'a pas
   changé, et son état est demandé en dernier. Le menu dit maintenant « Clear All (all the projectors off, nothing else
   acts on the sound) ».
 - seconde correction : la cause réelle. Un projecteur qui quitte Off perd son choix (`updpstatus` : `prx_newchoice` à -1) ;
-  dans le même `@block`, la boucle des projecteurs prenait alors sa scène, son groupe et son item, et oubliait la
+  dans le même `@block`, la boucle des projecteurs prenait alors sa banque, son groupe et son item, et oubliait la
   configuration demandée par `prv_rConf`. Une configuration chargée telle quelle (hors des groupes) marque maintenant le
   choix comme fait (`prv_Apply`, `Espaces-Projectors`). Vérifié par un essai automatique avec un crochet temporaire : avant
   la correction, la configuration 121 (item 1) après l'interaction ; après, celle du module.

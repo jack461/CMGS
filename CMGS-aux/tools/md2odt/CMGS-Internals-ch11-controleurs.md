@@ -103,7 +103,7 @@ d'Espaces (chapitre « La surface de contrôle AKAI APCmini ») décrit son usag
 
 - les projecteurs : le projecteur courant, son état (Off, Active, Mute, Solo), son volume, l'ajustement de volume ;
 - les diffusions : les 16 du groupe courant, les 16 du pad, les 64 qui suivent le début du pad ; les groupes ; les
-  scènes ; les présets de projecteurs ; les paquets d'actions ;
+  banques ; les présets de projecteurs ; les paquets d'actions ;
 - le morphing (Run, Hold, Freeze ; son temps), le mode aléatoire et son délai, l'hyper slider et son ambitus, le flou
   (*Blur*) ;
 - l'écran Live : l'horloge et le chronomètre, l'affichage graphique.
@@ -146,7 +146,7 @@ Deux mécanismes communs existent déjà en gmem :
 |----------------|----------------------------------|--------------------|------------------------------|
 | régler une grandeur continue | volume d'un projecteur, temps de morphing, flou, gain d'un écrivain, Ctl k | fader, potentiomètre, encodeur | position (fader motorisé, couronne de diodes, rangée de pads en barre-graphe) ; désynchronisation |
 | basculer un état | Mute et RecArm (Interstys), Run / Hold / Freeze, manuel / aléatoire, Off / Active / Mute / Solo | touche (bascule), appui long | diode allumée ou éteinte, une couleur par état |
-| choisir dans un ensemble | projecteur courant, groupe, scène, diffusion, préset, banque | rangée ou grille de pads, fader (la scène) | l'élément choisi éclairé |
+| choisir dans un ensemble | projecteur courant, groupe, banque, diffusion, préset, banque de projecteurs | rangée ou grille de pads, fader (la banque) | l'élément choisi éclairé |
 | déclencher | paquet d'actions, choix au hasard, chargement d'une diffusion ; plus tard, lancer des clips | pad, touche | bref accusé de réception |
 | changer de contexte | pages, banques, Shift (1 à 8 / 9 à 16), projecteur courant | touches | diode de la page, clignotement de la variante |
 | informer | boîtes de l'écran Live, horloge, position d'un fader, couleur d'un préset ou d'un groupe de projecteurs | diodes, afficheurs | |

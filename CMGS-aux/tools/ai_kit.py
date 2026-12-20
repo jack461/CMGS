@@ -49,7 +49,7 @@ def errors():
         "are in French (the language of the CMGS sources): translate them for the user. `tous`: every CMGS plugin.",
         "In the module *mSL Console*, `? nnnn` shows the explanation and the detail of the last occurrence.",
         "",
-        "Families: 02xx the configuration (conf, scene, group, prop, actions); 08xx user modules; 1xxx to 23xx the",
+        "Families: 02xx the configuration (conf, bank, group, prop, actions); 08xx user modules; 1xxx to 23xx the",
         "language (compilation, execution) and the shared rubrics (Layout, GUI, Curve); 24xx and 25xx the Espaces",
         "settings blocks (hppos, Edit, MetaSurface, Sound Brush, Space, Listener ...).",
         "",

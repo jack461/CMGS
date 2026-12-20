@@ -15,8 +15,8 @@ Outputs 8.
 
 ```
 // Example 1 : a stereo (channels 1-2) on a ring of 8 loudspeakers.
-// Five diffusions in group 1 of scene 1 ; projector 1 plays them by hand (preset 1) or at random (preset 2).
-// CAUTION : clear erases the diffusions, scenes, presets, sources and loudspeakers of the project.
+// Five diffusions in group 1 of bank 1 ; projector 1 plays them by hand (preset 1) or at random (preset 2).
+// CAUTION : clear erases the diffusions, banks, presets, sources and loudspeakers of the project.
 var r = settings(data(
     clear
     vol 0  vadj 0  morpht 3
@@ -27,7 +27,7 @@ var r = settings(data(
     conf 5 "Croise"      : 1 > 2, 4 ; 2 > 1, 7 ;
     end
     // Random 1 draws among the 16 items of the group : the 5 diffusions repeated, none empty
-    scene 1
+    bank 1
     group 1   1 2 3 4 5   1 2 3 4 5   1 2 3 4 5   3
     end
     prop 1 (default Active Manual morpht 4 sgi 1 1 1)              // by hand, starting on "Frontal"
@@ -38,7 +38,7 @@ print(sprintf(0, "Example 1 : %d", r));    // 0 : everything was read
 wait(0.5);
 ```
 
-To go to the random mode later: `settings(data( pload 1 2 ; ));`. In the module *Projector A*, the cells Scene,
+To go to the random mode later: `settings(data( pload 1 2 ; ));`. In the module *Projector A*, the cells Bank,
 Group, Item and Config choose the diffusion by hand.
 
 ## 2. A stereo turning slowly around the room (spatial projector)
@@ -60,7 +60,7 @@ var r = settings(data(
     remove conf 1  remove prop 1
     // the projector passes its two channels unchanged to the source
     conf 1 "Stereo" : 1 > 1 ; 2 > 2 ;
-    scene 1  group 1  1
+    bank 1  group 1  1
     end
     prop 1 (default Active Manual sgi 1 1 1 space 1)
     pload 1 1 ;

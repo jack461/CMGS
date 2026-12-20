@@ -28,7 +28,7 @@ d'accompagnement) sur l'ensemble des haut-parleurs.
 | Canaux d'entrée et de sortie | 128 | ceux de la piste ; réglables (module Global) |
 | Projecteurs (diffuseurs) | 16 | indépendants, fonctionnant simultanément |
 | Diffusions | 4095 | numérotées de 1 à 4095 |
-| Scènes | 16 | chacune de 16 groupes de 16 items |
+| Banques | 16 | chacune de 16 groupes de 16 items |
 | Channel sets | 511 | sélection et permutation de canaux |
 | Présets de projecteurs | 512 | numérotés de 0 à 511, chargés par le fichier de configuration ou l'APCmini |
 | Paquets d'actions | 16 | de 8 actions chacun |
@@ -66,7 +66,7 @@ Sont sauvés avec le projet REAPER (ou un préset) :
 - le volume de chaque projecteur (module Global) ;
 - le thème, la taille et le style d'affichage.
 
-Les réglages des projecteurs autres que le projecteur courant ne sont pas sauvés. Les diffusions, les scènes, les sets
+Les réglages des projecteurs autres que le projecteur courant ne sont pas sauvés. Les diffusions, les banques, les sets
 et les présets ne le sont pas non plus : ils sont relus dans le fichier de configuration à chaque lancement (un préset
 chargé par `pload` peut ainsi régler chaque projecteur au démarrage).
 
@@ -110,17 +110,17 @@ Chaque projecteur a son état (Off, Active, Mute ou Solo), son mode de fonctionn
 slider), sa diffusion courante, son temps de morphing, son volume. L'un d'eux est le **projecteur courant** : c'est
 celui que règlent les curseurs du plug-in et la surface de contrôle.
 
-## Scènes, groupes et items
+## Banques, groupes et items
 
-Les diffusions sont rangées dans des **scènes**. Une scène est un ensemble de 256 items, arrangés en 16 **groupes** de
-16 **items** ; chaque item est un numéro de diffusion. Choisir une scène, un groupe et un item revient donc à choisir
-une diffusion ; l'item résultant porte le numéro 16 × (groupe − 1) + (item − 1), de 0 à 255, dans sa scène.
+Les diffusions sont rangées dans des **banques**. Une banque est un ensemble de 256 items, arrangés en 16 **groupes** de
+16 **items** ; chaque item est un numéro de diffusion. Choisir une banque, un groupe et un item revient donc à choisir
+une diffusion ; l'item résultant porte le numéro 16 × (groupe − 1) + (item − 1), de 0 à 255, dans sa banque.
 
 ## Diffusion virtuelle
 
 Il se peut que la diffusion de numéro N ne soit pas définie, mais que N+1, N+2… N+p le soient. N représente alors une
 **diffusion virtuelle**, qui correspond à ce groupe de p diffusions définies : choisir la diffusion N revient à choisir
-une diffusion au hasard parmi ces p diffusions. On accède ainsi, avec 256 items par scène, à bien plus de diffusions
+une diffusion au hasard parmi ces p diffusions. On accède ainsi, avec 256 items par banque, à bien plus de diffusions
 effectives.
 
 # L'interface
@@ -172,7 +172,7 @@ un réglage dans un pad revient à déplacer le curseur correspondant.
 | Volume adjust. (dB) | l'ajustement du volume, de −20 à +20 dB ; le gain est la somme des deux |
 | Volume Responsivity (s) | la durée des changements de volume (0,01 à 60 s), et des mises en route et arrêts des projecteurs |
 | Input Channels, Output Channels | le nombre de canaux utilisés en entrée et en sortie |
-| Scene, Group, Item | le choix de la diffusion du projecteur courant (1 à 16 chacun) |
+| Bank, Group, Item | le choix de la diffusion du projecteur courant (1 à 16 chacun) |
 | Morphing time (s) | la durée du passage d'une diffusion à une autre (0,01 à 60 s) |
 | Blur | le passage progressif en mono : à 0, chaque canal garde son individualité ; à 100, la somme des entrées est répartie sur toutes les sorties |
 | Operating mode | Off, Manual, Random 1, 2, 4, 8, 16, Hyper Slider |
@@ -181,7 +181,7 @@ un réglage dans un pad revient à déplacer le curseur correspondant.
 | Random delay (s) | le délai moyen entre deux changements aléatoires (0,01 à 900 s) |
 | Hyper Slider, Ambitus | la position de l'hyper slider (0 à 1) et le nombre de diffusions qu'il parcourt (2 à 8) |
 
-Les réglages d'un projecteur (état, mode, scène, groupe, item, morphing, flou, délai, hyper slider) sont ceux du
+Les réglages d'un projecteur (état, mode, banque, groupe, item, morphing, flou, délai, hyper slider) sont ceux du
 projecteur courant : changer de projecteur courant affiche ses propres valeurs.
 
 # Le module Global
@@ -225,7 +225,7 @@ projet). Le pad a deux lignes :
 | 0 | Projector n (vert : le projecteur courant) | gauche : le suivant ; droit : menu |
 | 1 | l'état : Off (gris), Active (vert), Mute (rouge), Solo (jaune) | gauche : Active ↔ Mute ; droit : menu |
 | 2 | le mode : Off, Manual, Random 1 à 16, Hyper Slider | menu |
-| 3, 4, 5 | Scene, Group, Item | menu (1 à 16) |
+| 3, 4, 5 | Bank, Group, Item | menu (1 à 16) |
 | 6 | New config : une nouvelle diffusion au hasard (selon le mode) | gauche |
 | 7 | Current, ou Make current | gauche : le rend courant |
 | 8 | Morph : le temps de morphing | potentiomètre ; droit : menu |
@@ -250,7 +250,7 @@ du menu des modules.
 - La grille : une cellule par projecteur, avec son numéro et son mode (« P3 Rnd 4 » ; le projecteur courant entre
   crochets), colorée par son état comme dans les vues. Clic gauche : Active ↔ Mute ; Alt + clic gauche : le montre dans
   une vue Projector de l'onglet ; clic droit : un menu (Make current, les états, Show in a view, Show in a new view).
-- Le texte : le projecteur sous la souris (état, mode, scène, groupe, item, diffusion, volume, niveau).
+- Le texte : le projecteur sous la souris (état, mode, banque, groupe, item, diffusion, volume, niveau).
 
 # Le module Space 3D
 
@@ -388,9 +388,9 @@ de gauche, le droit sur tous ceux de droite.
 Une écriture telle que `conf 33 : 1 > 1 0 ;` est autorisée : elle donne une matrice nulle, qui peut servir à faire un
 fondu d'entrée ou de sortie.
 
-## Scènes et groupes
+## Banques et groupes
 
-Une scène est introduite par le mot-clé `scene` suivi de son numéro (1 à 16), puis de descriptions de groupes. Un
+Une banque est introduite par le mot-clé `bank` suivi de son numéro (1 à 16), puis de descriptions de groupes. Un
 groupe est introduit par `group`, suivi de son numéro (1 à 16), puis d'une liste de 1 à 16 numéros de diffusions
 (définies ou virtuelles) ; un groupe incomplet est complété par des 0.
 
@@ -418,7 +418,7 @@ conf  22     1 > 1 ; 2 > 2 ;
 conf  31 :   1>1 ; 2>2 ; 3>3 ; 4>4 ;
 conf  32 :   1>4 ; 2>3 ; 3>2 ; 4>1 ;
 end
-scene 1
+bank 1
 group 1 :
     16 17 18 3 4 5 6 7 8
 group 2 : 21 22
@@ -438,9 +438,9 @@ termine une suite de déclarations.
 
 | Mot-clé | Rôle |
 |-------------------------|---------------------------------------------------------------------------|
-| clear | efface toutes les définitions (diffusions, sets, scènes, présets) |
+| clear | efface toutes les définitions (diffusions, sets, banques, présets) |
 | conf n, diff n | une diffusion (voir plus haut) ; `dB v` après le numéro : son volume global |
-| scene n | une scène (1 à 16), suivie de ses groupes |
+| bank n | une banque (1 à 16), suivie de ses groupes |
 | group n | un groupe (1 à 16), suivi de 1 à 16 numéros de diffusions |
 | set n | un channel set (1 à 511) : une suite sans répétition de numéros de canaux, de 1 à 128 |
 | vol v | la valeur initiale du Volume, de −120 à 0 dB |
@@ -456,7 +456,7 @@ termine une suite de déclarations.
 | actions n : ... ; | un paquet d'actions (voir plus bas) |
 | hppos h < x y z, ... ; | la position des haut-parleurs h (x, y, z entre −5 et 5), pour l'écran Live et le module Space 3D |
 | bgcolor c1 c2 | les couleurs limites du fond de l'écran Live (0xRRGGBB) |
-| end | ferme les déclarations conf, group, scene… (facultatif) |
+| end | ferme les déclarations conf, group, bank… (facultatif) |
 
 Si aucune diffusion n'est trouvée pour un item, le plug-in utilise la diffusion `defaultconf` ; si elle n'est pas
 définie non plus, une stéréo classique sur les canaux 1 et 2 (`1 > 1 ; 2 > 2 ;`).
@@ -473,9 +473,9 @@ déclarations possibles sont :
 - le mode : `Manual`, `Random1`, `Random2`, `Random4`, `Random8`, `Random16` ou `HyperSlider` ;
 - `morpht t` : le temps de morphing (0,01 à 60 s) ; `rdelay t` : le délai des changements aléatoires (0,01 à 900 s) ;
 - `inset n`, `outset n` : les channel sets utilisés en entrée et en sortie ;
-- `sgi s g i` : la scène, le groupe et l'item de la diffusion chargée aussitôt ;
+- `sgi s g i` : la banque, le groupe et l'item de la diffusion chargée aussitôt ;
 - `pad s g i` : le point de départ d'une suite de 16 diffusions accessibles sur le pad de l'APCmini (`pad 1 1 1` : les
-  16 premières diffusions des déclarations scene et group) ;
+  16 premières diffusions des déclarations bank et group) ;
 - `color c` : une couleur (0 à 15), qui distingue ce préset sur la surface de contrôle.
 
 Au chargement d'un préset, ses valeurs qui ne sont pas indéfinies remplacent celles du projecteur : un préset peut ne
@@ -486,7 +486,7 @@ prop 15 (Active Manual sgi 3 2 8 morpht 12)
 prop 16 (Off)
 ```
 
-le préset 15 active un projecteur, en chargeant la diffusion 8 du groupe 2 de la scène 3, avec un morphing de 12
+le préset 15 active un projecteur, en chargeant la diffusion 8 du groupe 2 de la banque 3, avec un morphing de 12
 secondes ; le préset 16 arrête le projecteur.
 
 ## Les paquets d'actions
@@ -559,8 +559,8 @@ canaux 3-4 et 5-6. Le plug-in reçoit ainsi six canaux, qu'il projette sur les 3
 
 ## Choisir une diffusion
 
-La scène, le groupe et l'item (curseurs, vues Projector, APCmini) choisissent une diffusion parmi les 4096 items des
-scènes. L'item désigne une diffusion définie, une diffusion virtuelle, ou une diffusion qui n'existe pas : dans ce cas,
+La banque, le groupe et l'item (curseurs, vues Projector, APCmini) choisissent une diffusion parmi les 4096 items des
+banques. L'item désigne une diffusion définie, une diffusion virtuelle, ou une diffusion qui n'existe pas : dans ce cas,
 le plug-in utilise la diffusion par défaut (voir `defaultconf`). La cellule Config d'une vue Projector donne le numéro
 de la diffusion effectivement utilisée.
 
@@ -639,7 +639,7 @@ principale (bouton 7), elles ont les fonctions suivantes :
 | 6 | état du projecteur courant : éteint (Off), vert (Active), rouge (Mute), jaune (Solo). Un appui bref passe d'un état actif à un autre ; un appui d'au moins trois secondes le met à Off. |
 | 8 | la ligne d'état des projecteurs 1 à 8, avec les mêmes couleurs et les mêmes appuis que la touche 6. |
 | 9 | cette ligne et la suivante, éclairées en jaune, représentent les 16 diffusions du groupe courant, numérotées de gauche à droite : de 9 à 16 sur la ligne du haut (la troisième du pad), de 1 à 8 sur celle du dessous. Un appui charge directement la diffusion : elle s'éclaire en rouge un instant, puis en vert jusqu'au choix d'une autre. |
-| 10 | cette ligne et la suivante, éclairées en vert, représentent les 16 groupes de la scène courante, numérotés de la même façon. Un appui change de groupe, sans changer de diffusion : le groupe s'éclaire en rouge un instant, puis en jaune. |
+| 10 | cette ligne et la suivante, éclairées en vert, représentent les 16 groupes de la banque courante, numérotés de la même façon. Un appui change de groupe, sans changer de diffusion : le groupe s'éclaire en rouge un instant, puis en jaune. |
 | 11 | cette ligne et la suivante, éclairées en jaune, représentent les 16 diffusions du `pad`, déclarées dans le fichier de configuration et toujours accessibles. Un appui charge directement la diffusion, comme pour la touche 9. |
 | 12 | cette rangée de 8 boutons choisit le projecteur courant (1 à 8), celui sur lequel agissent les réglages et les choix de diffusion. Son bouton est allumé fixe si le projecteur est actif, clignotant s'il est Off ou Mute. Un appui prolongé (1 à 6 secondes) le fait passer d'Active à Mute, et inversement. |
 | 13 | la touche Shift rallume toutes les diodes du contrôleur (par exemple quand il a été débranché puis rebranché). |
@@ -654,7 +654,7 @@ dont la durée est la Volume Responsivity.
 | 15 | le temps de morphing |
 | 16 | le délai des changements aléatoires |
 | 17 | la Volume Responsivity |
-| 18 | la scène |
+| 18 | la banque |
 | 19 | l'hyper slider |
 | 20 | l'ambitus de l'hyper slider |
 | 21 | le flou (Blur) : la part du son des canaux sélectionnés envoyée sur tous les canaux de l'installation |
@@ -763,7 +763,7 @@ position, puis « Set Table end - xErr = n ».
 | 219 | mode incorrect (opmod) |
 | 220 | délai aléatoire incorrect (rdelay) |
 | 221 | numéro de set attendu après remove set |
-| 222 | numéro de scène attendu |
+| 222 | numéro de banque attendu |
 | 223 | le numéro de préset est déjà utilisé |
 | 224, 225 | numéro de préset ou parenthèse attendus après prop |
 | 226, 227 | déclaration incorrecte dans un préset |
@@ -773,7 +773,7 @@ position, puis « Set Table end - xErr = n ».
 | 231 | numéro de set attendu (inset, outset) |
 | 232 | numéro de canal répété dans un set |
 | 233 | numéro de diffusion attendu après defaultconf |
-| 234 | numéro de scène attendu (sgi, pad) |
+| 234 | numéro de banque attendu (sgi, pad) |
 | 235 | numéro de projecteur attendu (pload) |
 | 236 | préset non défini (pload) |
 | 237 | numéro de préset attendu (pload) |

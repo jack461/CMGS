@@ -24,10 +24,10 @@ value is in dB (-6 is 0.5012), 0 is silence, positive values are normalized per 
 gives 0.707 on each). Numbers 1 ... 4095; up to 4095 diffusions in a project. An optional name and global level:
 `conf 12 "tutti" dB -6 : ...`.
 
-## Scenes, groups, items
+## Banks, groups, items
 
-Diffusions are arranged in 16 **scenes** of 16 **groups** of 16 **items**: an item holds a diffusion number. Choosing
-a scene, a group and an item chooses a diffusion. An undefined number N followed by defined N+1 ... N+p is a *virtual
+Diffusions are arranged in 16 **banks** of 16 **groups** of 16 **items**: an item holds a diffusion number. Choosing
+a bank, a group and an item chooses a diffusion. An undefined number N followed by defined N+1 ... N+p is a *virtual
 diffusion*: choosing it picks one of them at random.
 
 ## Projector

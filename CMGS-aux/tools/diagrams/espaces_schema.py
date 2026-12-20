@@ -64,7 +64,7 @@ box(20, 14, 1660, 180, fill='#f2f6fc', stroke=CTL, dash=True, r=14)
 text(40, 40, 'Contrôle : ne traite pas le son, écrit la matrice M ou règle les paramètres', 22, anchor='start',
      weight='bold', color=CTL)
 cy, ch = 60, 110
-ctl = [(40, 190, 'Diffusions\nscènes, groupes,\nitems, morphing'), (245, 150, 'Hyper\nSlider'),
+ctl = [(40, 190, 'Diffusions\nbanques, groupes,\nitems, morphing'), (245, 150, 'Hyper\nSlider'),
        (410, 150, 'Conf\nEditor'), (575, 200, 'MetaSurface\n+ trajectoire'), (790, 200, 'Sound Brush\n+ trajectoire')]
 for x, w, t in ctl:
     box(x, cy, w, ch, t, stroke=CTL, size=21, color=CTL)

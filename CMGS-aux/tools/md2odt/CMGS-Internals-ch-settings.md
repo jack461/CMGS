@@ -111,7 +111,7 @@ l'aller-retour se vérifie ainsi : le texte du journal, rejoué comme script, pu
 |---|---|---|---|
 | Lieu | Haut-parleurs : `hppos`, dispositions nommées, repère, taille, activations | `hppos` | export existant |
 | | Sources des projecteurs spatiaux | `source` | existant |
-| Diffusion | Configurations, configuration par défaut, scènes et groupes | `conf`, `defaultconf`, `scene` | existant |
+| Diffusion | Configurations, configuration par défaut, banques et groupes | `conf`, `defaultconf`, `bank` | existant |
 | | Presets des projecteurs | `prop` | existant |
 | | Actions | | à écrire |
 | | État des projecteurs : actif, muet, solo, volume, configuration, mode, blur | `Projector n … End` | à écrire |

@@ -14,7 +14,7 @@ REAPER, version **7.25 or later**.
 | Application | Plugins | Role |
 |---|---|---|
 | **Game Master** | `GamePlayer`, with `FilePlayer`, `ScriptMaster`, `MIDI_In`, `MIDIduino` | Sampler and electroacoustic music generator: clip players, generator, scheduler, live control. `FilePlayer` is a sample reader driven by the Game Master, `ScriptMaster` an editor, debugger and runner of scripts, `MIDI_In` and `MIDIduino` bring MIDI and sensors into the Game Master. |
-| **Espaces** | `Espaces` | Spatialization of up to 128 inputs and outputs: projectors, scenes, morphing, 3D trajectories, configurations of the loudspeakers, control by an AKAI APCmini. Named Diffusion-3 until November 2026 (`Diffusion-3` stays, for the old projects). |
+| **Espaces** | `Espaces` | Spatialization of up to 128 inputs and outputs: projectors, banks of configurations, morphing, 3D trajectories, configurations of the loudspeakers, control by an AKAI APCmini. Named Diffusion-3 until November 2026 (`Diffusion-3` stays, for the old projects). |
 | **Interstys** | `Interstys` | Modular fractional delay: lines, readers (Stretch, Grains…), writers, effects (filters, saturation, feedback matrix, flanger, phaser, shimmer, reverb, noise, random…), curves, MIDI links; all these operations accept up to 128 channels. |
 
 These applications share **mSL**, a scripting language: scripts drive them, exchange messages, and describe their
@@ -196,7 +196,7 @@ REAPER, version **7.25 ou ultérieure**.
 | Application | Plugins | Rôle |
 |---|---|---|
 | **Game Master** | `GamePlayer`, avec `FilePlayer`, `ScriptMaster`, `MIDI_In`, `MIDIduino` | Échantillonneur et générateur de musique électroacoustique : lecteurs de clips, générateur, ordonnanceur, contrôle en direct. `FilePlayer` est un lecteur d'échantillons piloté par le Game Master, `ScriptMaster` un éditeur, débogueur et exécuteur de scripts, `MIDI_In` et `MIDIduino` font entrer le MIDI et les capteurs dans le Game Master. |
-| **Espaces** | `Espaces` | Spatialisation jusqu'à 128 entrées et sorties : projecteurs, scènes, morphing, trajectoires 3D, configurations des haut-parleurs, contrôle par un AKAI APCmini. Nommé Diffusion-3 jusqu'en novembre 2026 (`Diffusion-3` reste, pour les anciens projets). |
+| **Espaces** | `Espaces` | Spatialisation jusqu'à 128 entrées et sorties : projecteurs, banques de configurations, morphing, trajectoires 3D, configurations des haut-parleurs, contrôle par un AKAI APCmini. Nommé Diffusion-3 jusqu'en novembre 2026 (`Diffusion-3` reste, pour les anciens projets). |
 | **Interstys** | `Interstys` | Délai fractionnaire modulaire : lignes, lecteurs (Stretch, Grains…), écrivains, effets (filtres, saturation, matrice de réinjection, flanger, phaser, shimmer, réverbération, bruit, aléatoire…), courbes, liens MIDI ; toutes ces opérations acceptant jusqu'à 128 canaux. |
 
 Ces applications partagent **mSL**, un langage de script : les scripts les pilotent, échangent des messages, et
