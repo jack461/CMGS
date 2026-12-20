@@ -24,7 +24,7 @@ que l'on peut écouter ensemble :
    la leçon de SPEAR.
 
 Et une idée les relie : **la couleur est un lieu**. Dans les trois matières, chaque partie du son a sa place parmi les
-haut-parleurs, jusqu'à 128 canaux. MetaSynth ne connaît que la gauche et la droite ; l'auteur de SPEAR souhaitait une position
+haut-parleurs, jusqu'à 128 canaux. MetaSynth ne connaît que la gauche et la droite ; l'auteur de SPEAR souhaitait une position spatiale
 par partiel, sans l'avoir réalisée. C'est ce qui convient à un acousmonium.
 
 ## Les sources d'inspiration
