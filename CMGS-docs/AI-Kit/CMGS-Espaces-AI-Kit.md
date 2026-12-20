@@ -423,7 +423,7 @@ End
 | `mode` | `Trajectory` (the source follows the path), `Direct` (not spatial: the diffusion only), `Move` (fixed position, set by `at` or the mouse) |
 | `attached` | `On`, `Off` (Trajectory: the source on its path, or detached) |
 | `at x y z` | the position in Move or detached, -4 ... 4 (the room is -1 ... 1) |
-| `space` | `n` (1 ... 255), `Mono` or `None` |
+| `space` | `n` (1 ... 255), `Mono` (all the channels on one point), `Stereo` (two points, the channels 1 and 2) or `None` |
 | `law` | `Equal`, `Radius`, `DBAP` |
 | `reach` | 0 ... 3 |
 | `level` | -120 ... 12 dB |
@@ -621,6 +621,8 @@ Elements, top to bottom, each `kind [name] ["text"] keys`; **names: 8 characters
 | `separator` | a line |
 | `diffusion name` | a line where a diffusion is typed, and its matrix; `init "text"`, `conf n` or `conf "name"`; the weights as in `conf`: 1 by default, a negative one is in dB (`1 > 2 -6`) |
 | `matrix name` | a matrix of values shown (not edited by the mouse): `rows n cols n` (1 ... 128), `min`, `max` (the color scale, 0 and 1 by default), `fmt "%.2f"`, `scale dB` (min -60, max 0); `bind Projector n` (no setting): the current weights of the projector (its gains 0 ... 1, moving during a morphing), the size of the track; matrices that follow each other are shown side by side, with square cells as large as the room allows (up to 5 characters) |
+| `plan name` | the plan of the *Scène*: the room from above, up to 16 sounds placed with the mouse (one scene per Espaces; the module `Scène` is `CMGS-data/Scripts/Scene.mSL`: propose it to a beginner who wants to place sounds) |
+| `bind Sound n setting` | a sound of the *Scène* (`n` 1 ... 16; 0: the sound chosen on the plan): `level`, `width`, `reverb`, `decay` (sliders, dials, values), `list`, `options`, `tools` (pads) |
 | `bind Projector n setting` | binds the element to projector `n`: settings `status`, `mode`, `volume`, `morph`, `blur`, `delay`, `config` |
 
 A pad bound to `status` has its cells in the order Active, Mute, Solo, Off (its value, read by `umod(`get ...)`:
@@ -1016,6 +1018,7 @@ settings blocks (hppos, Edit, MetaSurface, Sound Brush, Space, Listener ...).
 - **0902** (Espaces) `umod(..., module, matrice ...)` : une commande invalide sur un élément `matrix` (`get`, `set`, `size`, `bind`, `on` seulement), une case hors de la matrice, un bloc attendu ou trop petit, une matrice qui montre les poids d’un projecteur (lecture seule), ou `size` / `bind` sur un élément qui n’est pas une matrice.
 - **0903** (Espaces) `call(`target, n, m, rows, cols [, t])` : n n’est pas le numéro d’un projecteur, m n’est pas un bloc ou ne contient pas rows × cols valeurs, rows et cols hors de 1 … 128, t négatif, un nombre d’arguments faux, ou le projecteur est piloté par une vue d’une MetaSurface ou d’une Sound Brush.
 - **0904** (Espaces) `umod(`menu, module, "A|B|C" [, `config [, c]])` : les articles ne sont pas une chaîne, un argument après eux n’est pas `config, ou la configuration cochée n’est pas un nombre.
+- **0905** (Espaces) Module utilisateur : l’élément `plan` n’existe que dans une application qui a un plan à montrer (la Scène d’Espaces).
 - **1001** (tous) Compilateur : mémoire insuffisante pour compiler.
 - **1002** (tous) Compilateur : débordement d'une table.
 - **1003** (tous) Compilateur : mémoire insuffisante pour la table des variables locales.

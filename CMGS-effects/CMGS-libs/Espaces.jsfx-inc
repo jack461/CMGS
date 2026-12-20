@@ -959,6 +959,8 @@ SP_NSRC = 256;  // the sources 1 ... 255
 SP_MAXP = 128;  // their points 1 ... 128
 SP_MONO = SP_NSRC; // (2026-12-10, the user) the source "Mono" of every projector : one point, all its channels on it ;
                    // always there, outside the table (no definition ; "space Mono" in a preset)
+SP_PAIR = SP_NSRC + 1; // (2026-12-20, the Scène) the source "Stereo" : two points, the channel 1 at (-1, 0, 0), the channel 2 at
+                   // (1, 0, 0) ; as Mono, outside the table ("space Stereo")
 sp_srcN = make_array(SP_NSRC);
 sp_srcP = make_array(SP_NSRC * SP_MAXP * 3);
 sp_defSeq = 0;
@@ -2009,7 +2011,7 @@ kxw_source = mSL_symbol("source"); // the sources of the spatial projectors (Esp
 kxw_use = mSL_symbol("use");           // (2026-12-01) "hppos use "name" ;" : the named layout of the speakers in use
 kxw_speakers = mSL_symbol("speakers"); // (2026-12-01) "source n : speakers [first [last]] ;" : an image of the speakers
 kxw_space = mSL_symbol("space");   // the source of a projector preset
-kxw_MonoU = mSL_symbol("Mono"); kxw_MonoL = mSL_symbol("mono"); // (2026-12-10) "space Mono" : the source Mono (SP_MONO)
+kxw_MonoU = mSL_symbol("Mono"); kxw_MonoL = mSL_symbol("mono"); kxw_StU = mSL_symbol("Stereo"); kxw_StL = mSL_symbol("stereo"); // (2026-12-10) "space Mono" : the source Mono (SP_MONO)
 kxw_trajectory = mSL_symbol("trajectory"); // the library of trajectories of the spatial projectors (Espaces-Spatial)
 kxw_closed = mSL_symbol("closed");
 kxw_open = mSL_symbol("open");
@@ -3145,6 +3147,13 @@ d3u_sMorph = umd_BindSet(i__o, "morph", i__m);
 d3u_sBlur = umd_BindSet(i__o, "blur", i__m);
 d3u_sDelay = umd_BindSet(i__o, "delay", i__m);
 d3u_sConf = umd_BindSet(i__o, "config", (1 << UMD_TY_VALUE) | (1 << UMD_TY_DIFF)); // ("conf" : a key of the diffusions)
+// (2026-12-20, the Scène, see Espaces-MiseEnScene ; after those of the projectors : the modules saved keep their indices) the
+// object Sound n (0 : the sound chosen on the plan) : its settings, in the order of mes_Get, mes_Cells ; the element plan
+d3u_oSnd = umd_BindObj("Sound", 16, 0); umd_boMin[d3u_oSnd] = 0; umd_plO = d3u_oSnd;
+d3u_sSnd = umd_BindSet(d3u_oSnd, "level", i__m);
+umd_BindSet(d3u_oSnd, "width", i__m); umd_BindSet(d3u_oSnd, "reverb", i__m); umd_BindSet(d3u_oSnd, "decay", i__m);
+umd_BindSet(d3u_oSnd, "list", 1 << UMD_TY_PAD); umd_BindSet(d3u_oSnd, "options", 1 << UMD_TY_PAD);
+umd_BindSet(d3u_oSnd, "tools", 1 << UMD_TY_PAD);
 // (2026-12-13) the button On/Off of the user modules : the status asked for each projector (status + 1 ; 0 : none)
 d3u_pwQ = make_array(projucnt + 1); memset(d3u_pwQ, 0, projucnt + 1);
 // (2026-12-14, the user) a projector taken by a user module (umd_HostDiffOn) : the module (its id, 0 : none ; the last one
@@ -3233,6 +3242,7 @@ TG_BS = 3 + matrsiz;
 tg_own = make_array(projucnt + 1); tg_relq = make_array(projucnt + 1); tg_pmod = make_array(projucnt + 1);
 tg_seq = make_array(projucnt + 1); tg_bseq = make_array(projucnt + 1);
 tg_buf = make_array(2 * projucnt * TG_BS);
+strcpy(#tg_by, "");       // (2026-12-20) who takes the projector (tg_Take), for the log ; "" : a script
 esp_kwTgt = mSL_symbol("target");
 esp_kwCpu = mSL_symbol("cpu"); // (2026-12-16) call(`cpu [, k]) : the load of the audio (see cpu_Upd)
 function tg_Err(msg) ( mSL_errX = 0903; mSL_ErrNote(0903, msg); Undef; );
@@ -3241,11 +3251,11 @@ function tg_Take(p) local(pro)
 (
     (ms_own[p] > 0) ? 0 : (
         !tg_own[p] ? (
-            tg_own[p] = 1; tg_relq[p] = 0;
+            tg_own[p] = (strlen(#tg_by) > 0) ? 2 : 1; tg_relq[p] = 0; // (2 : the Scène)
             pro = projectors + (p - 1) * projsize;
             (pro[prx_flgopmod] & (rndmodon | hypmodon)) ? (tg_pmod[p] = pro[prx_savopmod]; updtopmod(pro, 1, 0););
             (pro[prx_savprjst] === prx__statoff) ? updpstatus(pro, prx__statactive, 0);
-            sprintf(#tg_msg, "Projector %d : driven by a script (call(`target ...))", p); mSL_log(SysLogBox, #tg_msg);
+            sprintf(#tg_msg, "Projector %d : driven by %s", p, (strlen(#tg_by) > 0) ? #tg_by : "a script (call(`target ...))"); mSL_log(SysLogBox, #tg_msg);
         );
         1;
     );
@@ -3254,11 +3264,11 @@ function tg_Take(p) local(pro)
 function tg_Release(p) local(pro)
 (
     tg_own[p] ? (
+        sprintf(#tg_msg, "Projector %d : released%s, its configuration again", p, (tg_own[p] === 1) ? " by the script" : ""); mSL_log(SysLogBox, #tg_msg);
         tg_own[p] = 0; tg_relq[p] = 1;
         pro = projectors + (p - 1) * projsize;
         ((tg_pmod[p] > 1) && (pro[prx_savopmod] === 1)) ? updtopmod(pro, tg_pmod[p], 0);
         tg_pmod[p] = 0;
-        sprintf(#tg_msg, "Projector %d : released by the script, its configuration again", p); mSL_log(SysLogBox, #tg_msg);
     );
 );
 function tg_ReleaseAll() local(p) ( p = 1; loop(projucnt, tg_Release(p); p += 1;); );
@@ -3713,7 +3723,7 @@ function esp_XpPlace(q0, x, y, z, s, rx, ry, rz)
 function esp_XpSpace(p, fst) local(st, s, t, q, k, n)
 (
     st = sp_st + p * SP_SS; s = 0|serialBlock[Pr7_PrjSpace + p];
-    (s === SP_MONO) ? strcpy(#esp_f4, "Mono") : (s > 0) ? sprintf(#esp_f4, "%d", s) : strcpy(#esp_f4, "None");
+    (s === SP_MONO) ? strcpy(#esp_f4, "Mono") : (s === SP_PAIR) ? strcpy(#esp_f4, "Stereo") : (s > 0) ? sprintf(#esp_f4, "%d", s) : strcpy(#esp_f4, "None");
     sprintf(#esp_xl, "Space %d  mode %s  attached %s  at %s %s %s  space %s", p + 1,
         (st[sp_fOpM] === 2) ? "Move" : (st[sp_fOpM] === 1) ? "Direct" : "Trajectory", st[sp_fAtt] ? "On" : "Off",
         ed_Fmt(#esp_f1, st[sp_fMvX]), ed_Fmt(#esp_f2, st[sp_fMvY]), ed_Fmt(#esp_f3, st[sp_fMvZ]), #esp_f4);
@@ -3904,6 +3914,20 @@ function d3u_PwFlush() local(n, v, c, go)
     );
 );
 
+// (2026-12-20) The Scène : the sounds placed on a plan (the user module "Scène"), see Espaces-MiseEnScene
+<? include("CMGS-libs/Espaces-MiseEnScene.jsfx-inc"); ?>
+// its settings and its pads for the functions below (s : 1 ... 7, the order of umd_BindSet)
+function d3u_Snd(s) ( s - d3u_sSnd + 1; );
+// (2026-12-20) the element plan : its height in the width w ; drawn, its mouse ; the module that shows it (k, 0 : none)
+function umd_HostPlanH(w) ( mes_PlanH(w); );
+function umd_HostPlan() ( mes_Plan(); );
+function umd_HostPlanMod(k, on) ( mes_Module(k, on); );
+// (2026-12-20) the pads whose cells the host gives : 1 ; their labels into str (def : the cells of the description), 0 : those of
+// the description ; the cell i (umd_hcR its role, umd_hcM lit, umd_hcD without effect) ; a clic
+function umd_HostPad(o, s) ( (o === d3u_oSnd) && (d3u_Snd(s) >= 5); );
+function umd_HostCells(o, n, s, def, str) ( mes_Cells(d3u_Snd(s), def, str); );
+function umd_HostCell(o, n, s, i) ( mes_Cell(d3u_Snd(s), i); );
+function umd_HostClick(o, n, s, i, right) ( mes_Click(d3u_Snd(s), i, right); );
 // (2026-12-12) The user modules : the settings that their elements bind (step 2 ; mSL_UserModules part 2 calls these
 // functions) ; o : the object (0 : Projector), n : its number (the projector), s : the setting (d3u_sStat ...)
 function umd_HostReq(s)
@@ -3914,6 +3938,7 @@ function umd_HostReq(s)
 // the value of the setting (the mode Off : shown as Manual)
 function umd_HostGet(o, n, s)
 (
+    (o === d3u_oSnd) ? mes_Get(n, d3u_Snd(s)) :
     ((n < 1) || (n > projucnt)) ? 0 :
     (s === d3u_sStat) ? prv_Get(n, prx_savprjst, slprjstat) :
     (s === d3u_sMode) ? max(1, prv_Get(n, prx_savopmod, sldopmod)) :
@@ -3923,6 +3948,7 @@ function umd_HostGet(o, n, s)
 // a new value v : the requests of the projectors (heard at once ; the status and the mode make it current, as their cells)
 function umd_HostSet(o, n, s, v) local(r)
 (
+    (o === d3u_oSnd) ? mes_Set(n, d3u_Snd(s), v) :
     ((n >= 1) && (n <= projucnt)) ? (
         r = umd_HostReq(s);
         // (2026-12-13 : the status, a status waiting for the button On/Off replaced)
@@ -3935,6 +3961,7 @@ function umd_HostSet(o, n, s, v) local(r)
 // format #umd_hfmt (sprintf) ; 0 for the others
 function umd_HostRange(o, n, s) local(r)
 (
+  (o === d3u_oSnd) ? mes_Range(d3u_Snd(s)) : (
     r = umd_HostReq(s);
     ((r === prv_rPVol) || (r === prv_rMorph) || (r === prv_rBlur) || (r === prv_rDelay)) ? (
         prv_Range(r);
@@ -3944,6 +3971,7 @@ function umd_HostRange(o, n, s) local(r)
         strcpy(#umd_hfmt, (r === prv_rPVol) ? "%.1f dB" : (r === prv_rBlur) ? "%.0f %%" : "%.2f s");
         1;
     ) : 0;
+  );
 );
 // the text of the value v of a setting that is not numeric (the status, the mode, the configuration) into str
 function umd_HostText(o, n, s, v, str)
@@ -3971,6 +3999,7 @@ function umd_HostRole(s, c)
 // module) ; on 1, given back its status prev (unknown : Active) ; the requests : d3u_pwQ, d3u_PwFlush
 function umd_HostPower(o, n, on, prev) local(st)
 (
+    (o === d3u_oSnd) ? ( mes_SetOn(on); 1; ) : // (2026-12-20 : the Scène, its projectors given back or taken)
     ((n >= 1) && (n <= projucnt)) ? (
         st = d3u_PwStat(n);
         d3u_pwQ[n] = 1 + (!on ? prx__statoff : ((prev >= prx__statoff) && (prev <= prx__statsolo)) ? prev : prx__statactive);
@@ -3981,7 +4010,7 @@ function umd_HostPower(o, n, on, prev) local(st)
 // the power of a projector : its status
 function umd_HostPowerIs(o, s) ( s === d3u_sStat; );
 // at each run of umd_Frame : the requests waiting
-function umd_HostFrame() ( d3u_PwFlush(); d3u_RlFlush(); );
+function umd_HostFrame() ( mes_Frame(); d3u_PwFlush(); d3u_RlFlush(); ); // (2026-12-20 : the Scène first, its projectors released)
 // (2026-12-14, the user) the user module k deleted : the projectors it took last given back their state before the first
 // module (d3u_RlFlush), unless they use another configuration since, or a MetaSurface or a Sound Brush drives them
 function umd_HostRelease(k) local(n, q)
@@ -6908,8 +6937,11 @@ umd_Serialize();
 d3u_TkSerialize();
 // the bass manager (2026-12-15, see Espaces-Bass ; older projects end before it)
 bm_Serialize();
-// the files of the module "Configurations" (2026-12-18, see Espaces-ConfFiles ; the last record : older projects end before it)
+// the files of the module "Configurations" (2026-12-18, see Espaces-ConfFiles ; older projects end before it)
 cgf_Serialize();
+// the Scène : its sounds, the projectors they take (2026-12-20, see Espaces-MiseEnScene ; the last record : older projects end
+// before it)
+mes_Serialize();
 
 
 @gfx
@@ -8757,6 +8789,8 @@ function d3_ClearAll() local(v, i, e)
     memset(ms_pz, 0, MS_NV); memset(ms_pzr, 0, MS_NV);
     memset(sb_down, 0, SB_NV); memset(sb_busy, 0, SB_NV);
     ms_Init(); sb_Init();
+    // (2026-12-20) the Scène : its button Off (its sounds kept), its projectors forgotten
+    (mes_mod > 0) ? umd_PwState(umd_Blk(mes_mod), 0); mes_pwr = 0; memset(mes_own, 0, MES_N); memset(mes_stq, 0, MES_N);
     // (2026-12-14) the projectors taken by the user modules : forgotten (all of them start again from Off)
     memset(d3u_tk, 0, D3U_TKF * (projucnt + 1)); memset(d3u_rlQ, 0, projucnt + 1);
     // the metas, the blocks of modulation, the modulation inputs

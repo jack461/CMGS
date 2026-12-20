@@ -149,7 +149,7 @@ End
 | `mode` | `Trajectory` (the source follows the path), `Direct` (not spatial: the diffusion only), `Move` (fixed position, set by `at` or the mouse) |
 | `attached` | `On`, `Off` (Trajectory: the source on its path, or detached) |
 | `at x y z` | the position in Move or detached, -4 ... 4 (the room is -1 ... 1) |
-| `space` | `n` (1 ... 255), `Mono` or `None` |
+| `space` | `n` (1 ... 255), `Mono` (all the channels on one point), `Stereo` (two points, the channels 1 and 2) or `None` |
 | `law` | `Equal`, `Radius`, `DBAP` |
 | `reach` | 0 ... 3 |
 | `level` | -120 ... 12 dB |
@@ -347,6 +347,8 @@ Elements, top to bottom, each `kind [name] ["text"] keys`; **names: 8 characters
 | `separator` | a line |
 | `diffusion name` | a line where a diffusion is typed, and its matrix; `init "text"`, `conf n` or `conf "name"`; the weights as in `conf`: 1 by default, a negative one is in dB (`1 > 2 -6`) |
 | `matrix name` | a matrix of values shown (not edited by the mouse): `rows n cols n` (1 ... 128), `min`, `max` (the color scale, 0 and 1 by default), `fmt "%.2f"`, `scale dB` (min -60, max 0); `bind Projector n` (no setting): the current weights of the projector (its gains 0 ... 1, moving during a morphing), the size of the track; matrices that follow each other are shown side by side, with square cells as large as the room allows (up to 5 characters) |
+| `plan name` | the plan of the *Scène*: the room from above, up to 16 sounds placed with the mouse (one scene per Espaces; the module `Scène` is `CMGS-data/Scripts/Scene.mSL`: propose it to a beginner who wants to place sounds) |
+| `bind Sound n setting` | a sound of the *Scène* (`n` 1 ... 16; 0: the sound chosen on the plan): `level`, `width`, `reverb`, `decay` (sliders, dials, values), `list`, `options`, `tools` (pads) |
 | `bind Projector n setting` | binds the element to projector `n`: settings `status`, `mode`, `volume`, `morph`, `blur`, `delay`, `config` |
 
 A pad bound to `status` has its cells in the order Active, Mute, Solo, Off (its value, read by `umod(`get ...)`:

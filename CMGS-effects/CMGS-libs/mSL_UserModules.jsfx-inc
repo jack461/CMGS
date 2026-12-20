@@ -92,6 +92,13 @@
     same base). The modules : umd_list (a block of UMD_IDMX + 1 words, its word k the module k), kept from the GC by the
     host's slot umd_prot in mm_usr_prot ; no static space for them (the user, 2026-12-12) but the work areas.
 
+    (2026-12-20) plan [name]                a plan of the room drawn by the host (Espaces : the Scène, see Espaces-MiseEnScene ;
+                                            error 0905 in an application without plan) ; the host gives its height, draws it and
+                                            reads its mouse (umd_HostPlanH, umd_HostPlan), and knows the first module that has one
+                                            (umd_HostPlanMod) ; the cells of some pads are the host's too (umd_HostPad : its labels,
+                                            their roles, the clics : umd_HostCells, umd_HostCell, umd_HostClick). bind Object 0 : the
+                                            object allows it (umd_boMin ; Sound 0, the sound chosen on the plan)
+
     Two parts, selected by the preprocessor variable umd_part :
     1 - in @init, before the analysis of the settings of the host (it calls umd_Block) : the data, the analysis, the staging ;
         the host then declares its bindings (umd_BindObj, umd_BindSet) and its name (#umd_host) ;
@@ -148,8 +155,9 @@ UMD_M0 = 256;           // the module number of the id k : UMD_M0 + k (PNS_U0 in
 UMD_BOMX = 16; UMD_BSMX = 64; // the objects and the settings that the elements may bind
 // the kinds of the elements
 UMD_TY_TEXT = 1; UMD_TY_PAD = 2; UMD_TY_SLIDER = 3; UMD_TY_DIAL = 4; UMD_TY_VALUE = 5; UMD_TY_SEP = 6; UMD_TY_DIFF = 7;
-UMD_TY_MATRIX = 8; UMD_TY_N = 9; // (2026-12-16, the user : the matrix N x P)
-#umd_kinds = "?|Text|Pad|Slider|Dial|Value|Separator|Diffusion|Matrix";
+UMD_TY_MATRIX = 8; // (2026-12-16, the user : the matrix N x P)
+UMD_TY_PLAN = 9; UMD_TY_N = 10; // (2026-12-20 : the plan, drawn by the host : the Scène of Espaces)
+#umd_kinds = "?|Text|Pad|Slider|Dial|Value|Separator|Diffusion|Matrix|Plan";
 
 umd_wk = make_array(UMD_WMX); umd_wn = umd_wn0 = 0; umd_rdy = 0;
 umd_stg = make_array(UMD_STGMX); umd_stgN = 0; umd_ldRdy = 0; umd_ldCnt = 0; umd_lost = 0;
@@ -171,6 +179,9 @@ umd_aQ = make_array(UMD_IDMX + 1); umd_aS = make_array(UMD_IDMX + 1); umd_noFn =
 umd_lnF = 0; umd_lnOk = 0; umd_lnN = 0; umd_lnSeen = 0;
 umd_boSym = make_array(UMD_BOMX); umd_boNam = make_array(UMD_BOMX); umd_boMax = make_array(UMD_BOMX);
 umd_boMask0 = make_array(UMD_BOMX); umd_boN = 0;
+umd_boMin = make_array(UMD_BOMX);       // (2026-12-20) the least number of an object (1 ; Sound : 0, the sound chosen)
+umd_plO = -1;                           // the object shown by the element plan (-1 : the host has none) ; the room added to it
+umd_plX = 0;
 umd_bsSym = make_array(UMD_BSMX); umd_bsNam = make_array(UMD_BSMX); umd_bsObj = make_array(UMD_BSMX);
 umd_bsMask = make_array(UMD_BSMX); umd_bsN = 0;
 umd_list = 0;           // the modules (a dynamic block, UMD_IDMX + 1 words)
@@ -191,7 +202,7 @@ umd_kLabel = mSL_symbol("label"); umd_kFmt = mSL_symbol("fmt"); umd_kMin = mSL_s
 umd_kDefault = mSL_symbol("default"); umd_kBind = mSL_symbol("bind"); umd_kConf = mSL_symbol("conf");
 umd_kInit = mSL_symbol("init");
 // (2026-12-16) the matrix : its size, its scale ; umod(`bind ...), umod(`size ...)
-umd_kMatrix = mSL_symbol("matrix"); umd_kRows = mSL_symbol("rows"); umd_kCols = mSL_symbol("cols");
+umd_kPlan = mSL_symbol("plan"); umd_kMatrix = mSL_symbol("matrix"); umd_kRows = mSL_symbol("rows"); umd_kCols = mSL_symbol("cols");
 umd_kScale = mSL_symbol("scale"); umd_kDB = mSL_symbol("dB"); umd_kDB2 = mSL_symbol("db"); umd_kLin = mSL_symbol("lin");
 umd_kSize = mSL_symbol("size");
 umd_kMenu = mSL_symbol("menu"); umd_kConfs = mSL_symbol("Configurations"); // (2026-12-15)
@@ -210,6 +221,8 @@ loop(UMD_PADN,
 );
 umd_lo = umd_hi = umd_def = umd_slope = 0; umd_rnd = 0.01; // (the range of a setting : umd_HostRange of the host)
 strcpy(#umd_hfmt, "%g");
+// (2026-12-20) the labels of a pad given by the host
+strcpy(#umd_hcl, ""); strcpy(#umd_hcd, "");
 // (step 3) the diffusions : the matrix read from a text (mxw_Parse), the matrix shown (the weights of the configuration) ;
 // the line and the matrix : the widget mSL_ui_Matrix (its keys : umd_WKey)
 UMD_DMX = 128;                                  // the inputs and the outputs, at most (MXW_MAX of mSL_ui_Matrix and the host :
@@ -293,7 +306,7 @@ function umd_BindObj(name, nmax, mask0) local(o)
 (
     o = umd_boN;
     (o < UMD_BOMX) ? (
-        umd_boSym[o] = mSL_symbol(name); umd_boNam[o] = name; umd_boMax[o] = nmax; umd_boMask0[o] = mask0;
+        umd_boSym[o] = mSL_symbol(name); umd_boNam[o] = name; umd_boMax[o] = nmax; umd_boMask0[o] = mask0; umd_boMin[o] = 1;
         umd_boN += 1;
     );
     o;
@@ -357,7 +370,7 @@ function umd_Kind(w)
 (
     (w === umd_kText) ? UMD_TY_TEXT : (w === umd_kPad) ? UMD_TY_PAD : (w === umd_kSlider) ? UMD_TY_SLIDER :
     (w === umd_kDial) ? UMD_TY_DIAL : (w === umd_kValue) ? UMD_TY_VALUE : (w === umd_kSep) ? UMD_TY_SEP :
-    (w === umd_kDiff) ? UMD_TY_DIFF : (w === umd_kMatrix) ? UMD_TY_MATRIX : 0;
+    (w === umd_kDiff) ? UMD_TY_DIFF : (w === umd_kMatrix) ? UMD_TY_MATRIX : (w === umd_kPlan) ? UMD_TY_PLAN : 0;
 );
 // a key of an element
 function umd_IsElKey(w)
@@ -439,7 +452,7 @@ function umd_Bind(p) local(w, o, n, s, i, k)
         sprintf(#umd_m, "bind %s : %s is expected", umd_Word(w), #umd_l);
         umd_Fail(0885, #umd_m);
     ) : (
-        n = floor(umd_Num("bind", 1, umd_boMax[o]));
+        n = floor(umd_Num("bind", umd_boMin[o], umd_boMax[o]));
         (umd_err === 0) ? (
             w = umd_Peek(); s = -1;
             i = 0; loop(umd_bsN, ((umd_bsObj[i] === o) && (umd_bsSym[i] === w)) ? (s = i); i += 1;);
@@ -572,7 +585,9 @@ function umd_ElEnd(e) local(p, k)
         ((k === UMD_TY_DIFF) && (p[4] <= 0)) ? umd_Fail(0887, "diffusion : bind is expected (bind Projector n)") :
         // (2026-12-16) a matrix : its size, or bound (the size of the object : that of the track) ; its setting : none
         ((k === UMD_TY_MATRIX) && (p[4] <= 0) && ((p[8] <= 0) || (p[7] <= 0))) ? umd_Fail(0901, "matrix : rows n cols n is expected (or bind Projector n)") :
-        ((k === UMD_TY_MATRIX) && (p[6] > 0)) ? umd_Fail(0901, "matrix : bind Object n, without a setting (the weights of the object)");
+        ((k === UMD_TY_MATRIX) && (p[6] > 0)) ? umd_Fail(0901, "matrix : bind Object n, without a setting (the weights of the object)") :
+        // (2026-12-20) a plan : bound to the object of the host (its button On/Off acts on it)
+        (k === UMD_TY_PLAN) ? ( (umd_plO < 0) ? umd_Fail(0905, "plan : this application has no plan") : ( p[4] = umd_plO + 1; p[5] = 0; ); );
     );
 );
 
@@ -1592,6 +1607,16 @@ function umd_CfMenu(b) local(p, own, n1, n2, m)
     );
 );
 
+// (2026-12-20) the first module that has a plan (its id ; 0 : none)
+function umd_PlanMod() local(k, r, b, e)
+(
+    r = 0; k = 1;
+    loop(UMD_IDMX,
+        (!r && ((b = umd_Blk(k)) > 0)) ? ( e = 0; loop(b[3], ((b + UMD_HS + e * UMD_ES)[0] === UMD_TY_PLAN) ? (r = k); e += 1;); );
+        k += 1;
+    );
+    r;
+);
 // At each run of @gfx (even when the window is closed) : the modules loaded by @serialize, then those staged by the
 // settings ; the Studio menu rebuilt after a change
 function umd_Frame() local(p, op, s, chg, k, i, b, t)
@@ -1634,7 +1659,7 @@ function umd_Frame() local(p, op, s, chg, k, i, b, t)
         umd_wn = umd_wn0 = 0;
         chg = 1;
     );
-    chg ? umd_Menu();
+    chg ? ( umd_Menu(); k = umd_PlanMod(); umd_HostPlanMod(k, !umd_PwOff(umd_Blk(k))); ); // (2026-12-20 : the plan)
     umd_ChPoll(t); // (2026-12-18 : the channels of the track)
 );
 
@@ -1715,8 +1740,11 @@ function umd_CtlRange(p)
 // of its description)
 function umd_PadStr(b, p) local(q)
 (
+  // (2026-12-20) the cells given by the host (umd_HostCells : the sounds of the Scène)
+  ((p[6] > 0) && umd_HostPad(p[4] - 1, p[6] - 1) && umd_HostCells(p[4] - 1, p[5], p[6] - 1, umd_Chars(b, p[2], p[3], #umd_hcd), #umd_hcl)) ? #umd_hcl : (
     q = umd_Own(b, umd_ElIdx(b, p), 0);
     ((q > 0) && (q[0] > 0) && (strlen(q[0]) > 0)) ? q[0] : 0;
+  );
 );
 // the cells of the string s ("A|B|C" : 3)
 function umd_StrCellCnt(s) local(i, c, n)
@@ -1777,6 +1805,15 @@ function umd_DfH(w) local(h, m)
     (umd_mxF < 1) ? (h = floor(m + (h - m) * umd_mxF));
     h + umd_dExtra;
 );
+// (2026-12-20) the height of the plan in the width w : that of the host ; less room : down to UMD_PLMIN (umd_mxF) ; the module made
+// higher : the room added (umd_plX)
+UMD_PLMIN = 120;
+function umd_PlH(w) local(h, m)
+(
+    h = umd_HostPlanH(w); m = min(h, UMD_PLMIN);
+    (umd_mxF < 1) ? (h = floor(m + (h - m) * umd_mxF));
+    h + umd_plX + 4;
+);
 // the height of the element e of the module b (igb : its module number ; the dials : the first one of a grid has the
 // height of the grid, the others 0 ; w : the width of the elements)
 function umd_ElH(b, e, igb, w) local(p, k, n)
@@ -1794,13 +1831,14 @@ function umd_ElH(b, e, igb, w) local(p, k, n)
     (k === UMD_TY_SEP) ? 9 :
     (k === UMD_TY_DIFF) ? ( umd_HostDiffIO(); ui_texth() + 8 + umd_DfH(w - 4) + 6; ) :
     (k === UMD_TY_MATRIX) ? ( umd_MxNext(b, e) ? 0 : umd_MxRowH(b, e, w); ) :
+    (k === UMD_TY_PLAN) ? umd_PlH(w) :
     ui_texth() + 2;
 );
 
 // the pad element p of the module b (pad : the pad of the pool) : its cells, the cell of the value of its setting lit ; a
 // left clic on a cell gives its value to the setting ; (step 4) without bind : the cell of its own value lit (umod(`set)) ;
 // each clic (left, right, with Cmd, Shift, Alt) : an event (umd_Event : the cell, the gesture, the value of the cell)
-function umd_PadEl(b, p, pad) local(labs, colrs, o, n, s, cur, i, j, c, zz, q, k, e, rb, v)
+function umd_PadEl(b, p, pad) local(labs, colrs, o, n, s, cur, i, j, c, zz, q, k, e, rb, v, hl)
 (
     e = umd_ElIdx(b, p);
     umd_PadGeo(b, p, b[10]);
@@ -1815,20 +1853,26 @@ function umd_PadEl(b, p, pad) local(labs, colrs, o, n, s, cur, i, j, c, zz, q, k
         k += 1;
     );
     o = p[4] - 1; n = p[5]; s = p[6] - 1;
-    cur = umd_EGet(b, e);
+    hl = (s >= 0) && umd_HostPad(o, s); // (2026-12-20 : its cells given by the host)
+    cur = hl ? -1 : umd_EGet(b, e);
     i = 0;
     loop(umd_pn,
         colrs[i] = -1;
+        hl ? ( umd_HostCell(o, n, s, i); ui_jpad_role(pad, i, umd_hcR); ui_jpad_mark(pad, i, umd_hcM, umd_hcD); ) : (
         c = (s >= 0) ? umd_HostChoice(o, s, i) : i;
         ui_jpad_role(pad, i, (strlen(labs[i]) === 0) ? ui_jpad_rl_empty :
             (c === cur) ? ((s >= 0) ? umd_HostRole(s, c) : ui_jpad_rl_object) : ui_jpad_rl_choice);
         ui_jpad_mark(pad, i, (c === cur) && (c >= 0), (s >= 0) && (c < 0));
+        );
         ui_jpad_lock(pad, i, 0);
         i += 1;
     );
     // the roles of the user (roles "..."), over those
     (p[13] > 0) ? ui_jpad_roles_set(pad, 0, umd_Chars(b, p[12], p[13], #umd_t));
     zz = control_jpad(pad);
+    // (2026-12-20) the dots of the cells given by the host (the sounds of the Scène : umd_hcC at the left, their colors ; umd_hcS at
+    // the right, their states, in a ring umd_hcG)
+    hl ? ( i = 0; loop(umd_pn, umd_HostCell(o, n, s, i); (umd_hcC >= 0) ? ui_jpad_dotl(i, umd_hcC); (umd_hcG >= 0) ? ui_jpad_ring(i, umd_hcG); (umd_hcS >= 0) ? ui_jpad_dotc(i, umd_hcS); i += 1;); );
     (zz > 0) ? (
         ui_GFXdoNow |= 4;
         i = pad[ui_jpad_last] - 1;
@@ -1836,6 +1880,7 @@ function umd_PadEl(b, p, pad) local(labs, colrs, o, n, s, cur, i, j, c, zz, q, k
             umd_Touch(b);
             rb = (zz & ui_jpad_ev_rmc) !== 0;
             v = i;
+            hl ? umd_HostClick(o, n, s, i, rb) :
             (s >= 0) ? (
                 c = umd_HostChoice(o, s, i);
                 (!rb && (c >= 0)) ? (
@@ -2002,14 +2047,14 @@ function umd_MxEl(igb, b, e, p) local(cs, nb, lo, hi, db, i, k, tx)
 
 // The module igb (UMD_M0 + its id) in a pane (the host's show_Module) : its elements from top to bottom (step 2 : live
 // through bind ; the diffusion : its description, until step 3)
-function umd_Show(igb) local(k, b, ne, e, p, th, hneed, h, zzmi, np, nd, dpar, q, hv, dd, rc, nr, n2, wn, j, hmin, nm, hbig)
+function umd_Show(igb) local(k, b, ne, e, p, th, hneed, h, zzmi, np, nd, dpar, q, hv, dd, rc, nr, n2, wn, j, hmin, nm, hbig, npl)
 (
     k = igb - UMD_M0; b = umd_Blk(k);
     ne = (b > 0) ? b[3] : 0;
     th = ui_texth();
     keepBlockInfos(igb); // (uix_jsl_mod : the width of the labels of its sliders)
     hneed = ui_jd_ctgr + 8;
-    umd_dExtra = 0; umd_mxF = 1; nd = nm = 0; hmin = 0; hbig = 0;
+    umd_dExtra = 0; umd_plX = 0; umd_mxF = 1; nd = nm = npl = 0; hmin = 0; hbig = 0;
     // (the width of the elements : that of the pane, less the margins ui_pad(4, 2, 4, 2) below)
     (b > 0) ? (
         // (2026-12-16 : the matrices too share the room added ; 2026-12-17, the user : hmin, the rows of matrices at their
@@ -2019,6 +2064,7 @@ function umd_Show(igb) local(k, b, ne, e, p, th, hneed, h, zzmi, np, nd, dpar, q
             h = umd_ElH(b, e, igb, ui_width() - 8); hneed += h; q = (b + UMD_HS + e * UMD_ES)[0];
             ((q === UMD_TY_MATRIX) && !umd_MxNext(b, e)) ? ( hmin += min(h, umd_MxRowMin(b, e)); nm += 1; ) : (
                 hmin += h;
+                (q === UMD_TY_PLAN) ? ( npl += 1; hmin -= max(0, h - 4 - UMD_PLMIN); hbig += 2000; ) : // (2026-12-20)
                 (q === UMD_TY_DIFF) ? (
                     // (2026-12-18) its matrix lower, or higher as far as the width allows
                     nd += 1; wn = umd_DfNatH(ui_width() - 12, UMD_DFCS);
@@ -2034,15 +2080,16 @@ function umd_Show(igb) local(k, b, ne, e, p, th, hneed, h, zzmi, np, nd, dpar, q
     // (2026-12-12, the user) a module with a diffusion : its height chosen by the user (the line under it dragged, ui_jheight
     // in ui-lib-JJ-GUI ; saved with the project ; a double clic : the automatic height, its least), the room added shared
     // between its matrices (larger cells : the weights such as 0.25 shown)
-    (nd + nm > 0) ? (
+    (nd + nm + npl > 0) ? (
         dd ? (hmin += th + 4);
         hv = ui_jheight(igb, hneed, min(hneed, max(hmin, ui_jd_ctgr + 8 + th)), min(hneed + hbig, ui_height()));
         // (2026-12-18 : the room added goes to the diffusions ; the module no higher than its matrices ask)
-        umd_dExtra = (nd > 0) ? floor(max(0, hv - hneed) / nd) : 0;
+        // (2026-12-20 : a plan takes it all)
+        (npl > 0) ? (umd_plX = floor(max(0, hv - hneed) / npl)) : (umd_dExtra = (nd > 0) ? floor(max(0, hv - hneed) / nd) : 0);
         // (lower than its automatic height, or than the pane : its rows of matrices share the room left, the elements under
         // them still shown ; see umd_MxRowH)
         (min(hv, ui_height()) < hneed) ? (umd_mxF = max(0, min(1, (min(hv, ui_height()) - hmin) / max(1, hneed - hmin))));
-        hneed = (hv < hneed) ? hv : hneed + umd_dExtra * nd;
+        hneed = (hv < hneed) ? hv : hneed + umd_dExtra * nd + umd_plX * npl;
     );
     (ui_height() >= min(hneed, ui_jd_ctgr + 8 + th)) ? (
         ui_split_top(min(hneed, ui_height()));
@@ -2088,10 +2135,10 @@ function umd_Show(igb) local(k, b, ne, e, p, th, hneed, h, zzmi, np, nd, dpar, q
                 h = umd_ElH(b, e, igb, ui_width());
                 // (the elements that take the right clic : the mouse over them, no menu of the module ; pads : their menu,
                 // sliders and dials : their default ; a diffusion takes no right clic : the menu, 2026-12-15 the user)
-                (((k === UMD_TY_PAD) || (k === UMD_TY_SLIDER) || (k === UMD_TY_DIAL)) &&
+                (((k === UMD_TY_PAD) || (k === UMD_TY_SLIDER) || (k === UMD_TY_DIAL) || (k === UMD_TY_PLAN)) &&
                     (uix_mouse_y >= ui_top()) && (uix_mouse_y < ui_top() + h)) ? (umd_rcBusy = 1);
                 // (2026-12-16 : a matrix too high for the room left is shown in it, smaller cells ; see umd_MxEl)
-                ((h <= ui_height()) || ((k === UMD_TY_MATRIX) && (ui_height() >= 8)) || ((k === UMD_TY_DIFF) && (ui_height() >= th + 8))) ? (
+                ((h <= ui_height()) || (((k === UMD_TY_MATRIX) || (k === UMD_TY_PLAN)) && (ui_height() >= 8)) || ((k === UMD_TY_DIFF) && (ui_height() >= th + 8))) ? (
                     (k === UMD_TY_PAD) ? (
                         ui_split_top(h);
                             ui_pad(1, 2, 2, 2);
@@ -2106,6 +2153,7 @@ function umd_Show(igb) local(k, b, ne, e, p, th, hneed, h, zzmi, np, nd, dpar, q
                         e += nd - 1;
                     ) :
                     (k === UMD_TY_VALUE) ? umd_ValueEl(b, p) :
+                    (k === UMD_TY_PLAN) ? ( ui_split_top(min(h, ui_height())); ui_pad(0, 2, 0, 2); umd_HostPlan(); ui_pop(); ) :
                     (k === UMD_TY_SEP) ? (
                         ui_split_top(h);
                             ui_push(); ui_pad(0, 4, 0, 4); ui_color(Col_Frame); ui_fill(); ui_pop();

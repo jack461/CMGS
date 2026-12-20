@@ -94,6 +94,7 @@ settings blocks (hppos, Edit, MetaSurface, Sound Brush, Space, Listener ...).
 - **0902** (Espaces) `umod(..., module, matrice ...)` : une commande invalide sur un élément `matrix` (`get`, `set`, `size`, `bind`, `on` seulement), une case hors de la matrice, un bloc attendu ou trop petit, une matrice qui montre les poids d’un projecteur (lecture seule), ou `size` / `bind` sur un élément qui n’est pas une matrice.
 - **0903** (Espaces) `call(`target, n, m, rows, cols [, t])` : n n’est pas le numéro d’un projecteur, m n’est pas un bloc ou ne contient pas rows × cols valeurs, rows et cols hors de 1 … 128, t négatif, un nombre d’arguments faux, ou le projecteur est piloté par une vue d’une MetaSurface ou d’une Sound Brush.
 - **0904** (Espaces) `umod(`menu, module, "A|B|C" [, `config [, c]])` : les articles ne sont pas une chaîne, un argument après eux n’est pas `config, ou la configuration cochée n’est pas un nombre.
+- **0905** (Espaces) Module utilisateur : l’élément `plan` n’existe que dans une application qui a un plan à montrer (la Scène d’Espaces).
 - **1001** (tous) Compilateur : mémoire insuffisante pour compiler.
 - **1002** (tous) Compilateur : débordement d'une table.
 - **1003** (tous) Compilateur : mémoire insuffisante pour la table des variables locales.
