@@ -344,6 +344,30 @@ le même geste. Elle n'apparaît pas dans une salle plane.
 **Le placement devient-il moins intuitif ?** Non pour la place au sol, qui ne change pas. La hauteur demande un second geste, séparé. C'est
 voulu : deux gestes simples s'apprennent mieux qu'un geste à trois dimensions avec des touches.
 
+### La Scène 2.0 : l'échelle est écrite
+
+*22 décembre 2026.* L'auteur garde la première version sous le nom de **Scène 1.0** (`Scene.mSL`, inchangée ; étiquette git `scene-1.0`). La hauteur
+appartient à la **Scène 2.0** (`Scene-2.0.mSL`). Le moteur est commun : la clé `levels` de l'élément `plan` choisit la 2.0. Sans elle, les gains de la
+1.0 sont les mêmes qu'avant, ce qui a été mesuré. Les deux modules portent le même nom : déposer l'un remplace l'autre, et les sons restent.
+
+| Élément | Réalisation |
+|-----------------------|---------------------------------------------------------------------------|
+| les niveaux | `sp_Levels` : les hauteurs voisines sont regroupées jusqu'à un écart de 0,8 m (0,15 du cube sans dimensions réelles), six niveaux au plus ; l'Acousmonef 80.4 en a quatre |
+| le partage | dans chaque niveau, la loi `Equal` avec les distances au sol ; puis la puissance est partagée entre les deux niveaux voisins de la hauteur |
+| Spread | reste dans ces niveaux jusqu'à 75 % ; au-delà, gagne les autres ; à 100 %, tous les haut-parleurs |
+| l'échelle | à droite du plan, une colonne par son, pour que les pastilles ne se superposent pas ; un clic sur un niveau, ou les flèches haut et bas, y place le son |
+| le plan | les haut-parleurs du niveau bas sont plus grands : deux haut-parleurs superposés se voient tous deux |
+| le menu du plan | cercles de 32 et 48 ; deux cercles, de 4 + 4 à 24 + 24 |
+| Ouvrir | `Space A` dans le même onglet s'il reste assez de hauteur, sous la Scène ou dans un panneau voisin ; sinon dans un autre onglet ; `Space A` suit ensuite le son choisi, tant qu'on n'y choisit pas un autre projecteur |
+| les touches | flèches gauche et droite : le son précédent, le suivant ; `t` et `T` : le tableau suivant, le précédent (dans la 1.0, ce sont les flèches) ; `r` : noter la scène dans le tableau affiché, ou dans la première case vide ; `m` : Mute, `s` : Solo, `h` : masquer le son choisi, ou le réafficher |
+| un son masqué | `h`, Shift + clic sur sa cellule, ou son menu : il quitte le plan et l'échelle, on l'entend toujours ; son numéro est entre parenthèses. C'est un état de l'affichage : il est sauvé avec le projet, les tableaux ne le changent pas. Avec `Masquer autres`, le son choisi est affiché même s'il est masqué |
+| la largeur de l'échelle | elle glisse en 0,7 s quand le nombre des sons affichés change : le plan se déplace sans sauter |
+| une paire découplée | ses deux pastilles sont reliées par des tirets (dans la 1.0 aussi) |
+| le projecteur d'un son | rallumé s'il devient `Off` autrement qu'à la main (Scène 1.0 aussi) ; éteint à la main, un clic sur la cellule du son choisi le rallume |
+| un script | `bind Sound n height`, de 0 à 100 % |
+
+Restent à faire : le mode `Dôme` et le geste `Monte`. Le test est `Ex-3045`.
+
 ### Le mode Dôme
 
 Dans un dôme, les haut-parleurs sont sur une demi-sphère, avec souvent l'un d'eux au zénith. Or un dôme vu d'en haut *est* un plan : le
@@ -506,7 +530,7 @@ tableaux et la réverbération partagée. Une seule instance est donc proposée.
 | 0 | le projet modèle, avec les modules actuels | écouter, répondre aux questions |
 | 1 | `plan`, ajouter un son, mono et stéréo, trois réglages, casque, annuler | **placer** |
 | 2 | gestes, durée, départ avec le son | **mouvoir** |
-| 3 | l'échelle, le mode `Dôme`, le geste `Monte` | **élever** |
+| 3 | *(l'échelle : faite, Scène 2.0)* l'échelle, le mode `Dôme`, le geste `Monte` | **élever** |
 | 4 | *(fait)* tableaux, passage, leur automation | **composer une forme** |
 | 5 | automation des places, gestes en continu | **écrire précisément** |
 | 6 | un tutoriel de deux pages, trois sons d'exemple | travailler seule |

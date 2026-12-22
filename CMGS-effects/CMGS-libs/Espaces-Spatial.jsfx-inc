@@ -125,6 +125,10 @@ sp_fAtt = 40;
 // configuration, not spatial ; its motion suspended : @block runs sp_Motion only when spatial), this word its mode before
 // + 1 (0 : On) ; On, that mode given back (see sx_PwToggle)
 sp_fPw = 41;
+// (2026-12-22, the Scène 2.0) the law Equal by levels : 0 the distances in 3 dimensions (as before) ; 1 + u : the law in each
+// level of the speakers (sp_Levels) with the distances on the plan only, then the power shared between the levels : u = 0, the
+// two levels around the height of the point ; u = 1, all the levels, each one as its count of speakers
+sp_fLvm = 42;
 // the values computed by @block (sp_wk + p * SP_WS)
 sp_wPhase = 0; sp_wGx = 1; sp_wGy = 2; sp_wGz = 3; sp_wDx = 4; sp_wDy = 5; sp_wDz = 6; sp_wN = 7; sp_wPairs = 8;
 
@@ -201,6 +205,12 @@ sp_spkN = make_array(2);
 sp_spkW = make_array(2 * 3);        // the weights of the distances (hp_Weights : the real proportions of the room)
 sp_sub = make_array(2 * 128);       // (2026-12-15) the speakers marked Sub (hppos) : their outputs (0 ...), for the LFE points
 sp_subN = make_array(2);
+// (2026-12-22) the levels of the speakers (sp_Levels) : their count, their heights (in the cube, from the lowest one), the speakers
+// of each, the level of each speaker ; work : the nearest distance, the power of each level for a point (sp_Gains)
+SP_LVX = 6;
+sp_lvN = make_array(2); sp_lvZ = make_array(2 * 128); sp_lvC = make_array(2 * 128); sp_lvK = make_array(2 * 128);
+memset(sp_lvN, 0, 2);
+sp_lvD = make_array(SP_LVX); sp_lvS = make_array(SP_LVX); sp_lvP = make_array(SP_LVX);
 sp_sAct = sp_sPend = 0;
 sp_sHP = -1; sp_sDef = -1; sp_sOut = -1; // (@gfx) the HP_Positions, sp_defSeq and actchout published
 // @block
@@ -371,6 +381,43 @@ local(p, t)
 // of hppos ; 2026-11-18), only the outputs in use (actchout) and the active speakers (hp_Act 1) : x y z, output (0 ...) ;
 // the weights of the distances (hp_Weights : the real proportions of the room, sp_Gains) ; (2026-12-15) the speakers
 // marked Sub (hp_Act 2) apart : their outputs, for the LFE points of the sources
+// (2026-12-22) The levels of the speakers of the buffer b : the heights gathered, the two nearest first, until they are 0.8 m apart
+// (a room without real size : 0.15 of the cube) and SP_LVX at most
+function sp_Levels(b) local(s, n, m, z, c, i, j, v, d, t, go)
+(
+    s = sp_spk + b * 512; n = sp_spkN[b]; z = sp_lvZ + b * 128; c = sp_lvC + b * 128; m = 0;
+    // the heights, in order
+    i = 0;
+    loop(n,
+        v = s[4 * i + 2]; j = 0;
+        while ((j < m) && (z[j] < v - 0.0001)) ( j += 1; );
+        ((j < m) && (z[j] <= v + 0.0001)) ? (c[j] += 1) : (
+            d = m; loop(m - j, z[d] = z[d - 1]; c[d] = c[d - 1]; d -= 1;);
+            z[j] = v; c[j] = 1; m += 1;
+        );
+        i += 1;
+    );
+    t = ((hp_Geo[0] > 0) && (hp_Geo[5] > 0)) ? 1.6 / hp_Geo[5] : 0.15;
+    go = 1;
+    while (go && (m > 1)) (
+        d = 1000; j = 0; i = 0;
+        loop(m - 1, (z[i + 1] - z[i] < d) ? ( d = z[i + 1] - z[i]; j = i; ); i += 1;);
+        ((d < t) || (m > SP_LVX)) ? (
+            z[j] = (z[j] * c[j] + z[j + 1] * c[j + 1]) / (c[j] + c[j + 1]); c[j] += c[j + 1];
+            i = j + 1; loop(m - 2 - j, z[i] = z[i + 1]; c[i] = c[i + 1]; i += 1;);
+            m -= 1;
+        ) : (go = 0);
+    );
+    // the level of each speaker : the nearest one ; their counts again
+    memset(c, 0, 128); i = 0;
+    loop(n,
+        v = s[4 * i + 2]; d = 1000; t = 0; j = 0;
+        loop(m, (abs(z[j] - v) < d) ? ( d = abs(z[j] - v); t = j; ); j += 1;);
+        sp_lvK[b * 128 + i] = t; c[t] += 1;
+        i += 1;
+    );
+    sp_lvN[b] = m;
+);
 function sp_PubSpk()
 local(b, d, c, i, n, m, k, u, j)
 (
@@ -394,6 +441,7 @@ local(b, d, c, i, n, m, k, u, j)
     hp_Weights(sp_spkW + 3 * b);
     sp_spkN[b] = k;
     sp_subN[b] = j;
+    sp_Levels(b);
     sp_sPend = b;
 );
 
@@ -969,9 +1017,24 @@ local(st, w, lay, pos, k, x, y, z, a, sc, fx, fy, fz, rx, ry, rz, ux, uy, uz, l,
 
 // The gains of the n points of the projector p on the speakers (the law, the reach, the level) : the list of @sample,
 // each gain going from its current value to its target in sp_R samples ; the power sent to each output (sp_hpg)
+// (2026-12-22) the weights sp_row of a point at the height z, computed level by level (sp_fLvm : u ; sp_lvS : their power in each
+// level) : the power of each level (sp_lvP), 1 in all, shared by its speakers
+function sp_LvShare(z, u, ns) local(b, m, lz, lc, lk, j, f, k)
+(
+    b = sp_sAct * 128; m = sp_lvN[sp_sAct]; lz = sp_lvZ + b; lc = sp_lvC + b; lk = sp_lvK + b;
+    memset(sp_lvP, 0, SP_LVX);
+    (z <= lz[0]) ? (sp_lvP[0] = 1) : (z >= lz[m - 1]) ? (sp_lvP[m - 1] = 1) : (
+        j = 0; while ((j < m - 2) && (z > lz[j + 1])) ( j += 1; );
+        f = sqr(cos(0.5 * $pi * (z - lz[j]) / (lz[j + 1] - lz[j])));
+        sp_lvP[j] = f; sp_lvP[j + 1] = 1 - f;
+    );
+    j = 0;
+    loop(m, f = sp_lvP[j] + u * (lc[j] / ns - sp_lvP[j]); sp_lvP[j] = (sp_lvS[j] > 0) ? sqrt(max(0, f) / sp_lvS[j]) : 0; j += 1;);
+    k = 0; loop(ns, sp_row[k] *= sp_lvP[lk[k]]; k += 1;);
+);
 function sp_Gains(p, n)
 local(st, law, reach, lv, a, b2, spk, ns, pos, gc, e, hp, i, k, d, dn, s, t, g, x, y, z, c, cnt, mx, att, o, w, wx, wy, wz,
-    lf, sb, nsb)
+    lf, sb, nsb, ml, lk)
 (
     st = sp_st + p * SP_SS;
     law = st[sp_fLaw]; reach = max(0, st[sp_fReach]);
@@ -979,6 +1042,7 @@ local(st, law, reach, lv, a, b2, spk, ns, pos, gc, e, hp, i, k, d, dn, s, t, g, 
     a = max(0.1, st[sp_fRoff]) / 6.0206; b2 = sqr(SP_DBAPB);
     spk = sp_spk + sp_sAct * 512; ns = sp_spkN[sp_sAct];
     w = sp_spkW + sp_sAct * 3; wx = w[0]; wy = w[1]; wz = w[2]; // (the real proportions of the room : hp_Weights)
+    ml = (law === 0) ? st[sp_fLvm] : 0; lk = sp_lvK + sp_sAct * 128; (ml > 0) ? (wz = 0); // (2026-12-22 : by levels)
     pos = sp_pos + p * SP_MAXP * 3;
     gc = sp_gc + p * SP_MAXP * 128;
     hp = sp_hpg + p * 128;
@@ -1017,10 +1081,16 @@ local(st, law, reach, lv, a, b2, spk, ns, pos, gc, e, hp, i, k, d, dn, s, t, g, 
             dn = min(dn, d);
             k += 1;
         );
+        // (by levels : the nearest speaker of each one)
+        (ml > 0) ? (
+            memset(sp_lvS, 0, SP_LVX); k = 0; loop(SP_LVX, sp_lvD[k] = 1000; k += 1;);
+            k = 0; loop(ns, sp_lvD[lk[k]] = min(sp_lvD[lk[k]], sp_row[k]); k += 1;);
+        );
         // the weights, their power s, the largest one
         s = 0; mx = 0; k = 0;
         loop(ns,
             d = sp_row[k];
+            (ml > 0) ? (dn = sp_lvD[lk[k]]);
             t = (law === 0) ? (
                     (reach <= 0) ? ((d <= dn + 0.000001) ? 1 : 0) :
                     ((d - dn < reach) ? cos(0.5 * $pi * (d - dn) / reach) : 0)
@@ -1028,8 +1098,10 @@ local(st, law, reach, lv, a, b2, spk, ns, pos, gc, e, hp, i, k, d, dn, s, t, g, 
                 (law === 1) ? ((d < reach) ? cos(0.5 * $pi * d / reach) : 0) :
                 (sqr(d) + b2) ^ (-0.5 * a);
             sp_row[k] = t; s += t * t; mx = max(mx, t);
+            (ml > 0) ? (sp_lvS[lk[k]] += t * t);
             k += 1;
         );
+        (ml > 0) ? ( sp_LvShare(z, ml - 1, ns); s = 1; );
         // Equal and DBAP : normalized in power ; Radius : only beyond 1 ; DBAP : weaker beyond the reach
         att = (law === 0) ? ((s > 0) ? 1 / sqrt(s) : 0) :
               (law === 1) ? 1 / sqrt(max(1, s)) :

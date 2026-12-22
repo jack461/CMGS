@@ -66,6 +66,18 @@
     its color on the left, its state on the right (mes_StCol). A dot of a pair dragged with Cmd : the pair turns around its middle ;
     with Shift : it opens or closes ; both : its dot goes freely, the other one opposite (mes_Turn). Key c : coupled or not.
 
+    (2026-12-22) Two versions, the same engine : the Scène 1.0 (CMGS-data/Scripts/Scene.mSL ; the user : kept as it is, its sound and
+    its plan unchanged ; tag git scene-1.0) and the Scène 2.0 (Scene-2.0.mSL : its plan has the key levels, mes_lv = 1). All that
+    follows depends on mes_lv. The levels of the speakers (sp_Levels) ; the law in each level, on the plan only, the power
+    shared between the two levels around the height of a dot, all of them in the last quarter of the spread (sp_fLvm) ; when there are
+    several levels, a ladder at the right of the plan (mes_Ladder : one column per sound ; a dot dragged up or down sticks to
+    the levels ; a clic on a level puts the sound chosen there), the keys up and down, the speakers of the levels of the sound
+    chosen drawn clearly, the others pale, those of the lower levels larger (one above the other : both seen). The heights stay
+    0 ... 1 from the lowest to the highest level. bind Sound n height : 0 ... 100 %.
+    (2026-12-22, the user) Keys m Mute, s Solo, h : a sound hidden (mes_hid ; also Shift + clic on its cell, its menu) : neither on
+    the plan nor in the ladder, but heard ; a state of the display, saved with the project, not in the tableaux. The width of
+    the ladder glides (mes_LdGlide), so the plan beside it moves without a jump.
+
     Included in @init after the mode Target (tg_), Espaces-Spatial, Espaces-Reverb, Espaces-Listener, Espaces-Projectors
     part 1, and before the functions umd_Host... of Espaces. Prefix mes_ / MES_ (scn_ : the banks).
     Saved with the project : record 'mes1', the last one of @serialize (mes_Serialize).
@@ -115,6 +127,20 @@ MES_ND = 32;
 mes_hull = make_array(MES_ND);
 mes_sn = 0; mes_cx = mes_cy = 0; mes_ax = mes_ay = 1; mes_z0 = mes_z1 = 0; mes_sp = 0.5;
 mes_kH = mes_kD = mes_kO = -1;
+// (2026-12-22, the Scène 2.0) its plan has the key levels ; the count of the levels (1 : no ladder), their heights 0 ... 1, how much the
+// sound chosen is on each one ; the ladder (units of ui-lib) : the height 0, its size, its middle, half its width
+mes_lv = 0; mes_lvN = 1; mes_lvH = make_array(SP_LVX); mes_lvA = make_array(SP_LVX); memset(mes_lvH, 0, SP_LVX); memset(mes_lvA, 0, SP_LVX);
+MES_LDW = 110; mes_ly = mes_lx = 0; mes_lh = mes_lw = 1;
+// (2026-12-22, the user : the pairs side by side, not over each other) its columns, one per sound shown : their count, the one of each
+// sound ; the half distance of the two dots of a pair, their radius
+mes_ldN = 1; mes_ldC = make_array(MES_N); memset(mes_ldC, 0, MES_N); mes_ldD = 6; mes_ldR = 6;
+// (2026-12-22) the projector of a sound put Off by hand (Projectors, Space, Stop all) : 1, left so ; any other Off is undone (mes_Frame)
+mes_spD = -1;                           // the sound chosen that the view Space A followed last (mes_Follow ; -1 : none)
+mes_uo = make_array(MES_N); memset(mes_uo, 0, MES_N);
+// (2026-12-22, the user, the Scène 2.0) 1 : the sound hidden (display only) ; the width of the ladder, gliding : now, from, to, since ; the
+// width of the module then ; the time of a glide (s)
+mes_hid = make_array(MES_N); memset(mes_hid, 0, MES_N);
+mes_gW = mes_gW0 = mes_gW1 = mes_gT = mes_gM = 0; MES_GLT = 0.7;
 // Undo : the last MES_UNN states (the sounds, their names, the sound chosen)
 MES_UNN = 32; MES_US = MES_N * (MES_W + MES_NL + 2) + 1;
 mes_un = make_array(MES_UNN * MES_US); mes_unC = 0; mes_unP = 0; // (their count, the place of the next one)
@@ -195,7 +221,7 @@ function mes_Undo() local(d)
 
 // Their middle, their extents, the border, the interval between neighbours (the mean distance of each one to its second
 // neighbour : on a circle the next ones ; in the real proportions of the room, as the laws measure it)
-function mes_Layout() local(s, w, i, j, a, x, y, z, d, d1, d2, m, x0, x1, y0, y1)
+function mes_Layout() local(s, w, i, j, a, x, y, z, d, d1, d2, m, x0, x1, y0, y1, lk, lz, c)
 (
     s = sp_spk + sp_sAct * 512; w = sp_spkW + sp_sAct * 3; mes_sn = sp_spkN[sp_sAct];
     (mes_sn > 0) ? (
@@ -227,6 +253,28 @@ function mes_Layout() local(s, w, i, j, a, x, y, z, d, d1, d2, m, x0, x1, y0, y1
             i += 1;
         );
         mes_sp = max(0.02, m / mes_sn);
+        // (2026-12-22, the Scène 2.0) the levels ; the interval : between the neighbours of a level, on the plan (a level of one
+        // speaker does not count)
+        mes_lvN = 1;
+        mes_lv ? (
+            lz = sp_lvZ + sp_sAct * 128; lk = sp_lvK + sp_sAct * 128; mes_lvN = max(1, sp_lvN[sp_sAct]);
+            mes_z0 = lz[0]; mes_z1 = lz[mes_lvN - 1];
+            i = 0; loop(mes_lvN, mes_lvH[i] = (mes_lvN > 1) ? (lz[i] - mes_z0) / (mes_z1 - mes_z0) : 0; i += 1;);
+            m = 0; c = 0; i = 0;
+            loop(mes_sn,
+                d1 = d2 = 1000; j = 0;
+                loop(mes_sn,
+                    ((j !== i) && (lk[j] === lk[i])) ? (
+                        d = sqrt(sqr((s[4 * i] - s[4 * j]) * w[0]) + sqr((s[4 * i + 1] - s[4 * j + 1]) * w[1]));
+                        (d < d1) ? ( d2 = d1; d1 = d; ) : (d < d2) ? (d2 = d);
+                    );
+                    j += 1;
+                );
+                (d1 < 1000) ? ( m += (d2 < 1000) ? d2 : d1; c += 1; );
+                i += 1;
+            );
+            mes_sp = (c > 0) ? max(0.02, m / c) : 1;
+        );
     );
     ui_GFXdoNow |= 4;
 );
@@ -243,17 +291,18 @@ function mes_Out(x, y) local(j, a, h, e)
 // speaker 1 at the left of the front, then clockwise
 mes_tb = make_array(512);
 function mes_Pw(w) ( mes_tb[mes_tn] = w; mes_tn += 1; );
-function mes_Circle(n) local(k, a)
+// (2026-12-22) two : a second circle of n speakers above the first one, their numbers after those of the first
+function mes_Circle(n, two) local(k, a)
 (
-    sprintf(#mes_t, "Cercle %d", n);
+    two ? sprintf(#mes_t, "Cercles %d + %d", n, n) : sprintf(#mes_t, "Cercle %d", n);
     mes_tn = 0;
     mes_Pw(kxw_hppos); mes_Pw(mSL_Str_Tmp(#mes_t)); mes_Pw(kxw_frame); mes_Pw(0); mes_Pw(1);
     k = 0;
-    loop(n,
+    loop(two ? 2 * n : n,
         a = 2 * $pi * (k - 0.5) / n;
         (k > 0) ? mes_Pw(mSL_cstComma);
         mes_Pw(k + 1); mes_Pw('<' + mSL_CharConst);
-        mes_Pw(0.5 + 0.5 * sin(a)); mes_Pw(0.5 + 0.5 * cos(a)); mes_Pw(0.5);
+        mes_Pw(0.5 + 0.5 * sin(a)); mes_Pw(0.5 + 0.5 * cos(a)); mes_Pw((k < n) ? 0.5 : 1);
         k += 1;
     );
     mes_Pw(';' + mSL_CharConst);
@@ -300,6 +349,7 @@ function mes_Add(x, y, at) local(n, i, q)
         mes_Keep(0);
         q = mes_Q(n); memset(q, 0, MES_W); memset(mes_nm + n * MES_NL, 0, MES_NL); mes_inp[2 * n] = mes_inp[2 * n + 1] = 0;
         !at ? ( x = mes_cx; y = mes_cy + 0.85 * mes_ay; );
+        mes_hid[n] = 0;
         q[mes_fOn] = 1; q[mes_fSt] = 1; q[mes_fCp] = 1; q[mes_fWd] = MES_WDEF;
         q[mes_fL] = x - 0.3 * mes_ax; q[mes_fR] = x + 0.3 * mes_ax; q[mes_fL + 1] = q[mes_fR + 1] = y; mes_Clamp(n);
         mes_cur = n; mes_ref[n] = 0;
@@ -323,7 +373,7 @@ function mes_Out2(n, to) local(i)
 function mes_Leave(n) ( mes_Out2(n, 2); );
 function mes_Delete(n) ( mes_Out2(n, 0); );
 // the sound n back on the scene, where it was ; it is chosen
-function mes_Enter(n) ( (mes_Has(n) && !mes_Is(n)) ? ( mes_Keep(0); mes_Q(n)[mes_fOn] = 1; mes_ref[n] = 0; mes_cur = n; mes_Chg(); ); );
+function mes_Enter(n) ( (mes_Has(n) && !mes_Is(n)) ? ( mes_Keep(0); mes_Q(n)[mes_fOn] = 1; mes_ref[n] = 0; mes_hid[n] = 0; mes_cur = n; mes_Chg(); ); );
 // the sound chosen mono or stereo : the dot of a mono sound is the middle of the two ; both found again after
 function mes_Stereo(n, st) local(q, i, c, v)
 (
@@ -336,11 +386,54 @@ function mes_Stereo(n, st) local(q, i, c, v)
                 ( c = q[mes_fL + i]; v = q[mes_fR + i]; q[mes_fL + i] = c - v; q[mes_fR + i] = c + v; );
             i += 1;
         );
+        // (a mono sound raised, then stereo again)
+        st ? ( q[mes_fL + 2] = max(0, min(1, q[mes_fL + 2])); q[mes_fR + 2] = max(0, min(1, q[mes_fR + 2])); );
         q[mes_fSt] = st; mes_stq[n] = 0;
         mes_Chg();
     );
 );
 // (a mono sound keeps in mes_fR the half distance of its two dots, for the return to stereo)
+
+// (2026-12-22) The height of the sound n : that of its middle, 0 ... 1 ; set to h : its two dots go together, within the levels
+function mes_HGet(n) local(q) ( q = mes_Q(n); q[mes_fSt] ? (q[mes_fL + 2] + q[mes_fR + 2]) / 2 : q[mes_fL + 2]; );
+function mes_HMove(n, d) local(q, a, b)
+(
+    q = mes_Q(n); a = q[mes_fL + 2]; b = q[mes_fSt] ? q[mes_fR + 2] : a;
+    d = max(- min(a, b), min(1 - max(a, b), d));
+    (d != 0) ? ( q[mes_fL + 2] = a + d; q[mes_fSt] ? (q[mes_fR + 2] = b + d); mes_Chg(); );
+);
+// the sound n put on the level l (its two dots) ; one level higher (d 1) or lower (d -1)
+function mes_HTo(n, l) local(q, h)
+(
+    q = mes_Q(n); h = mes_lvH[l];
+    (mes_Is(n) && ((q[mes_fL + 2] !== h) || (q[mes_fSt] && (q[mes_fR + 2] !== h)))) ? (
+        mes_Keep(0); q[mes_fL + 2] = h; q[mes_fSt] ? (q[mes_fR + 2] = h); mes_Chg();
+    );
+);
+function mes_HStep(n, d) local(h, l, t)
+(
+    mes_Is(n) ? (
+        h = mes_HGet(n); t = -1; l = 0;
+        loop(mes_lvN,
+            (d > 0) ? ( ((t < 0) && (mes_lvH[l] > h + 0.001)) ? (t = l); ) : (mes_lvH[l] < h - 0.001) ? (t = l);
+            l += 1;
+        );
+        (t >= 0) ? mes_HTo(n, t);
+    );
+);
+// how much a dot at the height h is on the level l (0 ... 1 ; its power, see sp_LvShare)
+function mes_LvW(h, l) local(a)
+(
+    a = mes_lvH[l];
+    (abs(h - a) < 0.0001) ? 1 :
+    (h > a) ? ( (l + 1 < mes_lvN) ? ( (h >= mes_lvH[l + 1]) ? 0 : sqr(cos(0.5 * $pi * (h - a) / (mes_lvH[l + 1] - a))); ) : 1; ) :
+    (l > 0) ? ( (h <= mes_lvH[l - 1]) ? 0 : sqr(cos(0.5 * $pi * (a - h) / (a - mes_lvH[l - 1]))); ) : 1;
+);
+// the name of the level l into dst
+function mes_LvName(l, dst)
+(
+    (l === 0) ? strcpy(dst, "bas") : (l === mes_lvN - 1) ? strcpy(dst, "haut") : (mes_lvN === 3) ? strcpy(dst, "milieu") : sprintf(dst, "%d", l + 1);
+);
 
 // The projector p taken for the sound n : its state noted (d3u_tk, as the diffusions of the user modules), its source, its
 // volume, its spatial settings ; 0 : driven by a MetaSurface or a Sound Brush
@@ -356,7 +449,7 @@ function mes_Take(n) local(p, q, d)
         d = mes_sv + n * MES_SVN;
         d[0] = serialBlock[Pr7_PrjSpace + n]; d[1] = serialBlock[Pr7_PrjVol + n]; memcpy(d + 2, sp_st + n * SP_SS, SP_SS);
         serialBlock[Pr7_PrjVol + n] = 0;
-        mes_own[n] = 1; mes_stq[n] = 0;
+        mes_own[n] = 1; mes_stq[n] = 0; mes_uo[n] = 0;
         1;
     );
 );
@@ -364,7 +457,7 @@ function mes_Take(n) local(p, q, d)
 function mes_Drop(n) local(p, d)
 (
     p = n + 1; d = mes_sv + n * MES_SVN;
-    mes_own[n] = 0; // (first : @block leaves it)
+    mes_own[n] = 0; mes_uo[n] = 0; // (first : @block leaves it)
     tg_Release(p);
     serialBlock[Pr7_PrjSpace + n] = d[0]; serialBlock[Pr7_PrjVol + n] = d[1]; memcpy(sp_st + n * SP_SS, d + 2, SP_SS);
     sp_stSeq[n] += 1; sp_pSeq[n] += 1;
@@ -515,6 +608,8 @@ function mesb_Apply(n) local(q, st, cx, cy, cz, vx, vy, vz, d, o, g, e)
     // (the spread : the law gives its energy to the nearest speaker and to those at most "reach" farther : the smaller, the more
     // precise ; 0 : the nearest one alone)
     mesb_Put(st + sp_fLaw, 0); mesb_Put(st + sp_fReach, mesb_Reach(q[mes_fWd]));
+    // (2026-12-22, the Scène 2.0 : by levels, the others reached in the last quarter)
+    mesb_Put(st + sp_fLvm, mes_lv ? 1 + max(0, min(1, 4 * q[mes_fWd] - 3)) : 0);
     // (beyond the speakers : 30 dB weaker per half of the room ; 60 dB : nothing more)
     g = mesb_g[n];
     mesb_Put(st + sp_fLevel, ((g < 0.00001) || (o >= 2)) ? -120 : max(-120, 20 * log10(g) - 30 * o));
@@ -625,6 +720,9 @@ function mes_SnLoad(k) local(i, q, c, a)
         i += 1;
     );
 );
+// (2026-12-22) the tableau k at once, by @gfx, @block not running ; a recall that it has not seen is forgotten (else it came back
+// when the audio started again, over this one)
+function mes_SnNow(k) ( mes_rqK = 0; mes_rqN += 1; mes_SnLoad(k); mes_seq += 1; mes_CurOk(); );
 // The tableau k recalled (a clic, a key) : by @block, in the time Passage ; Ctl 61 says it to REAPER (an envelope that records
 // writes it) ; @block not running (the audio stopped) : at once
 function mes_SnRecall(k)
@@ -632,12 +730,19 @@ function mes_SnRecall(k)
     mes_SnUsed(k) ? (
         mes_Keep(0); mes_drg = 0;
         mes_hnd = 1000 * k; slCtl61 = k; slider_automate(slCtl61);
-        (time_precise() - mesb_tm > 0.3) ? ( mes_SnLoad(k); mes_seq += 1; mes_CurOk(); ) : ( mes_rqK = k; mes_rqN += 1; );
+        (time_precise() - mesb_tm > 0.3) ? mes_SnNow(k) : ( mes_rqK = k; mes_rqN += 1; );
         mes_SnDecay(k);
         mes_snK = k; mes_snM = 0; mes_Dirty(); ui_GFXdoNow |= 4;
     );
 );
 // the next one (d 1), the previous one (d -1) of those kept
+// (2026-12-22, the user : key r) the scene kept in the tableau shown ; none shown : in the first empty one, if any
+function mes_SnKeep() local(k)
+(
+    k = mes_snK;
+    (k <= 0) ? ( k = 1; while ((k <= MES_SNN) && mes_SnUsed(k)) (k += 1); );
+    (k <= MES_SNN) ? mes_SnStore(k);
+);
 function mes_SnStep(d) local(k, i)
 (
     k = (mes_snK > 0) ? mes_snK : (d > 0) ? 0 : MES_SNN + 1; i = 0;
@@ -645,10 +750,43 @@ function mes_SnStep(d) local(k, i)
     (i > 0) ? mes_SnRecall(i);
 );
 
+// (2026-12-22, the user) the sound on the scene after the one chosen (d 1), before it (d -1), around
+function mes_CurStep(d) local(i, n)
+(
+    i = 1; n = mes_cur + d;
+    while ((i < MES_N) && !mes_Is((n + MES_N) % MES_N)) ( n += d; i += 1; );
+    n = (n + 2 * MES_N) % MES_N;
+    (mes_Is(n) && (n !== mes_cur)) ? ( mes_cur = n; mes_drg = 0; ui_GFXdoNow |= 4; );
+);
+// (2026-12-22, the user) the view Space A follows the sound chosen, as long as it showed the projector of the one before (Ouvrir ; another
+// projector chosen in it by hand : it stays on it, until Ouvrir)
+function mes_Follow()
+(
+    (mes_lv && (mes_mod > 0) && mes_pwr) ? (
+        ((mes_spD >= 0) && (mes_spD !== mes_cur) && mes_Is(mes_cur) && (sv_Prj(0) === mes_spD + 1)) ? (
+            serialBlock[Pr7_SpcView] = mes_cur + 1; mes_Dirty(); ui_GFXdoNow |= 4;
+        );
+        mes_spD = mes_cur;
+    ) : (mes_spD = -1);
+);
+
+// (2026-12-22, the user : projectors of the sounds added stayed Off) The projector of a sound on the scene is not Off : one put Off
+// otherwise than by hand (a state read again by REAPER, Undo ... ; the release of a former sound, applied late by @block) is Active again
+function mes_IsOff(n) ( mes_own[n] && mes_uo[n] && ((projectors + n * projsize)[prx_savprjst] === prx__statoff); );
+function mes_Awake(n) local(p)
+(
+    p = projectors + n * projsize;
+    ((p[prx_savprjst] === prx__statoff) && !mes_uo[n]) ? (
+        updpstatus(p, prx__statactive, 0);
+        mes_stq[n] = 0; mes_Struct(n); mes_apq += 1; mes_rd = time_precise() + 0.15; ui_GFXdoNow |= 4;
+        sprintf(#mes_t, "Scène : le projecteur %d, Off, est rallumé pour le son %d", n + 1, n + 1); mSL_log(SysLogBox, #mes_t);
+    );
+);
 // Each run of @gfx (umd_HostFrame, before the requests of the projectors given back) : the projectors taken and given
 // back, the changes applied
 function mes_Frame() local(n, w, all)
 (
+    mes_ld ? (mes_spD = -1) : mes_Follow();
     !mes_ld ? (
         ((mes_mod > 0) && (sp_sPend === sp_sAct) && ((sp_sHP !== mes_kH) || (sp_sDef !== mes_kD) || (sp_sOut !== mes_kO))) ? (
             mes_kH = sp_sHP; mes_kD = sp_sDef; mes_kO = sp_sOut;
@@ -660,6 +798,8 @@ function mes_Frame() local(n, w, all)
             (mes_dcK !== mesb_k) ? mes_SnDecay(mesb_k);
             ui_GFXdoNow |= 4; mes_rd = time_precise() + 0.15;
         );
+        // (2026-12-22) a recall asked just before the audio stopped : at once
+        ((mes_rqK > 0) && (mesb_rq !== mes_rqN) && (time_precise() - mesb_tm > 0.3)) ? ( mes_SnNow(mes_rqK); ui_GFXdoNow |= 4; );
         all = (mes_seq !== mes_done); mes_done = mes_seq;
         // Reverb A : on as soon as the scene, or a tableau, needs it
         ((all || (mes_snD !== mes_snS)) && (mes_mod > 0) && mes_pwr) ? (
@@ -678,6 +818,7 @@ function mes_Frame() local(n, w, all)
                 );
             ) : (!w && mes_own[n]) ? ( mes_Drop(n); mes_rd = time_precise() + 0.15; ) :
             (w && (all || !tg_own[n + 1])) ? ( mes_Struct(n); mes_rd = time_precise() + 0.15; );
+            (w && mes_own[n] && tg_own[n + 1]) ? mes_Awake(n);
             n += 1;
         );
         ((mes_rd > 0) && (time_precise() > mes_rd)) ? ( mes_rd = 0; ui_GFXdoNow |= 4; );
@@ -688,17 +829,49 @@ function mes_Frame() local(n, w, all)
 function mes_Module(k, on)
 (
     mes_ld = 0; mes_pwr = on;
+    // (2026-12-22 : the Scène 1.0 or 2.0, the levels found again)
+    ((k > 0) && (mes_lv !== umd_plLv)) ? ( mes_lv = umd_plLv; mes_kH = -1; );
     ((k > 0) && (mes_mod <= 0)) ? (
         mes_mod = k; (mes_Cnt() === 0) ? ( mes_kH = -1; mes_first = 1; ); mes_seq += 1;
     ) : ((k <= 0) && (mes_mod > 0)) ? (
         mes_mod = 0; mes_Frame(); memset(mes_tab, 0, MES_N * MES_W); memset(mes_nm, 0, MES_N * MES_NL); mes_unC = 0; mes_cur = 0;
-        memset(mes_snp, 0, MES_SNN * MES_SNW); mes_snK = 0; mes_SnScan(); memset(mes_inp, 0, 2 * MES_N);
+        memset(mes_snp, 0, MES_SNN * MES_SNW); mes_snK = 0; mes_SnScan(); memset(mes_inp, 0, 2 * MES_N); memset(mes_hid, 0, MES_N);
     ) : (mes_mod = k);
     // (the first sound : when the speakers are known)
     mes_first ? ( mes_first = 0; mes_Layout(); (mes_Cnt() === 0) ? ( mes_Add(0, 0, 0); mes_unC = 0; ); );
 );
 function mes_SetOn(on) ( mes_pwr = on ? 1 : 0; mes_seq += 1; ui_GFXdoNow |= 4; );
 
+// the module m out of the pane d
+function mes_PaneOut(d, m) local(i, j)
+(
+    i = j = 0;
+    loop(dcbMax, ((d[i] > 0) && (d[i] !== m)) ? ( d[j] = d[i]; j += 1; ); i += 1;);
+    while (j < dcbMax) ( d[j] = 0; j += 1; );
+);
+// (2026-12-22, the user : all seen together) The module m shown in the current tab, if it can be : where it is already ; else in a pane with
+// h units free under its modules (pns_left), that of the Scène first (blockDesc), then those beside it. 1 : done
+function mes_OpenHere(m, h) local(b, n, p0, k, p, d, i, r)
+(
+    r = 0; b = dcbBlocksAll + TabIdt * dcbPannelsMax * dcbWSize; n = max(1, min(dcbPannelsMax, studDispPCnt));
+    p = 0; loop(n, d = b + p * dcbWSize; i = 0; loop(dcbMax, ((d[i] === m) && (d[i + dcbMSize] > 0)) ? (r = 1); i += 1;); p += 1;);
+    !r ? (
+        p0 = floor((blockDesc - b) / dcbWSize); ((p0 < 0) || (p0 >= n)) ? (p0 = 0);
+        k = 0;
+        loop(2 * n + 1,
+            // (p0, then p0 + 1, p0 - 1, p0 + 2 ...)
+            p = p0 + ((k & 1) ? (k + 1) / 2 : - k / 2);
+            (!r && (p >= 0) && (p < n) && (pns_left[TabIdt * dcbPannelsMax + p] >= h)) ? (
+                // (it was in this tab without room to be drawn : taken out first)
+                i = 0; loop(n, mes_PaneOut(b + i * dcbWSize, m); i += 1;);
+                d = b + p * dcbWSize; i = 0; while ((i < dcbMax) && (d[i] > 0)) (i += 1);
+                (i < dcbMax - 1) ? ( d[i] = m; r = 1; );
+            );
+            k += 1;
+        );
+    );
+    r;
+);
 // The module m shown in the tab after the current one that has room (or that shows it)
 function mes_OpenMod(m) local(r, i, t, tb, n, f, bp, bc, p, d, c)
 (
@@ -751,7 +924,7 @@ function mes_Prompted()
 function mes_ColN(n) local(c) ( c = 0|mes_Q(n)[mes_fCo]; ((c >= 1) && (c <= 16)) ? c : mes_colD[n & 15]; );
 function mes_Col(n) ( hp_pal[mes_ColN(n)] & 0xFFFFFF; );
 // the color of its state : out of the scene black, else solo yellow, else mute red, else green (the user, 2026-12-20)
-function mes_StCol(n) local(q) ( q = mes_Q(n); !mes_Is(n) ? 0 : q[mes_fSo] ? ui_jpad_rlcol(ui_jpad_rl_solo) : q[mes_fMu] ? ui_jpad_rlcol(ui_jpad_rl_mute) : 0x33C24D; );
+function mes_StCol(n) local(q) ( q = mes_Q(n); (!mes_Is(n) || mes_IsOff(n)) ? 0 : q[mes_fSo] ? ui_jpad_rlcol(ui_jpad_rl_solo) : q[mes_fMu] ? ui_jpad_rlcol(ui_jpad_rl_mute) : 0x33C24D; );
 
 // ====== The menus
 #mes_cnm = "Rouge|Orange|Jaune|Citron vert|Vert|Sarcelle|Cyan|Bleu ciel|Bleu|Violet|Magenta|Rose|Brun|Beige|Blanc|Gris|";
@@ -771,6 +944,10 @@ function mes_ColMenu(n) local(i, k, c, b)
 function mes_MenuShow() local(m) ( gfx_x = mouse_x; gfx_y = mouse_y; m = gfx_showmenu(#mes_mnu); prv_MenuEnd(m > 0); m; );
 // the sound n coupled or not
 function mes_Couple(n) local(q) ( q = mes_Q(n); (mes_Is(n) && q[mes_fSt]) ? ( mes_Keep(0); q[mes_fCp] = !q[mes_fCp]; mes_Chg(); ); );
+// (2026-12-22, the user, the Scène 2.0) the sound n hidden or shown again ; its Mute (f mes_fMu), its Solo (mes_fSo)
+function mes_Hidden(n) ( mes_lv && mes_hid[n]; );
+function mes_Hide(n) ( mes_Is(n) ? ( mes_hid[n] = !mes_hid[n]; mes_drg = 0; mes_Dirty(); ui_GFXdoNow |= 4; ); );
+function mes_Flip(n, f) local(q) ( mes_Is(n) ? ( mes_Keep(0); q = mes_Q(n); q[f] = !q[f]; mes_Chg(); ); );
 // the sub-menu of the input channel of the side (0 left, 1 right) of the sound n, its items from b : their count (the channels
 // of the track ; more than 32 : by groups of 16, a last line, inactive, closes it)
 function mes_InMenu(n, side, b) local(c, nc, k, e, g)
@@ -797,6 +974,7 @@ function mes_SndMenu(n) local(q, m, b, nl, nr)
     mes_ColMenu(n);
     b = 24; nl = mes_InMenu(n, 0, b); nr = mes_InMenu(n, 1, b + nl);
     strcat(#mes_mnu, mes_Is(n) ? "||Faire sortir de la scène|Supprimer" : "||Faire entrer en scène|Supprimer");
+    (mes_lv && mes_Is(n)) ? strcat(#mes_mnu, mes_hid[n] ? "||Réafficher" : "||Masquer (on l'entend toujours)");
     m = mes_MenuShow();
     (m === 2) ? mes_AskName(n) :
     ((m === 3) || (m === 4)) ? mes_Stereo(n, m - 3) :
@@ -808,7 +986,8 @@ function mes_SndMenu(n) local(q, m, b, nl, nr)
     ((m >= b) && (m < b + nl)) ? mes_SetIn(n, 0, m - b + 1) :
     ((m >= b + nl) && (m < b + nl + nr)) ? mes_SetIn(n, 1, m - b - nl + 1) :
     (m === b + nl + nr) ? ( mes_Is(n) ? mes_Leave(n) : mes_Enter(n); ) :
-    (m === b + nl + nr + 1) ? mes_Delete(n);
+    (m === b + nl + nr + 1) ? mes_Delete(n) :
+    (m === b + nl + nr + 2) ? mes_Hide(n);
     ui_GFXdoNow |= 4;
 );
 // the menu of the tableau k
@@ -821,16 +1000,20 @@ function mes_SnMenu(k) local(m, u)
     ui_GFXdoNow |= 4;
 );
 // the menu of the plan : a sound added at x y, Undo, the speakers (circles ; the named layouts of Espaces)
-function mes_PlanMenu(x, y) local(m, n, k)
+function mes_PlanMenu(x, y) local(m, n, k, b)
 (
     n = 0; k = 0; loop(HPL_N, hpl_def[k] ? (n += 1); k += 1;);
-    sprintf(#mes_mnu, "%sAjouter un son ici|%sAnnuler||>Haut-parleurs en cercle|4|6|8|12|16|<24", (mes_Cnt() >= MES_N) ? "#" : "", (mes_unC > 0) ? "" : "#");
+    sprintf(#mes_mnu, "%sAjouter un son ici|%sAnnuler||>Haut-parleurs en cercle|4|6|8|12|16|%s", (mes_Cnt() >= MES_N) ? "#" : "", (mes_unC > 0) ? "" : "#",
+        mes_lv ? "24|32|<48|>Deux cercles, bas et haut|4 + 4|8 + 8|12 + 12|16 + 16|<24 + 24" : "<24");
     (n > 0) ? ( strcat(#mes_mnu, "|>Dispositions"); hpl_Items(#mes_mnu, 0, 1); );
     m = mes_MenuShow();
+    // (2026-12-22, the Scène 2.0 : 32, 48, two circles)
+    b = mes_lv ? 16 : 9;
     (m === 1) ? mes_Add(x, y, 1) :
     (m === 2) ? mes_Undo() :
-    ((m >= 3) && (m <= 8)) ? mes_Circle((m === 3) ? 4 : (m === 4) ? 6 : (m === 5) ? 8 : (m === 6) ? 12 : (m === 7) ? 16 : 24) :
-    ((m >= 9) && (m < 9 + n)) ? ( hpl_Use(hpl_map[m - 9]); mes_Dirty(); );
+    ((m >= 3) && (m < min(b, 11))) ? mes_Circle((m === 3) ? 4 : (m === 4) ? 6 : (m === 5) ? 8 : (m === 6) ? 12 : (m === 7) ? 16 : (m === 8) ? 24 : (m === 9) ? 32 : 48, 0) :
+    ((m >= 11) && (m < b)) ? mes_Circle((m === 11) ? 4 : (m === 12) ? 8 : (m === 13) ? 12 : (m === 14) ? 16 : 24, 1) :
+    ((m >= b) && (m < b + n)) ? ( hpl_Use(hpl_map[m - b]); mes_Dirty(); );
     ui_GFXdoNow |= 4;
 );
 
@@ -840,8 +1023,8 @@ function mes_PlanH(w) ( max(170, min(440, floor(w * 0.62))); );
 // the place of the plan -> the rectangle (units of ui-lib)
 function mes_Xu(x) ( mes_px + x * mes_ux; );
 function mes_Yu(y) ( mes_py - y * mes_uy; );
-// the sound n shown on the plan
-function mes_Vis(n) ( mes_Is(n) && (!mes_msk || (n === mes_cur)); );
+// the sound n shown on the plan ; (2026-12-22, the user) Masquer autres : the sound chosen, always, even hidden (to work on it)
+function mes_Vis(n) ( mes_Is(n) && (mes_msk ? (n === mes_cur) : !mes_Hidden(n)); );
 // the zoom of a dot at the part p of the way from the center of the rectangle to its edge (0 ... 1) ; of a dot at the place x y
 // (mes_hw, mes_hh : half the rectangle, mes_u0, mes_v0 : the scale without zoom) : the p with p * mes_ZofP(p) = its place
 function mes_ZofP(p) ( 1 + (MES_ZM - 1) * max(0, min(1, p) - MES_ZP) / (1 - MES_ZP); );
@@ -936,7 +1119,7 @@ function mes_Mouse() local(mx, my, d, n, a, q, x, y, f, b, two, hx, hy, ax, ay, 
             ui_GFXdoNow |= 4;
         );
     );
-    (mes_drg > 0) ? (
+    ((mes_drg > 0) && (mes_drg < 1000)) ? ( // (1000 ... : a dot of the ladder)
         (uix_mcap & 1) ? (
             d = mes_drg; n = (d >= 100) ? d - 100 : floor((d - 1) / 2); q = mes_Q(n);
             a = ((d < 100) && ((d - 1) & 1)) ? mes_fR : mes_fL; b = (a === mes_fR) ? mes_fL : mes_fR;
@@ -988,7 +1171,18 @@ function mes_Keys() local(k)
         GM_key_take('del') ? mes_Delete(mes_cur);
         GM_key_take('z') ? mes_Undo();
         GM_key_take('c') ? mes_Couple(mes_cur);
-        (GM_key_mods() === 0) ? ( GM_key_take('rght') ? mes_SnStep(1); GM_key_take('left') ? mes_SnStep(-1); );
+        // (2026-12-22, the user, the Scène 2.0 : left and right, the sound before, after ; the tableaux : t, T ; the 1.0 : left, right)
+        // (r : the scene kept in the tableau shown, or in the first empty one)
+        mes_lv ? ( GM_key_take('r') ? mes_SnKeep(); GM_key_take('t') ? mes_SnStep(1); GM_key_take('T') ? mes_SnStep(-1);
+            // (m Mute, s Solo, h hidden or shown again)
+            GM_key_take('m') ? mes_Flip(mes_cur, mes_fMu); GM_key_take('s') ? mes_Flip(mes_cur, mes_fSo); GM_key_take('h') ? mes_Hide(mes_cur);
+        );
+        (GM_key_mods() === 0) ? (
+            GM_key_take('rght') ? ( mes_lv ? mes_CurStep(1) : mes_SnStep(1); );
+            GM_key_take('left') ? ( mes_lv ? mes_CurStep(-1) : mes_SnStep(-1); );
+        );
+        // (2026-12-22, the Scène 2.0 : one level higher, lower)
+        (mes_lv && (mes_lvN > 1) && (GM_key_mods() === 0)) ? ( GM_key_take('up') ? mes_HStep(mes_cur, 1); GM_key_take('down') ? mes_HStep(mes_cur, -1); );
         k = GM_key_peek();
         ((k >= '0') && (k <= '9') && GM_key_take(k)) ? mes_SnRecall((k === '0') ? 10 : k - '0');
     );
@@ -1005,6 +1199,51 @@ function mes_Dot(n, x, y, side, r, al) local(c, tc)
     (side === 0) ? ( gfx_circle(x, y, r * 0.45, 0, 1); gfx_circle(x, y, r * 0.45 - 1, 0, 1); ) :
     (side === 1) ? ( gfx_rect(floor(x - r * 0.55), floor(y - 1), ceil(r * 1.1) + 1, 2); gfx_rect(floor(x - 1), floor(y - r * 0.55), 2, ceil(r * 1.1) + 1); );
 );
+// the line between the two dots of a pair (pixels, the color set) ; (2026-12-22, the user, the Scène 1.0 too) not coupled : dashes
+function mes_Link(q, x0, y0, x1, y1, f) local(d, n, i, vx, vy)
+(
+    d = sqrt(sqr(x1 - x0) + sqr(y1 - y0));
+    (q[mes_fCp] || (d < 1)) ? gfx_line(x0, y0, x1, y1, 1) : (
+        // (n dashes, n - 1 spaces a little shorter ; one at each end)
+        n = max(2, floor(d / (9 * f) + 0.5)); vx = (x1 - x0) / (n - 0.45); vy = (y1 - y0) / (n - 0.45); i = 0;
+        loop(n, gfx_line(x0 + i * vx, y0 + i * vy, x0 + (i + 0.55) * vx, y0 + (i + 0.55) * vy, 1); i += 1;);
+    );
+);
+// the light 0 ... 1 of the output o (0 ...) by the sound chosen (the gain on a scale of dB : 0 dB 1, -60 dB 0)
+function mes_Lit(o) local(g)
+(
+    g = mes_Is(mes_cur) && mes_own[mes_cur] ? sqrt(max(0, sp_hpg[mes_cur * 128 + o])) : 0;
+    (g > 0.001) ? min(1, 1 + 20 * log10(min(1, g)) / 60) : 0;
+);
+// (2026-12-22, the Scène 2.0) the speakers, several levels : the lowest first, its squares larger (a speaker above another one leaves a
+// border of it) ; those of the levels of the sound chosen clear, the others pale ; the numbers of its main level, when there is room
+function mes_SpkLv(f, r, tc, h) local(l, i, s, lk, x, y, o, g, a, rr, k, ml, q, nb)
+(
+    s = sp_spk + sp_sAct * 512; lk = sp_lvK + sp_sAct * 128; q = mes_Q(mes_cur); ml = 0; l = 0;
+    loop(mes_lvN,
+        mes_lvA[l] = !mes_Is(mes_cur) ? 1 : max(mes_LvW(q[mes_fL + 2], l), q[mes_fSt] ? mes_LvW(q[mes_fR + 2], l) : 0);
+        (mes_lvA[l] > mes_lvA[ml] + 0.001) ? (ml = l);
+        l += 1;
+    );
+    gfx_measurestr("88", k, o); nb = mes_sp * mes_u0 / max(0.01, sp_spkW[sp_sAct * 3]) / mes_z * f > 1.3 * k;
+    l = 0;
+    loop(mes_lvN,
+        rr = r * min(2.5, 1 + 0.55 * (mes_lvN - 1 - l)); a = 0.3 + 0.7 * mes_lvA[l]; i = 0;
+        loop(mes_sn,
+            (lk[i] === l) ? (
+                x = mes_Xu(s[4 * i]) * f; y = mes_Yu(s[4 * i + 1]) * f; o = s[4 * i + 3]; g = mes_Lit(o);
+                ui_pcolor(tc, 0.5 * a); gfx_rect(floor(x - rr), floor(y - rr), ceil(2 * rr), ceil(2 * rr), 0);
+                (g > 0.01) ? ( ui_pcolor(mes_Col(mes_cur), 0.15 + 0.85 * g); gfx_rect(floor(x - rr) + 1, floor(y - rr) + 1, ceil(2 * rr) - 2, ceil(2 * rr) - 2); );
+                (nb && (l === ml)) ? (
+                    k = sqrt(sqr(x - mes_px * f) + sqr(y - mes_py * f)); k = (k > 1) ? (r * min(2.5, 1 + 0.55 * (mes_lvN - 1)) + h * 0.75) / k : 0;
+                    sprintf(#mes_s, "%d", o + 1); ui_pcolor(tc, 0.5); mes_Txt(#mes_s, x + (x - mes_px * f) * k, y + (y - mes_py * f) * k);
+                );
+            );
+            i += 1;
+        );
+        l += 1;
+    );
+);
 function mes_PlanDraw() local(f, x0, y0, x1, y1, s, i, x, y, g, n, q, r, al, tc, h, m, o, c, k)
 (
     f = uix_drawconfig_current[9]; // (pixels per unit)
@@ -1018,7 +1257,7 @@ function mes_PlanDraw() local(f, x0, y0, x1, y1, s, i, x, y, g, n, q, r, al, tc,
     ui_pcolor(tc, 0.4); mes_Txt("avant", (x0 + x1) / 2, y0 - h * 0.7);
     // the speakers : lit by the sound chosen
     s = sp_spk + sp_sAct * 512; r = max(3, 5 * f); i = 0;
-    loop(mes_sn,
+    (mes_lv && (mes_lvN > 1)) ? mes_SpkLv(f, r, tc, h) : loop(mes_sn,
         x = mes_Xu(s[4 * i]) * f; y = mes_Yu(s[4 * i + 1]) * f; o = s[4 * i + 3];
         // (the gain on a scale of dB : 0 dB fully lit, -60 dB not at all)
         g = mes_Is(mes_cur) && mes_own[mes_cur] ? sqrt(max(0, sp_hpg[mes_cur * 128 + o])) : 0; g = (g > 0.001) ? min(1, 1 + 20 * log10(min(1, g)) / 60) : 0;
@@ -1044,7 +1283,7 @@ function mes_PlanDraw() local(f, x0, y0, x1, y1, s, i, x, y, g, n, q, r, al, tc,
             x1 = q[mes_fSt] ? mes_Xu(q[mes_fR]) * f : x0; y1 = q[mes_fSt] ? mes_Yu(q[mes_fR + 1]) * f : y0;
             g = r + (4 + 46 * q[mes_fWd]) * f;
             ui_pcolor(c, 0.24 * al); gfx_circle(x0, y0, g, 1, 1); q[mes_fSt] ? gfx_circle(x1, y1, g, 1, 1);
-            q[mes_fSt] ? ( ui_pcolor(c, 0.7 * al); gfx_line(x0, y0, x1, y1, 1); );
+            q[mes_fSt] ? ( ui_pcolor(c, 0.7 * al); mes_Link(q, x0, y0, x1, y1, f); );
             mes_Dot(n, x0, y0, q[mes_fSt] ? 0 : 2, r, al);
             q[mes_fSt] ? mes_Dot(n, x1, y1, 1, r, al);
             // the mark of the middle of the pair : both moved by it
@@ -1059,6 +1298,128 @@ function mes_PlanDraw() local(f, x0, y0, x1, y1, s, i, x, y, g, n, q, r, al, tc,
         k += 1;
     );
 );
+// (2026-12-22, the Scène 2.0) The ladder : the heights of the sounds, in the current rectangle (at the right of the plan). The height h -> its line
+mes_lvO = 0;                            // the mouse is over it
+function mes_LdY(h) ( mes_ly - h * mes_lh; );
+// the columns, from the left to the right in the order of the sounds : mes_lx the left of the first one, mes_lw their width
+function mes_LdCols(x, w) local(n)
+(
+    mes_ldN = 0; n = 0; loop(MES_N, mes_Vis(n) ? ( mes_ldC[n] = mes_ldN; mes_ldN += 1; ); n += 1;);
+    mes_lx = x; mes_lw = w / max(1, mes_ldN);
+    mes_ldD = min(9, mes_lw / 4); mes_ldR = max(2, min(6, mes_ldD * 0.85));
+);
+// the abscissa of a dot of the sound n (side 0 left, 1 right ; mono : the middle of its column)
+function mes_LdX(n, side) ( mes_lx + mes_lw * (mes_ldC[n] + 0.5) + (mes_Q(n)[mes_fSt] ? (side ? mes_ldD : - mes_ldD) : 0); );
+// the width of the ladder in w : enough for its columns, a third of w at most
+function mes_LdW(w) local(n, c) ( n = c = 0; loop(MES_N, mes_Vis(n) ? (c += 1); n += 1;); max(70, min(max(MES_LDW, 44 + 28 * c), 0.34 * w)); );
+// (2026-12-22, the user : the plan jumped when sounds came or left) this width, gliding in MES_GLT s, slow at both ends ; at once the
+// first time (mes_gM 0) and when the module gets another width ; still during a drag (the place under the mouse would change)
+function mes_LdGlide(w) local(t, g)
+(
+    t = time_precise(); g = floor(mes_LdW(w));
+    (mes_gM !== w) ? ( mes_gM = w; mes_gW = mes_gW0 = mes_gW1 = g; ) :
+    (mes_drg > 0) ? ( mes_gW0 = mes_gW; mes_gT = t; ) : (
+        (g !== mes_gW1) ? ( mes_gW0 = mes_gW; mes_gW1 = g; mes_gT = t; );
+        (mes_gW !== mes_gW1) ? (
+            g = max(0, min(1, (t - mes_gT) / MES_GLT));
+            mes_gW = (g >= 1) ? mes_gW1 : mes_gW0 + (mes_gW1 - mes_gW0) * g * g * (3 - 2 * g);
+            mes_rd = t;
+        );
+    );
+    mes_gW;
+);
+// the dot under the mouse (2n + side + 1 ; 0 : none), those of the sound chosen first
+function mes_LdAt(mx, my) local(n, s, a, q, d, b, r)
+(
+    b = 12; r = 0; n = 0;
+    loop(MES_N,
+        mes_Vis(n) ? (
+            q = mes_Q(n); s = 0;
+            loop(q[mes_fSt] ? 2 : 1,
+                a = s ? mes_fR : mes_fL;
+                d = sqrt(sqr(mes_LdX(n, s) - mx) + sqr(mes_LdY(q[a + 2]) - my)) - ((n === mes_cur) ? 2 : 0);
+                (d < b) ? ( b = d; r = 2 * n + s + 1; );
+                s += 1;
+            );
+        );
+        n += 1;
+    );
+    r;
+);
+function mes_LdMouse() local(mx, my, d, n, q, a, b, h, l, two, e)
+(
+    mx = uix_mouse_x; my = uix_mouse_y; mes_lvO = ui_hover();
+    ui_mouse_down(1) ? (
+        d = mes_LdAt(mx, my);
+        (d > 0) ? (
+            mes_drg = 1000 + d; mes_cur = floor((d - 1) / 2); mes_mvd = 0;
+            mes_dy = mes_LdY(mes_Q(mes_cur)[(((d - 1) & 1) ? mes_fR : mes_fL) + 2]) - my;
+        ) : (
+            // a level : the sound chosen goes there
+            e = 9; a = -1; l = 0; loop(mes_lvN, (abs(mes_LdY(mes_lvH[l]) - my) < e) ? ( e = abs(mes_LdY(mes_lvH[l]) - my); a = l; ); l += 1;);
+            (a >= 0) ? mes_HTo(mes_cur, a);
+        );
+        ui_GFXdoNow |= 4;
+    );
+    (mes_drg >= 1000) ? (
+        (uix_mcap & 1) ? (
+            d = mes_drg - 1000; n = floor((d - 1) / 2); q = mes_Q(n);
+            a = ((d - 1) & 1) ? mes_fR : mes_fL; b = (a === mes_fR) ? mes_fL : mes_fR;
+            two = q[mes_fCp]; (mouse_cap & 16) ? (two = !two); two = two && q[mes_fSt];
+            (mes_Is(n) && (mes_mvd || (abs(my + mes_dy - mes_LdY(q[a + 2])) > 2))) ? (
+                !mes_mvd ? ( mes_Keep(0); mes_mvd = 1; );
+                h = max(0, min(1, (mes_ly - my - mes_dy) / mes_lh));
+                l = 0; loop(mes_lvN, (abs(h - mes_lvH[l]) * mes_lh < 6) ? (h = mes_lvH[l]); l += 1;);
+                h -= q[a + 2];
+                two ? mes_HMove(n, h) : (h != 0) ? ( q[a + 2] += h; mes_Chg(); );
+            );
+        ) : (mes_drg = 0);
+    );
+    (ui_hover() && ui_click(2)) ? ( d = mes_LdAt(mx, my); (d > 0) ? mes_SndMenu(floor((d - 1) / 2)); );
+);
+function mes_Ladder() local(f, tc, l, y, x, x0, x1, y0, y1, k, n, q, al, r, h, c, mg)
+(
+    mg = ui_texth() + 8;
+    mes_lh = max(10, ui_height() - 2 * mg - 6); mes_ly = ui_top() + mg + mes_lh; // (the numbers of the sounds under them)
+    // (the names of the levels at the left of the columns)
+    x = 0; l = 0; loop(mes_lvN, x = max(x, ui_text_width(mes_LvName(l, #mes_s))); l += 1;);
+    x = min(x + 6, 0.35 * ui_width()); mes_LdCols(ui_left() + x, max(8, ui_width() - x - 4));
+    mes_LdMouse();
+    ui_push();
+    f = uix_drawconfig_current[9]; tc = (ui_jcolor_text >= 0) ? ui_jcolor_text & 0xFFFFFF : 0xD0D0D0;
+    ui_font_refresh(); gfx_measurestr("0", x, h);
+    x0 = floor(ui_left() * f) + 2; x1 = floor((ui_left() + ui_width()) * f) - 2;
+    ui_pcolor(tc, 0.05); gfx_rect(x0, floor(ui_top() * f), x1 - x0, floor(ui_height() * f));
+    // the levels, their names ; the share of the sound chosen on each one, in its color
+    l = 0;
+    loop(mes_lvN,
+        y = floor(mes_LdY(mes_lvH[l]) * f);
+        ui_pcolor(tc, 0.3); gfx_line(x0, y, x1, y);
+        (mes_Is(mes_cur) && (mes_lvA[l] > 0.01)) ? ( ui_pcolor(mes_Col(mes_cur), 0.6 * mes_lvA[l]); gfx_rect(x0, y - 1, x1 - x0, 3); );
+        ui_pcolor(tc, 0.3 + 0.5 * mes_lvA[l]); gfx_x = x0 + 3; gfx_y = y - h - 2; gfx_drawstr(mes_LvName(l, #mes_s));
+        l += 1;
+    );
+    // the sounds, the one chosen last
+    k = 0;
+    loop(MES_N + 1,
+        n = (k === MES_N) ? mes_cur : k;
+        (mes_Vis(n) && ((k === MES_N) || (n !== mes_cur))) ? (
+            q = mes_Q(n); c = mes_Col(n); r = mes_ldR * f * ((n === mes_cur) ? 1.15 : 1);
+            al = (mes_Silent(n) || (sp_st[n * SP_SS + sp_fLevel] <= -120)) ? 0.3 : (mes_pwr && mes_own[n]) ? 1 : 0.5;
+            x0 = mes_LdX(n, 0) * f; y0 = mes_LdY(q[mes_fL + 2]) * f;
+            q[mes_fSt] ? (
+                x1 = mes_LdX(n, 1) * f; y1 = mes_LdY(q[mes_fR + 2]) * f;
+                ui_pcolor(c, 0.7 * al); mes_Link(q, x0, y0, x1, y1, f);
+            ) : ( x1 = x0; y1 = y0; );
+            mes_Dot(n, x0, y0, q[mes_fSt] ? 0 : 2, r, al);
+            q[mes_fSt] ? mes_Dot(n, x1, y1, 1, r, al);
+            // (its number, under its column ; of the others, when there is room)
+            ((n === mes_cur) || (mes_lw * f > 1.4 * h)) ? ( sprintf(#mes_s, "%d", n + 1); ui_pcolor(tc, ((n === mes_cur) ? 1 : 0.6) * al); mes_Txt(#mes_s, (x0 + x1) / 2, (ui_top() + ui_height()) * f - h * 0.6); );
+        );
+        k += 1;
+    );
+    ui_pop();
+);
 // a line of text at the bottom of the plan : what prevents from hearing, else the keys (without them when there is no room)
 function mes_Hint() local(n, a, d)
 (
@@ -1066,9 +1427,17 @@ function mes_Hint() local(n, a, d)
     !mes_pwr ? strcpy(#mes_s, "La Scène est à l'arrêt : allumez-la (le bouton avant son titre)") :
     (mes_Cnt() === 0) ? strcpy(#mes_s, "Aucun son : « + Ajouter », ou la touche a") :
     !mes_Is(n) ? ( mes_Has(n) ? sprintf(#mes_s, "Le son %d est hors de scène : un clic sur sa cellule le ramène", n + 1) : strcpy(#mes_s, ""); ) :
+    mes_IsOff(n) ? sprintf(#mes_s, "Le projecteur %d est Off : un clic sur la cellule du son %d le rallume", n + 1, n + 1) :
     mes_ref[n] ? sprintf(#mes_s, "Le son %d attend : une MetaSurface ou une Sound Brush utilise le projecteur %d", n + 1, n + 1) :
     (mes_own[n] && (sp_st[n * SP_SS + sp_fLevel] <= -120) && !mes_Silent(n)) ? sprintf(#mes_s, "Son %d : trop loin, on ne l'entend plus", n + 1) :
     (max(mes_InL(n), mes_InR(n)) > min(channelsinp, actch)) ? sprintf(#mes_s, "Le son %d arrive sur les canaux %d et %d : Espaces n'en reçoit que %d", n + 1, mes_InL(n), mes_InR(n), min(channelsinp, actch)) :
+    (mes_Hidden(n) && !mes_msk) ? sprintf(#mes_s, "Son %d : masqué, on l'entend toujours   (h, ou Shift + clic sur sa cellule : le réafficher)", n + 1) :
+    // (2026-12-22 : a dot of the ladder)
+    ((mes_drg >= 1000) || mes_lvO) ? (
+        sprintf(#mes_s, "Son %d : hauteur %.0f %%   (%s, flèches haut et bas : d'un niveau à l'autre)", n + 1, 100 * mes_HGet(n),
+            mes_Q(n)[mes_fSt] ? (mes_Q(n)[mes_fCp] ? "Alt : un seul canal" : "Alt : les deux canaux") : "clic sur un niveau : l'y placer");
+        (ui_text_width(#mes_s) > ui_width() - 6) ? sprintf(#mes_s, "Son %d : hauteur %.0f %%", n + 1, 100 * mes_HGet(n));
+    ) :
     (
         // (the mouse on a dot of a pair, or it is dragged : what the keys do of it ; else those of the module)
         d = (mes_drg > 0) ? mes_drg : ui_hover() ? mes_DotAt(uix_mouse_x, uix_mouse_y) : 0;
@@ -1076,6 +1445,7 @@ function mes_Hint() local(n, a, d)
             n = floor((d - 1) / 2); a = mes_Q(n)[mes_fCp];
             sprintf(#mes_s, "Son %d   (Alt : déplacer %s, Cmd : tourner, Shift : écarter, c : %s)", n + 1, a ? "un seul canal" : "les deux canaux", a ? "découpler" : "coupler");
         ) : (
+            mes_lv ? sprintf(#mes_s, "Son %d : canaux %d et %d   (a : ajouter, m : Mute, s : Solo, h : masquer, r : noter le tableau, z : annuler, flèches : autre son)", n + 1, mes_InL(n), mes_InR(n)) :
             sprintf(#mes_s, "Son %d : canaux %d et %d   (a : ajouter, Retour arrière : faire sortir, Suppr : supprimer, z : annuler, 1 à 9 : tableaux)", n + 1, mes_InL(n), mes_InR(n));
         );
         (ui_text_width(#mes_s) > ui_width() - 6) ? sprintf(#mes_s, "Son %d : canaux %d et %d", n + 1, mes_InL(n), mes_InR(n));
@@ -1088,6 +1458,11 @@ function mes_Plan() local(b, wx, wy, k, h, w)
     mes_Prompted();
     h = ui_texth() + 4;
     ui_split_bottom(h); ui_align(0.5, 0.5); ui_pcolor(ui_jcolor_text, 0.65); ui_text(mes_Hint()); ui_pop();
+    // (2026-12-22, the Scène 2.0) several levels : the ladder at the right (its places : the scale of the last frame)
+    (mes_lv && (mes_lvN > 1) && (mes_sn > 0)) ? (
+        ui_split_right(mes_LdGlide(ui_width())); mes_Ladder(); ui_pop();
+        ui_split_right(4); ui_pop();
+    ) : ( mes_lvO = 0; mes_gM = 0; (mes_drg >= 1000) ? (mes_drg = 0); );
     // the scale : the room in its real proportions
     b = sp_spkW + sp_sAct * 3; wx = (b[0] > 0) ? b[0] : 1; wy = (b[1] > 0) ? b[1] : 1;
     k = min(ui_width() / (2 * MES_Rg * wx), ui_height() / (2 * MES_Rg * wy));
@@ -1112,13 +1487,13 @@ function mes_Plan() local(b, wx, wy, k, h, w)
 // ====== The object Sound of the user modules (the functions umd_Host... call these) : n 0, the sound chosen, 1 ... : this one
 
 function mes_Nth(n) ( (n >= 1) ? n - 1 : mes_cur; );
-// the settings : 1 level, 2 width, 3 reverb, 4 decay, 9 pass (the order of umd_BindSet, see Espaces) ; for umod(`get), umod(`set) on
+// the settings : 1 level, 2 width, 3 reverb, 4 decay, 9 pass, 12 height (%) (the order of umd_BindSet, see Espaces) ; for umod(`get), umod(`set) on
 // the input channels 10 inleft, 11 inright (1 ...) ; the pads 5 list (the sound chosen, 1 ...) and 8 snaps (the tableau shown, 0 : none ; set k : recalled, - k : the scene kept in it) ; their value ; its range
 function mes_Get(n, s) local(q)
 (
     n = mes_Nth(n); q = mes_Q(n);
     (s === 9) ? mes_psT : (s === 8) ? mes_snK : (s === 10) ? mes_InL(n) : (s === 11) ? mes_InR(n) : (s === 5) ? mes_cur + 1 : (s === 4) ? rvb_E(0)[0] : !mes_Is(n) ? 0 :
-    (s === 1) ? q[mes_fLv] : (s === 2) ? 100 * q[mes_fWd] : (s === 3) ? 100 * q[mes_fRv] : 0;
+    (s === 1) ? q[mes_fLv] : (s === 2) ? 100 * q[mes_fWd] : (s === 3) ? 100 * q[mes_fRv] : (s === 12) ? 100 * mes_HGet(n) : 0;
 );
 function mes_Set(n, s, v) local(q, e)
 (
@@ -1133,7 +1508,8 @@ function mes_Set(n, s, v) local(q, e)
     ) : mes_Is(n) ? (
         mes_Keep(100 * s + n + 1);
         (s === 1) ? (q[mes_fLv] = max(MES_LvMin, min(0, v))) : (s === 2) ? (q[mes_fWd] = max(0, min(1, v / 100))) :
-        (s === 3) ? (q[mes_fRv] = max(0, min(1, v / 100)));
+        (s === 3) ? (q[mes_fRv] = max(0, min(1, v / 100))) :
+        (s === 12) ? mes_HMove(n, max(0, min(1, v / 100)) - mes_HGet(n));
         mes_Chg();
     );
 );
@@ -1153,7 +1529,8 @@ function mes_Cells(s, def, str) local(i, n, c, q)
 (
     (s === 5) ? (
         strcpy(str, ""); i = 0;
-        loop(MES_N, mes_Has(i) ? ( sprintf(#mes_s, "%s%d %s", (strlen(str) > 0) ? "|" : "", i + 1, mes_Name(i, #mes_t)); strcat(str, #mes_s); ); i += 1;);
+        loop(MES_N, mes_Has(i) ? ( sprintf(#mes_s, (mes_Is(i) && mes_Hidden(i)) ? "%s(%d %s)" : "%s%d %s", (strlen(str) > 0) ? "|" : "", i + 1, mes_Name(i, #mes_t)); // (hidden : in brackets)
+            strcat(str, #mes_s); ); i += 1;);
         (strlen(str) === 0) ? strcpy(str, def);
         1;
     ) : (s === 8) ? (
@@ -1204,7 +1581,8 @@ function mes_Click(s, i, right) local(n, q)
     q = mes_Q(mes_cur);
     (s === 5) ? (
         n = mes_CellSnd(i);
-        (n >= 0) ? ( right ? mes_SndMenu(n) : !mes_Is(n) ? mes_Enter(n) : (mes_cur = n); );
+        // (2026-12-22, the user, the Scène 2.0 : Shift, the sound hidden or shown again, the sound chosen not changed)
+        (n >= 0) ? ( right ? mes_SndMenu(n) : (mes_lv && (mouse_cap & 8) && mes_Is(n)) ? mes_Hide(n) : !mes_Is(n) ? mes_Enter(n) : ( (n === mes_cur) ? (mes_uo[n] = 0); mes_cur = n; ); ); // (its projector Off by hand : a clic on the sound chosen, Active again)
     ) : (s === 6) ? (
         (i === 0) ? mes_Add(0, 0, 0) : mes_Is(mes_cur) ? (
             (i <= 2) ? mes_Stereo(mes_cur, i - 1) :
@@ -1218,7 +1596,10 @@ function mes_Click(s, i, right) local(n, q)
         (i < MES_SNN) ? ( right ? mes_SnMenu(i + 1) : mes_SnUsed(i + 1) ? mes_SnRecall(i + 1) : mes_SnStore(i + 1); );
     ) : (
         (i === 0) ? mes_Undo() :
-        (i === 1) ? ( mes_Is(mes_cur) ? ( serialBlock[Pr7_SpcView] = mes_cur + 1; mes_OpenMod(blockSpace3D); ); ) :
+        (i === 1) ? ( mes_Is(mes_cur) ? ( serialBlock[Pr7_SpcView] = mes_cur + 1;
+            // (the Scène 2.0 : beside the plan, if it can be ; its height at least : see show_Space_Pad, a view of 160)
+            !(mes_lv && mes_OpenHere(blockSpace3D, uix_jpadHeight(3) + max(14, ui_jd_padline - ui_jd_padinter) + (pmi_vS[0] ? uix_jpadHeight(1) + 2 : 0) + ui_jd_ctgr + 8 + 160)) ?
+                mes_OpenMod(blockSpace3D); ); ) :
         mes_Phones(i === 3);
     );
     ui_GFXdoNow |= 4;
@@ -1231,7 +1612,7 @@ function mes_Serialize()
     (file_avail(0) >= 0) ? (
         memset(mes_tab, 0, MES_N * MES_W); memset(mes_nm, 0, MES_N * MES_NL); memset(mes_own, 0, MES_N); memset(mes_stq, 0, MES_N);
         memset(mes_snp, 0, MES_SNN * MES_SNW); memset(mes_inp, 0, 2 * MES_N); mes_snK = 0; mes_snM = 0; mes_psT = 0; mes_hnd = -1; mesb_v = -1; mesb_aut = 0;
-        memset(mes_ref, 0, MES_N); mes_unC = 0; mes_cur = 0; mes_mod = 0; mes_ld = 1; mes_drg = 0; mes_msk = 0; mes_z = 1;
+        memset(mes_ref, 0, MES_N); mes_unC = 0; mes_cur = 0; mes_mod = 0; mes_ld = 1; mes_drg = 0; mes_msk = 0; mes_z = 1; memset(mes_hid, 0, MES_N); mes_gM = 0;
         memset(mes_hdr, 0, 8); mes_tn = 1; // (1 : nothing to convert)
         (file_avail(0) > 0) ? (
             load_mem(0, mes_hdr, 8);
@@ -1250,6 +1631,7 @@ function mes_Serialize()
                     mes_tn = 0; loop(MES_SNN, mes_snh[mes_tn] ? load_mem(0, mes_snp + mes_tn * MES_SNW, MES_SNW); mes_tn += 1;);
                     // (then the input channels of the sounds, when the word MES_SNN + 5 says so)
                     mes_snh[MES_SNN + 5] ? load_mem(0, mes_inp, 2 * MES_N);
+                    mes_tn = 0; loop(MES_N, mes_hid[mes_tn] = ((0|mes_snh[MES_SNN + 7]) & (1 << mes_tn)) ? 1 : 0; mes_tn += 1;); // (the sounds hidden)
                     mes_tn = (mes_snh[MES_SNN + 6] >= 2); // (the spreads of the dial Spread)
                 );
             );
@@ -1269,6 +1651,7 @@ function mes_Serialize()
         save_mem(0, mes_sv, MES_N * MES_SVN);
         memset(mes_snh, 0, MES_SNN + 8); mes_snh[MES_SNN] = mes_psT; mes_snh[MES_SNN + 1] = mes_snK; mes_snh[MES_SNN + 2] = mes_snM;
         mes_snh[MES_SNN + 3] = mesb_v; mes_snh[MES_SNN + 4] = mesb_aut; mes_snh[MES_SNN + 5] = 1; mes_snh[MES_SNN + 6] = 2;
+        mes_tn = 0; loop(MES_N, mes_hid[mes_tn] ? (mes_snh[MES_SNN + 7] += 1 << mes_tn); mes_tn += 1;);
         mes_tn = 0; loop(MES_SNN, mes_snh[mes_tn] = mes_SnUsed(mes_tn + 1) ? 1 : 0; mes_tn += 1;);
         save_mem(0, mes_snh, MES_SNN + 8);
         mes_tn = 0; loop(MES_SNN, mes_snh[mes_tn] ? save_mem(0, mes_snp + mes_tn * MES_SNW, MES_SNW); mes_tn += 1;);

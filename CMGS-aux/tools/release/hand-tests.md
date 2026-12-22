@@ -22,6 +22,58 @@ Fait pour la version : (rien encore)
 - [ ] Module Settings : export, puis réimport dans une instance vierge.
 - [ ] Enregistrer le projet, quitter REAPER, rouvrir : rien de perdu.
 
+## À l'oreille (liste du 2026-12-22)
+
+Avant de commencer : la carte son branchée directement sur le Mac, sans hub (les coupures USB font des sauts qui ne
+viennent pas de CMGS). Du plus important au moins important ; les parties sont indépendantes.
+
+### 1. File Players et Game Master (projet GM-Octo) : le son a changé
+
+- [ ] Les modes Loop : GDepth est maintenant le nombre moyen de grains à la fois, donc un son plus dense et plus fort
+      qu'avant. Le niveau convient-il encore dans vos projets ? Les tailles varient entre les deux valeurs de Gsize ;
+      le sens et l'inharmonicité sont propres à chaque grain.
+- [ ] La vitesse : RateInit (« Rate Initial ») à 0.5, 1 et 2, puis play() avec `rate : la hauteur suit, les deux se
+      multiplient. Un ancien projet où RateInit n'est pas à 1 sonne autrement qu'avant : c'est voulu.
+- [ ] Le rejeu depuis le Play Log (Play, Loop, un clip alias, un son hold) : le même son que la première fois, tirages
+      au hasard compris.
+- [ ] Dyn.Rate et Transpose changés pendant un Play : le fondu de fin toujours entendu, à la fin du clip ou de la durée
+      demandée.
+- [ ] Hold, puis relâché ; un stop pendant le hold ; mute et démute : ni clic, ni son qui reste.
+- [ ] Lecture à l'envers : Read Reverse (94), avec et sans le drapeau 0x1000 de FLM2 ; la commande qui inverse un clip en
+      cours (fichiers courts seulement).
+- [ ] Un fichier trop long pour la mémoire (plus de 4 min en stéréo) : la durée demandée respectée, avec son fondu ;
+      relancé, il repart du début. Un clip court verrouillé se répète.
+- [ ] Duplicate (menu d'un lecteur ; Play, Loop, un clip alias) : la copie sonne comme l'original. La touche e : un clip en
+      cours continue ; sur un lecteur inactif, le dernier clip est rejoué.
+
+### 2. Espaces : les corrections du 2026-12-22
+
+- [ ] Le temps Morph changé pendant un long passage : le passage repart des gains du moment et arrive, sans trou ni saut de
+      niveau.
+- [ ] Les modes Random, Rand.Delay court (0,2 s) puis long : des changements irréguliers (de 0,5 à 1,5 fois le délai),
+      sans clic ; deux projecteurs en Random restent chacun dans leur groupe ; les items vides sont sautés.
+- [ ] Une diffusion virtuelle, choisie plusieurs fois : pas toujours la même.
+- [ ] Une configuration choisie directement (hors des groupes), le projet enregistré, REAPER quitté puis rouvert : la même
+      diffusion.
+
+### 3. Espaces : le reste
+
+- [ ] Reverb A..D : les présets ; la taille changée pendant le son ; On et Off, sans coupure.
+- [ ] Le gestionnaire de graves (module Bass) avec un vrai Sub : le raccord à la fréquence de coupure, le niveau du Sub, le
+      LFE. (Mesuré, jamais essayé à la main.)
+- [ ] Listener au casque, en stéréo : écouter un déplacement de la tête, un changement de paire, le mode Mono.
+- [ ] Beaucoup de canaux (48 et plus), plusieurs projecteurs en mouvement : pas de grain dans les passages quand la charge
+      monte (l'interpolation devient alors plus grossière).
+
+### 4. Interstys
+
+- [ ] Les recettes Noise-*, surtout Cascade et Crepite : les départs de Crackle et de Logistic corrigés (plus de
+      départ trop fort).
+- [ ] Les 7 recettes Reverb-* (Salle, Cathedrale, Boite, Gel, Spirale, Respire, Nuage), puis Matrix-Maille.
+- [ ] Une ou deux recettes Matrix-* et Shimmer-* déjà connues : le même son qu'avant (leur moteur est partagé avec Espaces
+      depuis le 2026-12-02).
+- [ ] Les recettes Random-* : Drops, Errance, Pouls, Sauts, Tangage.
+
 ## Game Master
 
 - [ ] Le tutoriel GM-Octo : `** GAME MASTER / SESSION OCTO READY **`, Auto-play joue.
@@ -34,7 +86,6 @@ Fait pour la version : (rien encore)
 - [ ] Le module utilisateur du tutoriel `Tuto-01-Projecteur-1.mSL` (introduction aux configurations) : il s'ouvre dans l'onglet courant au dépôt du fichier (show), Off au chargement, le bouton On/Off ; le menu du clic droit (sur le titre, la ligne, la matrice ; pas sur le curseur) : Load a configuration, Save as new configuration... « 120 Large », Replace configuration.
 - [x] Le tutoriel `Tuto-02-Morphing.mSL` (voir le morphing) : le module « Morphing » s'ouvre au dépôt ; chaque case du pad Cible fait glisser les poids actuels du projecteur 1 (matrice du haut) vers la cible (matrice du bas) dans le temps du curseur ; la valeur sous la souris ; Rendre : la configuration revient ; la ligne sous le module tirée : des cases plus grandes. Les deux matrices côte à côte ; un panneau trop bas : elles s'y logent, cases plus petites. La ligne sous le module tirée vers le haut : le module plus bas que sa hauteur automatique, les cases rétrécissent (2 points au moins) ; double clic : la hauteur automatique. Après réouverture du projet, le pad marche encore (le script relancé).
 - [ ] `Tuto-02-Morphing.mSL`, 2026-12-18 : à l'ouverture, les deux matrices, à cases carrées, réparties en largeur, visibles quelle que soit leur taille (2, 10, 84 : sans numéros s'il le faut) ; Off : elles gardent leur taille, vides ; le nombre de canaux de la piste changé : leur taille suit (case Auto:N), On comme Off, sauf une taille fixe choisie au menu (Taille:N) ; la ligne du bas change leur hauteur ; clic droit sur la case Cible, une configuration ou Proj : la matrice Cible la montre aussitôt ; le curseur Temps donne la durée du passage.
-- [ ] Game Master et File Players, 2026-12-19 (recompiler les deux, ou relancer REAPER) : les modes Loop à l'oreille (GDepth grains à la fois, donc plus denses et plus forts ; tailles entre les deux valeurs de Gsize ; sens et inharmonicité propres à chaque grain) ; le rejeu depuis le Play Log (Play, Loop, un clip alias, un son hold) ; un hold, un stop pendant le hold ; mute et démute. La commande Duplicate du menu d'un lecteur (Play, Loop, un clip alias) ; un fichier trop long pour la mémoire (plus de 4 min en stéréo) : la durée demandée respectée, avec son fondu ; verrouillé puis déverrouillé ; relancé. Dyn.Rate et Transpose changés pendant un Play : le fondu de fin toujours entendu, à la fin du clip ou de la durée demandée ; Read Reverse (94) avec et sans le drapeau 0x1000 de FLM2 ; la touche e sur un clip en cours : il continue, sur un lecteur inactif : le dernier clip est rejoué.
 - [ ] `Tuto-01-Projecteur-1.mSL`, 2026-12-18 : dans la ligne, un poids en dB (« 1 > 2 -6 ») est accepté et réécrit en dB ; le nombre de canaux de la piste changé : la ligne suit (la matrice par défaut s'étend, une autre garde ses poids ; seuls ceux des canaux de la piste sont écrits). La matrice se voit toujours (48, 84, 128 canaux) : ses cases rétrécissent avec la hauteur comme avec la largeur, sans numéros ni valeurs quand ils ne tiennent plus ; le clic dans une petite case change la bonne case ; la ligne sous le module tirée vers le bas l'agrandit, vers le haut la réduit.
 - [ ] Configurations, vue Speakers, 2026-12-18 : le texte « The layout 1 "Acousmonef" (in use) : 80.4 speakers, ... » (numéro, nom, A.B : A haut-parleurs, B Sub), les cases « 1 Acousmonef  80.4 », le titre du menu du clic droit, le menu de la case Speakers ; Edit it in : le module Edit prend le nom de la disposition ; Export : toutes les lignes hppos, les couleurs (hpcolor), relu sans erreur. 64 dispositions au lieu de 8 : le menu de la case Speakers et « Replace the named layout » des modules Edit (kind Speakers) ne montrent que celles qui existent, avec leur numéro ; au-delà de 20, des sous-menus de 16 ; chaque article choisit la bonne disposition.
 - [x] Les présets des projecteurs, 2026-12-18. Modules Projector A..H (2 lignes de 10 cases) : la case Preset (clic gauche : le suivant, Shift : le précédent ; clic droit : le menu, charger, Save into, Save as, Rename), la case Save preset (clic gauche : la question, « 12 », « Nappe » ou « 12 Nappe ») ; un numéro déjà pris : Replace, Change ou Cancel ; les autres cases (Morph, Blur, Config, Vol, Source, Outdiff) répondent comme avant, glissés compris. Module Configurations, vue Presets : les cases, le texte, Cmd+clic, le menu du clic droit (Load, Replace it, Copy, Renumber, Rename, Export relu, Delete), la case Save P1 as... ; projet enregistré puis rouvert : les présets et leurs noms. APCmini, page 1 : les présets 0 à 63. Vue Presets : un rond à droite de chaque case, de la couleur de la touche de la page 1 (`color 0` à `color 15` dans `prop` ; MK2 et MK1), lisible sur un thème clair et un thème sombre ; un préset sauvé ou supprimé à l'écran : sa touche s'allume ou s'éteint aussitôt. Clic droit, Color : les 16 couleurs (la sienne cochée) ; le rond et la touche changent, le reste du préset non ; Export et Delete, plus bas dans ce menu, font toujours ce qu'ils disent ; remplacer le préset garde sa couleur.
@@ -43,6 +94,7 @@ Fait pour la version : (rien encore)
 - [x] Les couleurs des haut-parleurs (hppos `hpcolor`, 4e composante) dans les vues 3D ; la case Color et la touche k d'Edit A..D.
 - [x] La vue Salle (menu de la vue > Room view) dans Space A..D et Edit A..D : proportions de la salle, grille 2 m / 1 m / 50 cm, coordonnées en mètres, les gestes (Move, Alt, points d'Edit, Snap).
 - [ ] Les boutons On/Off des modules Projector, Listener, Reverb, VU meter / Limiter, MetaSurface, Sound Brush (3e état Off), Space (Off : le projecteur en Direct, mouvement suspendu).
+- [ ] La Scène 1.0 (`Scene.mSL`) : inchangée, à l'écran comme à l'oreille, sauf les tirets entre les deux canaux d'une paire découplée. La Scène 2.0 (`Scene-2.0.mSL`, 2026-12-22) : menu du plan, Deux cercles, 8 + 8 ; l'échelle apparaît à droite ; une pastille tirée vers le haut s'accroche aux niveaux, entre deux elle est partagée ; clic sur un niveau, flèches haut et bas ; une paire couplée monte ensemble, Alt un seul canal ; les haut-parleurs du niveau du son nets, les autres pâles ; annuler ; un tableau en bas, un en haut, avec Passage ; cercle de 8 : plus d'échelle ; déposer l'une à la place de l'autre garde les sons. L'échelle : une colonne par son, rien ne se superpose à 2, 4, 8 et 16 sons. « Ouvrir » : Space A dans le même onglet (sous la Scène, puis le panneau voisin), un autre onglet seulement sans place. Ajouter des sons, annuler dans REAPER : leurs projecteurs restent actifs ; Stop all les éteint, un clic sur la cellule du son choisi rallume le sien. Flèches gauche et droite : le son précédent, le suivant (hors de scène : sautés), et Space A suit ; un autre projecteur choisi dans Space A : il ne suit plus, jusqu'à « Ouvrir » ; t, T : les tableaux ; r : le tableau modifié (« 3 • ») est noté, le point disparaît ; aucun tableau affiché : la première case vide. Une paire découplée : des tirets, sur le plan et l'échelle. m : Mute, s : Solo (les cellules suivent ; z annule) ; h, puis h : la paire disparaît du plan et de l'échelle, son numéro entre parenthèses, puis revient ; Shift + clic sur une cellule : de même, sans changer le son choisi ; projet rouvert : les sons masqués le sont encore. Avec Masquer autres : un clic sur la cellule d'un son masqué l'affiche ; Masquer autres arrêté : il est de nouveau masqué. Entre deux tableaux qui n'ont pas le même nombre de sons : le plan glisse, sans saut ; une pastille saisie pendant ce temps ne bouge pas seule. Dans la 1.0, les flèches rappellent toujours les tableaux.
 - [ ] L'écran Live et sa sauvegarde ; un contrôleur AKAI APCmini si disponible.
 - [ ] Sound Brush : les gestes sur la matrice, la matrice tournée (menu de la vue : entrées en haut, sorties à droite), l'aide (?) en colonne, Drive (menu de la case Projector) ; la bande du bas (SB et MS) : clic, saisie de la croix, Cmd+clic glissé, glissé vertical et son menu.
 - [ ] Le zoom des vues SB et MS (Cmd + molette, + - =, case 47 Zoom, menu de la vue) ; la case 46 Couleur du SB ; après Clear du SB, plus aucun canal ne joue.
