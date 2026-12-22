@@ -1,7 +1,9 @@
 # Espaces settings: the reference
 
 Everything here is written inside `settings(data( ... ))`. Words are case-sensitive. A value out of its range is an
-error, and the first error stops the block: nothing of it is applied. **Use nothing that is not in this file.**
+error, and the first error stops the reading: the blocks (`Space`, `Reverb`, `UserModule` ...) are not applied, but
+the configuration declarations read before it (`conf`, `prop`, `pload`, `hppos` ...) stay done. **Use nothing that is
+not in this file.**
 
 Capacities: 128 input and 128 output channels (limited by the channels of the REAPER track), 16 projectors,
 diffusions 1 ... 4095, banks and groups 1 ... 16, projector presets 0 ... 511, sources 1 ... 255, trajectories
@@ -31,7 +33,7 @@ diffusions 1 ... 4095, banks and groups 1 ... 16, projector presets 0 ... 511, s
 | `hppos ... ;` | loudspeaker positions, see section 3 |
 | `source n "name" : k < x y z, ... ;` | spatial source `n` (the name is optional), see section 4 |
 | `source n : speakers [first last] ;` | a source made of the loudspeaker positions |
-| `trajectory n [ "name" ] [closed|open] : x y z, x y z, ... ;` | trajectory `n` (1 ... 128) of the library; points -10 ... 10, at most 1024 |
+| `trajectory n [ "name" ] [closed|open] : x y z, x y z, ... ;` | trajectory `n` (1 ... 128) of the library; points -10 ... 10, at most 4096 |
 | `pad n1 ... n16` | the 16 diffusions of the AKAI APCmini pad |
 | `actions n : op args, op args + op args, ... ;` | action package for the APCmini (rarely needed) |
 | `bgcolor c1 c2` | colours of the Live screen background (`0xRRGGBB`) |

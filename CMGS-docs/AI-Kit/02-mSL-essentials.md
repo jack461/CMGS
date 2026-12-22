@@ -46,14 +46,17 @@ var r = settings(data(
     prop 1 (default Active Manual sgi 1 1 1)
     pload 1 1 ;
 ));
-print(sprintf(0, "settings : %d", r));   // 0 : all read ; otherwise the error code (nothing of the block applied)
+print(sprintf(0, "settings : %d", r));   // 0 : all read ; otherwise the error code
 wait(0.5);                               // let the display apply the settings
 ```
 
 - `settings` reads the words of the block and returns 0 if they were all read, otherwise the code of the first error.
 - `table` and `D3_config` are older names of the same function: prefer `settings`.
-- **The first error stops the reading of the block, and nothing of the block is applied.** The System Log then shows a
-  line `ERR: nnnn  Espaces settings (word k) : ...`, where `k` locates the faulty word in the block.
+- **The first error stops the reading of the block:** the **blocks** read before it (`Space`, `Reverb`, `Listener`, `Bass`,
+  `Edit`, `Curve`, `MetaSurface`, `SoundBrush`, `Meta`, `UserModule`) are not applied; the **configuration
+  declarations** read before it (`conf`, `bank`, `group`, `prop`, `pload`, `hppos`, `source`, `trajectory`, `vol` ...)
+  stay done (only `redefine Cancel` restores the configuration as it was before the call). The System Log then
+  shows a line `ERR: nnnn  Espaces settings (word k) : ...`, where `k` locates the faulty word in the block.
 - Several `settings(data(...))` calls in one script are fine. They are read one after the other.
 - Blocks (`Space 3 ... End`, `Reverb A ... End`, ...) end with `End`, or at the first word that is not one of their keys.
   Always write `End`: it is clearer and safer.
@@ -90,9 +93,24 @@ while (k < 6) (
 );
 ```
 
-`data(...)` holds constants only: a value computed by the script cannot be put inside it. To vary a value, write
-the several blocks in full, or choose among blocks written in advance (`var A = data(...); var B = data(...);
-settings((k % 2) ? A : B);`).
+`data(...)` holds constants only. To use values computed by the script, give the words as the **arguments** of
+`settings`: a keyword as a symbol (`` `pload ``, `` `Space ``), a name as a string, the punctuation as a backquote and
+its sign (`` `: ``, `` `; ``, `` `> ``, `` `< ``, `` `, ``):
+
+```
+var p = 1 + irand(4);
+settings(`pload, p, 12);                            // preset 12 into projector p
+var x = 0.25;
+settings(`source, 253, `:, 1, `<, x, x * 2, 0, `;);  // a source of one point
+settings(`hppos, 4, `Off);
+settings(`MetaSurface, 32, `mix, 0.5);
+```
+
+The words are read exactly as in a `data` block. Two limits: at most 1024 words per call (error 1633), and no
+parentheses (`` `( `` starts a `data` block): a preset `prop n ( ... )` is written in a `data` block, then loaded with
+computed numbers by `settings(`pload, p, n)`. One may also choose among blocks written in advance (`var A =
+data(...); var B = data(...); settings((k % 2) ? A : B);`). Each block read writes a line in the System Log: do not
+call `settings` dozens of times per second to move a source (use trajectories and animation instead).
 
 ## Errors
 

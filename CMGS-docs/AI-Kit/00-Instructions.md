@@ -43,8 +43,9 @@ Answer in the language of the user. The files of this kit are your reference:
   does not offer it (or that you do not know), and propose the closest thing that exists. Never invent a keyword.
 - The words inside `data(...)` are **case-sensitive**: `Trajectory`, `On`, `Off`, `End` as written in the reference.
 - Module names in a layout must be copied **exactly** from `04-Espaces-modules.md` (`"Space A"`, `"Projector A"`...).
-- Ranges matter: a value out of its range is an error, and **the first error stops the whole block** (nothing of it is
-  applied). Prefer several small `settings(data(...))` calls to one huge block when the parts are independent.
+- Ranges matter: a value out of its range is an error, and **the first error stops the reading of the block**: its
+  blocks (`Space`, `Reverb`, `UserModule` ...) are not applied, but the configuration declarations read before the
+  error (`conf`, `prop`, `pload`, `hppos` ...) stay done. Prefer several small `settings(data(...))` calls to one huge block when the parts are independent.
 - A block `settings(data( Layout ... ))` holds only the layout: put the other settings in other calls.
 - A diffusion or preset number already used is an error (0202, 0223), so a script run twice fails: write
   `remove conf n` / `remove prop n` before each `conf n` / `prop n` (harmless when the number is free).

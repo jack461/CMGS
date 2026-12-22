@@ -50,8 +50,9 @@ Answer in the language of the user. The files of this kit are your reference:
   does not offer it (or that you do not know), and propose the closest thing that exists. Never invent a keyword.
 - The words inside `data(...)` are **case-sensitive**: `Trajectory`, `On`, `Off`, `End` as written in the reference.
 - Module names in a layout must be copied **exactly** from `04-Espaces-modules.md` (`"Space A"`, `"Projector A"`...).
-- Ranges matter: a value out of its range is an error, and **the first error stops the whole block** (nothing of it is
-  applied). Prefer several small `settings(data(...))` calls to one huge block when the parts are independent.
+- Ranges matter: a value out of its range is an error, and **the first error stops the reading of the block**: its
+  blocks (`Space`, `Reverb`, `UserModule` ...) are not applied, but the configuration declarations read before the
+  error (`conf`, `prop`, `pload`, `hppos` ...) stay done. Prefer several small `settings(data(...))` calls to one huge block when the parts are independent.
 - A block `settings(data( Layout ... ))` holds only the layout: put the other settings in other calls.
 - A diffusion or preset number already used is an error (0202, 0223), so a script run twice fails: write
   `remove conf n` / `remove prop n` before each `conf n` / `prop n` (harmless when the number is free).
@@ -213,14 +214,17 @@ var r = settings(data(
     prop 1 (default Active Manual sgi 1 1 1)
     pload 1 1 ;
 ));
-print(sprintf(0, "settings : %d", r));   // 0 : all read ; otherwise the error code (nothing of the block applied)
+print(sprintf(0, "settings : %d", r));   // 0 : all read ; otherwise the error code
 wait(0.5);                               // let the display apply the settings
 ```
 
 - `settings` reads the words of the block and returns 0 if they were all read, otherwise the code of the first error.
 - `table` and `D3_config` are older names of the same function: prefer `settings`.
-- **The first error stops the reading of the block, and nothing of the block is applied.** The System Log then shows a
-  line `ERR: nnnn  Espaces settings (word k) : ...`, where `k` locates the faulty word in the block.
+- **The first error stops the reading of the block:** the **blocks** read before it (`Space`, `Reverb`, `Listener`, `Bass`,
+  `Edit`, `Curve`, `MetaSurface`, `SoundBrush`, `Meta`, `UserModule`) are not applied; the **configuration
+  declarations** read before it (`conf`, `bank`, `group`, `prop`, `pload`, `hppos`, `source`, `trajectory`, `vol` ...)
+  stay done (only `redefine Cancel` restores the configuration as it was before the call). The System Log then
+  shows a line `ERR: nnnn  Espaces settings (word k) : ...`, where `k` locates the faulty word in the block.
 - Several `settings(data(...))` calls in one script are fine. They are read one after the other.
 - Blocks (`Space 3 ... End`, `Reverb A ... End`, ...) end with `End`, or at the first word that is not one of their keys.
   Always write `End`: it is clearer and safer.
@@ -257,9 +261,24 @@ while (k < 6) (
 );
 ```
 
-`data(...)` holds constants only: a value computed by the script cannot be put inside it. To vary a value, write
-the several blocks in full, or choose among blocks written in advance (`var A = data(...); var B = data(...);
-settings((k % 2) ? A : B);`).
+`data(...)` holds constants only. To use values computed by the script, give the words as the **arguments** of
+`settings`: a keyword as a symbol (`` `pload ``, `` `Space ``), a name as a string, the punctuation as a backquote and
+its sign (`` `: ``, `` `; ``, `` `> ``, `` `< ``, `` `, ``):
+
+```
+var p = 1 + irand(4);
+settings(`pload, p, 12);                            // preset 12 into projector p
+var x = 0.25;
+settings(`source, 253, `:, 1, `<, x, x * 2, 0, `;);  // a source of one point
+settings(`hppos, 4, `Off);
+settings(`MetaSurface, 32, `mix, 0.5);
+```
+
+The words are read exactly as in a `data` block. Two limits: at most 1024 words per call (error 1633), and no
+parentheses (`` `( `` starts a `data` block): a preset `prop n ( ... )` is written in a `data` block, then loaded with
+computed numbers by `settings(`pload, p, n)`. One may also choose among blocks written in advance (`var A =
+data(...); var B = data(...); settings((k % 2) ? A : B);`). Each block read writes a line in the System Log: do not
+call `settings` dozens of times per second to move a source (use trajectories and animation instead).
 
 ## Errors
 
@@ -275,7 +294,9 @@ settings((k % 2) ? A : B);`).
 # Espaces settings: the reference
 
 Everything here is written inside `settings(data( ... ))`. Words are case-sensitive. A value out of its range is an
-error, and the first error stops the block: nothing of it is applied. **Use nothing that is not in this file.**
+error, and the first error stops the reading: the blocks (`Space`, `Reverb`, `UserModule` ...) are not applied, but
+the configuration declarations read before it (`conf`, `prop`, `pload`, `hppos` ...) stay done. **Use nothing that is
+not in this file.**
 
 Capacities: 128 input and 128 output channels (limited by the channels of the REAPER track), 16 projectors,
 diffusions 1 ... 4095, banks and groups 1 ... 16, projector presets 0 ... 511, sources 1 ... 255, trajectories
@@ -305,7 +326,7 @@ diffusions 1 ... 4095, banks and groups 1 ... 16, projector presets 0 ... 511, s
 | `hppos ... ;` | loudspeaker positions, see section 3 |
 | `source n "name" : k < x y z, ... ;` | spatial source `n` (the name is optional), see section 4 |
 | `source n : speakers [first last] ;` | a source made of the loudspeaker positions |
-| `trajectory n [ "name" ] [closed|open] : x y z, x y z, ... ;` | trajectory `n` (1 ... 128) of the library; points -10 ... 10, at most 1024 |
+| `trajectory n [ "name" ] [closed|open] : x y z, x y z, ... ;` | trajectory `n` (1 ... 128) of the library; points -10 ... 10, at most 4096 |
 | `pad n1 ... n16` | the 16 diffusions of the AKAI APCmini pad |
 | `actions n : op args, op args + op args, ... ;` | action package for the APCmini (rarely needed) |
 | `bgcolor c1 c2` | colours of the Live screen background (`0xRRGGBB`) |
