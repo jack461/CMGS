@@ -1432,6 +1432,9 @@ prx_hypbase = prjidx; prjidx+=1;
 // 0 : none)
 prx_pvdb = prjidx; prjidx+=1;
 prx_pconf = prjidx; prjidx+=1;
+// (2026-12-22) the modes Random : the place [0 4095] of the first item of the group chosen for this projector (by the user,
+// a preset, the project), the start of the draws (randswitch) ; its bank / group / item shown follow the draws
+prx_rbase = prjidx; prjidx+=1;
 prx_lastword = projsize - 1; //  -- debug --
 prx_free = projsize - prjidx;
 //----------------------------------------------------------
@@ -2616,6 +2619,7 @@ function createdefaultprojector()
     defaultprojector[prx_hypmode] = 0; // Hyper Slider : Linear
     defaultprojector[prx_hypbase] = 0;
     defaultprojector[prx_pconf] = 0; // (2026-12-18 : no configuration asked by a preset)
+    defaultprojector[prx_rbase] = 0; // (2026-12-22 : the bank 1, group 1)
     defaultprojector[prx_iochg] = 0;
     defaultprojector[prx_blout] = 0; // the blur on all the outputs
     defaultprojector[prx_pcolor] = 0; // For default color chosing
@@ -2815,6 +2819,7 @@ local (pvals, ip, v, n, cur, md, s, g, i)
         s = floor(v / 256) + 1; g = floor(v / 16) % 16 + 1; i = v % 16 + 1;
         prjx[prx_svscene] = s; prjx[prx_svgroup] = g; prjx[prx_savitem] = i;
         !((prx_pconf < n) && (pvals[prx_pconf] > 0)) ? (prjx[prx_pconf] = 0);
+        prjx[prx_rbase] = (s - 1) * 256 + (g - 1) * 16; // (2026-12-22 : the group of its draws)
         cur ? (
             sldconfscn = prvsldconfscn = s; sldconfscnD = prvsldconfscnD = s - 1;
             sldconfgrp = prvsldconfgrp = g; sldconfgrpD = prvsldconfgrpD = g - 1;
@@ -4391,7 +4396,7 @@ function midictlget(k)
 function midictlset(k, v)
 (
     (k === prv_rResp) ? sldvolswtim = v :
-    (k === prv_rScene) ? sldconfscnD = max(0, min(15, v - 1)) :
+    (k === prv_rScene) ? (sldconfscnD = max(0, min(15, v - 1)); currentpro[prx_rbase] = sldconfscnD * 256 + (currentpro[prx_rbase] & 0xF0);) :
     (k === prv_rMorph) ? sldcmrphtim = v :
     (k === prv_rBlur) ? sldblur = v :
     (k === prv_rDelay) ? sldrndch = v :
@@ -4781,6 +4786,7 @@ function updtchcnt()
         channelsinp = min(channelsinpD + 2, actch);
         actchin = prvchannelsinp = channelsinp;
         prvchannelsinpD = channelsinpD; prvactchin = actch;
+        memset(inputs, 0, chmax); // (2026-12-22 : the inputs removed kept their last sample, a constant in the outputs)
     );
     ((channelsoutD != prvchannelsoutD) || (actch != prvactchout)) ? (
         channelsout = min(channelsoutD + 2, actch);
@@ -4796,10 +4802,11 @@ local (kcf, knt)
 (
     kcf = conflist[khpn];
     (kcf === 0) ? (
-        ((khpn < conflsize -1) && (conflist[khpn+1] !== 0)) ? (
+        // (2026-12-22 : an empty item, 0, is not a virtual diffusion : the default one)
+        ((khpn > 0) && (khpn < conflsize -1) && (conflist[khpn+1] !== 0)) ? (
             // There is a sequence we can choose from
             knt = 0; khpn += 1; // The sequence
-            while ((khpn + knt < conflsize) && (conflist[khpn + knt] !== 0)) ? (
+            while ((khpn + knt < conflsize) && (conflist[khpn + knt] !== 0)) (
                 knt += 1;
             );
             // choose a random conf in this list
@@ -4812,7 +4819,7 @@ local (kcf, knt)
         (conflist[(defaultconf + 1) % conflsize] !== 0) ? (
             // There is a sequence we can choose from
             knt = 0; khpn = (defaultconf + 1) % conflsize; // The sequence
-            while (conflist[khpn + knt] !== 0) ? (
+            while ((khpn + knt < conflsize) && (conflist[khpn + knt] !== 0)) (
                 knt += 1;
             );
             // choose a random conf in this list
@@ -4968,8 +4975,9 @@ local (khpn, kcf, kra, krc, kct, knb, knt, kp, kxw, xscene, xgroup, xitem, ukpp,
     kcf = 0;
     (gnb != 0) ? (
         ukrndcnt += 1;
-        // base address. as last user choosen group
-        ukpp = kp = (lastsldconfscn-1) * 256 + (lastsldconfgrp-1) * 16;
+        // base address : the group chosen for this projector (2026-12-22 ; until then the last one chosen by hand, for any
+        // projector)
+        ukpp = kp = max(0, min(4080, 0|proj[prx_rbase]));
         ukgnb = gnb = max(1, min(gnb, 256));
         uknb = knb = gnb * 16; // size of choice
         // Select a random configuration in the knb
@@ -4979,11 +4987,11 @@ local (khpn, kcf, kra, krc, kct, knb, knt, kp, kxw, xscene, xgroup, xitem, ukpp,
         ukct = kct = knb; // loop max count
         while ((kcf === 0) && (kct > 0)) (
             // Here, kcf is zero
-            (conflist[khpn+1] != 0) ? (
+            ((khpn > 0) && (khpn < conflsize - 1) && (conflist[khpn+1] != 0)) ? ( // (0 : an empty item, skipped)
                 // There is a sequence we can choose from
                 knt = 0;
                 khpn += 1; // The start of the sequence
-                while (conflist[khpn + knt] !== 0) ? (
+                while ((khpn + knt < conflsize) && (conflist[khpn + knt] !== 0)) (
                     knt += 1;
                 );
                 // choose a random conf in this list
@@ -5123,6 +5131,8 @@ function switch_scene(newval, sld)
 (
     sldconfscn = max(1, min(16,newval));
     prvsldconfscnD = sldconfscnD = sldconfscn-1;
+    // (2026-12-22) the base of the draws ; a bank or a group given by a draw (randswitch : already that of the projector) : no
+    (sld && (currentpro[prx_svscene] != sldconfscn)) ? (currentpro[prx_rbase] = sldconfscnD * 256 + (currentpro[prx_rbase] & 0xF0));
     currentpro[prx_svscene] = prvsldconfscn = sldconfscn;
     (sld && (lastsldconfscn != sldconfscn)) ? (
         lastsldconfscn  = sldconfscn; // keep value of last manually modified bank
@@ -5135,6 +5145,7 @@ function switch_group(newval, sld)
 (
     sldconfgrp = max(1, min(16,newval));
     prvsldconfgrpD = sldconfgrpD = sldconfgrp-1;
+    (sld && (currentpro[prx_svgroup] != sldconfgrp)) ? (currentpro[prx_rbase] = (currentpro[prx_rbase] & 0xF00) + sldconfgrpD * 16); // (2026-12-22)
     currentpro[prx_svgroup] = prvsldconfgrp = sldconfgrp;
     (sld && (lastsldconfgrp != sldconfgrp)) ? (
         lastsldconfgrp = sldconfgrp; // keep value of last manually modified group
@@ -5175,18 +5186,14 @@ function switch_sgi()
 
 // Change morphing time for a projector
 function changmorph(proj, newval, sld)
-local (csteps)
 (
     newval = max(0.01, min(60, newval));
     ((proj === currentpro) || sld) ? (
         dispsldcmrphtim = sldcmrphtim = newval;
     );
-    // Number of steps
-    (newval != proj[prx_savpmrph]) ? (
-        proj[prx_steps] = csteps = newval * srate;
-        proj[prx_coefinc] = 2 / (csteps * (csteps + 1)) ; // for a unit increment
-        proj[prx_savpmrph] = newval;
-    );
+    // (2026-12-22) the number of steps, the increment : computed by the loop of the projectors (@block), which starts again
+    // a morphing in progress ; until then changed here under it : its gains stopped on their way
+    proj[prx_svmorph] = newval;
 );
 
 
@@ -5937,6 +5944,12 @@ function x(ss) local (rr, ww)
 // saved into it (prvslprjcur = 0 ; until 2026-11-20 the native sliders, restored by REAPER, held them)
 cg_rsDone ? (
     cg_rsDone = 0;
+    // (2026-12-22) the configurations chosen directly (in no group)
+    b__rk = 0;
+    loop(min(projucnt, akousmax),
+        (cg_dcf[b__rk] > 0) ? (projectors[b__rk * projsize + prx_pconf] = cg_dcf[b__rk]; cg_dcf[b__rk] = 0;);
+        b__rk += 1;
+    );
     currentpro[prx_prvchoice] = -2;
     currentpro[prx_newchoice] = -1;
     currentpro[prx_ptrconf] = -3;
@@ -6361,9 +6374,9 @@ while ((ppro = dlist[0]) > 0) (
             );
             // Random mode ?
             ((tempmodallow > 0) || ((pflgso & rndmodon) && changeallowed && !frz_st[prid])) ? (
-                ppro[prx_cfswt] -= delmtime;
+                ppro[prx_cfswt] -= samplesblock / srate; // (2026-12-22 : the time of the audio, a fast render too)
                 (ppro[prx_cfswt] <= 0) ? (
-                    ppro[prx_cfswt] = ceil(ppro[prx_svrdlay]/2 + rand(ppro[prx_svrdlay]));
+                    ppro[prx_cfswt] = ppro[prx_svrdlay] * (0.5 + rand(1)); // (0.5 D ... 1.5 D ; rand(x) : x is an integer, 1 at least)
                     b__kbl = pflgso & 0x1F;
                     // generates anewchoice and keep the new config for this projector
                     anew = zanew2 = randswitch(ppro, max(1, b__kbl), (ppro === currentpro));
@@ -6459,6 +6472,9 @@ while ((ppro = dlist[0]) > 0) (
             ppro[prx_coefinc] = 2 / (blkw * (blkw + 1)) ; // for a unit increment
             ppro[prx_index] = 0;
             ppro[prx_trc1] |= 1;
+            // (2026-12-22) a morphing in progress : from the current gains, in the new time (its coefficients are those of
+            // the former number of steps)
+            ppro[prx_flupdat] ? (pflgso |= cfchng);
         );
 
 
