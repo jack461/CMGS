@@ -6883,8 +6883,10 @@ local(Xkmd, z, v1, v2, v3, part, bladd, klc, khc, newpart, primeX, k, p, pc, ic,
                 v3 > 0 ? (
                     ((1 - v3) < frand()) ? v1 = - v1; // choose a direction
                 );
-                gmem[GPlUnit+RCB_SpeedAbs_u] = v1; // "asked" speed from playmode
-                gmem[GPlUnit+RCB_SpeedMod1_u] = (reSelectRate != Undef) ? reSelectRate : parV(p_RateCtl); // speed variation initial
+                // (2026-12-22) "asked" speed from playmode, multiplied by the rate of play(), or by the parameter RateInit (they
+                // were put in RCB_SpeedMod1_u, that the File Player replaces by Dyn.Rate)
+                gmem[GPlUnit+RCB_SpeedAbs_u] = v1 * ((reSelectRate != Undef) ? reSelectRate : parV(p_RateCtl));
+                gmem[GPlUnit+RCB_SpeedMod1_u] = 1; // will be Dyn.Rate
                 gmem[GPlUnit+RCB_SpeedMod2_u] = 1; // will be dynamic rate variation
                 gmem[GPlUnit+RCB_CFrCorr_u] = 0; // Don't know yet the sample rate of the clip
                 gmem[GPlUnit+RCB_Transpose_u] = parV(p_Transpose); // Transposition initiale
@@ -7266,6 +7268,9 @@ local (z, ii)
             gmem[z+RCB_ClpName] = z+RCB_Alias_Name;
         );
         gmem[z+RCB_Rec_Entry] = 0; // (the entry of the play log stays the one of the first player)
+        gmem[z+RCB_Log_Entry] = 0;
+        gmem[z+RCB_Repl_Src] = 0; // (2026-12-22) not the replay of the last clip of this player
+        gmem[z+RCB_GClipSeq] = (GClipSeq += 1);
         gmem[z+RCB_KmdAlt] = 0;
         // last, the command
         gmem[z+RCB_Kmd] = gmem[un+cbLKmd];
@@ -9137,6 +9142,18 @@ UClipPrime = gmem[somePrimes + (gmem[primeCurrent] = (gmem[primeCurrent]+1)%prim
 
 
 
+// The format of the names of the clips, sent to the File Players (they read it when gmem[dirChange] changes)
+function sendClNameFormat()
+(
+    (strlen(#D_clNameFormat) > clNameFmtS - 2) ? (
+        sprintf(#s, "** The path of the clips is too long (%d characters, at most %d)", strlen(#D_clNameFormat), clNameFmtS - 2);
+        mSL_log(SysLogBox, #s);
+    );
+    setexpldstr(#D_clNameFormat, clNameFmtG, clNameFmtS);
+    gmem[dirChange] += 1;
+);
+
+
 /*
     Change the clips directory
 */
@@ -9149,8 +9166,6 @@ local (ii)
     strcpy(#D_clNameFormat, #D_clDirectory);
     strcat(#D_clNameFormat, #DIR_SEP);
     strcat(#D_clNameFormat, #D_clEdFormat);
-    // Send the new format to the filereaders
-    setexpldstr(#D_clNameFormat, 0, 0);
     ii = 0;
     loop(clTSize,
         gmem[clInfStart + ii] = 0;
@@ -9167,8 +9182,8 @@ local (ii)
     ClCheckForce = 1;
     ClCheckCnt = 0;
     ClCheckView = 1; cBk4 = 0;
-    // Notify the file readers
-    gmem[dirChange] += 1;
+    // Send the new format to the file readers
+    sendClNameFormat();
     // sprintf(#s, "Clip Dir: %s", #D_clDirectory);
     // mSL_log(SysLogBox, #s);
     //
@@ -14493,6 +14508,7 @@ local (kw, ksiz, clip, cllow, clhigh, par, pflgs, do_it, res, rty)
     reSelectFadeOut = reSelectFadeIn = reSelectPmod =
     reSelectHpSet2 = reSelectRate = reSelectGrFades = reSelectVolume = reSelectSpaceMode = Undef;
     cllow = 0; clhigh = 9999;
+    clip = pACinP; // (2026-12-22) without `clip : any clip of the partial (it was the clip of the last call)
     GPlUnit = UGDummy; // just for...
     rty = par = pflgs = 0;
     kw = 0; // reset kw
@@ -15889,6 +15905,7 @@ function after_load_actions()
         strcpy(#D_clNameFormat, #D_clDirectory);
         strcat(#D_clNameFormat, #DIR_SEP);
         strcat(#D_clNameFormat, #D_clEdFormat);
+        sendClNameFormat(); // (2026-12-22) the default directory too : the File Players only knew a changed one
         sprintf(#s, "Path: %s   Machine: %s", #D_GM_Project_Path, ((MACHINE_Type === 'Mac' ? "Mac" : "PC")));
         mSL_log(SysLogBox, #s);
     );
@@ -16472,9 +16489,8 @@ timeFlag0 = timeFlag1 = timeFlag2 = timeFlag3 = 0;
         // most usual request : something is done...
         gmem[scptLock] = 0; // "unlock" access to script
     ) :
-    (scRq === 'Path') ? (
+    ((scRq === 'Path') && (strlen(getexpldstr(#s,gmem[scptPar1])) > 0)) ? (
         // Script signals current project Path
-        getexpldstr(#s,gmem[scptPar1]);
         /*
         // mSL_log(SysLogBox, #s);
         #pat = "*"; strcat(#pat, #Def_AudioDir);
@@ -17020,11 +17036,15 @@ timeFlag0 ? (
         (gmem[Ubg + cbType] === uPlayer) ? (
             stat = gmem[Ubg+cbStat];
             b__ppc += 1;
-            (stat === uSUnused) ? (
-                (gmem[Ubg + RCB_Kmd] === KmdPlay) ? BPlc += 1;
-                (gmem[Ubg + RCB_Kmd] === KmdLoop) ? BLpc += 1;
-                (gmem[Ubg + RCB_cbCKmd] === KmdPlay) ? BPlc += 1; // L=>C
-                (gmem[Ubg + RCB_cbCKmd] === KmdLoop) ? BLpc += 1; // L=>C
+            ((stat === uSReserved) || (stat === uSStarting)) ? (
+                // (2026-12-22) a clip about to start, or being loaded : counted too (its command, taken or not by the player)
+                b__k = gmem[Ubg + RCB_Kmd];
+                (b__k === 0) ? (b__k = gmem[Ubg + RCB_cbCKmd]) :
+                ((b__k === KmdPlItem) && (gmem[Ubg + RCB_Rec_Entry] > 0)) ? (
+                    b__k = gmem[gmem[Ubg + RCB_Rec_Entry] + RCB_Saved_Size]; // a replay : the command kept by plSaveX
+                );
+                (b__k === KmdPlay) ? BPlc += 1;
+                (b__k === KmdLoop) ? BLpc += 1;
             ) : (
                 xplayf = 0;
                 Bcpy += gmem[Ubg + cbClipCnt];

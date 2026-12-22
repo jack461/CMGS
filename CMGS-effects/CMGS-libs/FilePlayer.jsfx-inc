@@ -2113,7 +2113,8 @@ local (flSpdmod, flGmod, xp, paramInClip)
     // Direction 2
     // a global parameter only (not in the clip parameters) ; (2026-12-19) without its flag, the direction given by the Game
     // Master at the start is kept (it was lost after a clip that had the flag)
-    (FP_F & smUFlagDDir) ? (
+    // (FP_L : nor after the command KmdSpF1, that changes the direction of this clip)
+    (FP_F & FP_L & smUFlagDDir) ? (
         xp = gmem[paramGCopy+p_RDirSwitch] ? -1 : 1; // Sens
         (gmem[UAdd+RCB_Speed_Dir_u] != xp) ? (
             gmem[UAdd+RCB_Speed_Dir_u] = xp;
@@ -2530,10 +2531,10 @@ local (u, v, k, c, c1, c2, c3, cu1, cu2, cu3, cu4, ix, iy, ch, t1, t2, pp, errk,
 
             //endclip = gmem [UAdd+RCB_PlayTime_sec];
             // define depth = number of grains to play simultaneously
-            (gmem [UAdd+RCB_GrXpect] == 0) ? (
-                t1 = gmem [UAdd+RCB_MinNGrains_u]; t2 = gmem [UAdd+RCB_MaxNGrains_u];
-                gmem [UAdd+RCB_GrXpect] = max(1, 0|((t2 > t1) ? t1 + irand(t2 - t1 + 1 ) : t1));
-            );
+            // (2026-12-22) always drawn, even if the count is known (replay) : the next random numbers must be the same
+            t1 = gmem [UAdd+RCB_MinNGrains_u]; t2 = gmem [UAdd+RCB_MaxNGrains_u];
+            (t2 > t1) ? (t1 += irand(t2 - t1 + 1));
+            (gmem [UAdd+RCB_GrXpect] == 0) ? (gmem [UAdd+RCB_GrXpect] = max(1, 0|t1));
             GrXpect = max(GrMinXpect, min(gmem [UAdd+RCB_GrXpect] * FP_G_PMass, MaxGr-1));
             GrXVol = (GrXVolAdj + invsqrt(max(1,GrXpect))) / (GrXVolAdj + 1); // (a + 1/sqrt(N)) / (a + 1)
             HPIndx = 0; // 1st channel to use
@@ -3604,18 +3605,19 @@ local (pt, Act, Cmd, p0, p1, p2, p3, p4, Err, i, j, addr)
             ):(
                 //===12===//
                 // Change HPSet 1
-                HPCnt1 = 0; i=1;
+                // (the channels limited to 1 ... HP_uSize ; an empty list changes nothing)
+                i=1; (gmem[Act+i] != USep) ? HPCnt1 = 0;
                 while ((gmem[Act+i] != USep) && (HPCnt1<75)) (
-                    Chans1[HPCnt1] = gmem[Act+i] - 1;
+                    Chans1[HPCnt1] = max(0, min(HP_uSize, 0|gmem[Act+i]) - 1);
                     HPCnt1 += 1; i += 1;
                 );
                 //===12===//
             ););););):((Cmd<19)?((Cmd<16)?((Cmd<14)?(
                 //===13===//
                 // Change HPSet 2
-                HPCnt2 = 0; i=1;
+                i=1; (gmem[Act+i] != USep) ? HPCnt2 = 0;
                 while ((gmem[Act+i] != USep) && (HPCnt2<75)) (
-                    Chans2[HPCnt2] = gmem[Act+i] - 1;
+                    Chans2[HPCnt2] = max(0, min(HP_uSize, 0|gmem[Act+i]) - 1);
                     HPCnt2 += 1; i += 1;
                 );
                 //===13===//
@@ -4008,7 +4010,7 @@ tUnix = time();
         //dXPeriod = xPeriod * samplesblock / currSrate;
         // choose a specific tempo for updating
         xDecrement = 10 * samplesblock / currSrate;
-        xIncrement = 10 / frand(2.10, 3.30);
+        xIncrement = 10 / (2.10 + rand(1.20)); // (rand : the numbers of irand, frand are those of the music, kept for the replays)
 
         gmem[UAdd+RCB_My_Track] = GMFXTrack = 1+get_host_placement(GMFXPos, GMFXFlags);
         gmem[UAdd+RCB_My_Pos] = GMFXPos;
@@ -4166,14 +4168,6 @@ tUnix = time();
     (FP_TraceFlags & 0x100000) ? (
         // Try to unlock the player
         pvolEv = 0; ActivePlaying = 0; pflg = 0; evLState = 0; Pmode = mdInactive; currColVar = 1;
-    );
-
-
-    (dirChangeNum != gmem[dirChange]) ? (
-        // we have changed the clip directory
-        dirChangeNum = gmem[dirChange]; // update our number
-        getexpldstr(0,0);
-        strcpy(#clNameFormat, #sct);
     );
 
 
@@ -4384,13 +4378,16 @@ ActivePlaying ? (
 
     (KmdIn === KmdPlItem) ? (
         FErrc = 0;
-        PBFlgs = gmem[UAdd+RCB_PBFlgs]; // From partiel
         flSaveKmd = KmdPlItem;
         flSaveAddr = gmem[UAdd+RCB_Rec_Entry];
         (plChckEnt(flSaveAddr)) ? (
             b__pp = flSaveAddr;
+            b__l = gmem[UAdd+RCB_KmdAlt]; // actions sent to this player : not those of the entry
             b__ix = playLogHdrSize; loop(playLogCopySize, gmem[UAdd+b__ix] = gmem[b__pp+b__ix]; b__ix += 1); // do load
+            gmem[UAdd+RCB_Kmd] = 0;
+            gmem[UAdd+RCB_KmdAlt] = b__l;
             plLoadX(b__pp, UAdd); // (2026-12-19) and the command, the HP configurations ...
+            PBFlgs = gmem[UAdd+RCB_PBFlgs]; // (2026-12-22) the flags of the entry (they were read before the copy : 0)
             // the name of an alias : given by the Game Master (see doPlayRItem)
             gmem[UAdd+RCB_ClpName] = (gmem[UAdd+RCB_Alias_Name] != 0) ? UAdd+RCB_Alias_Name : 0;
             smplClear(); // no event of the last clip (its stop) may end this one
@@ -4426,7 +4423,14 @@ ActivePlaying ? (
 
 
     (KmdIn === KmdSpF1) ? (
-        clRSpeed = -clRSpeed;
+        // (2026-12-22) really the other direction (only clRSpeed was changed, until the next manageSpeed)
+        ActivePlaying ? (
+            FP_L &= 0x7FFFFFFF ~ smUFlagDDir; // the parameter RdRev no more used for this clip
+            gmem[UAdd+RCB_Speed_Dir_u] = - gmem[UAdd+RCB_Speed_Dir_u];
+            manageSpeed();
+            ((KmdKurrent === KmdPlay) && (doStop === 0) && (reapeat === 0) && !(gmem[UAdd+RCB_Cl_Flgs] & pmFlagRepeat)) ?
+                playEndEV();
+        );
     ) :
 
     (
@@ -4439,6 +4443,8 @@ ActivePlaying ? (
 
 // Alternate command ?
 ((KmdAlt = gmem[UAdd+RCB_KmdAlt]) != 0) ? (
+
+    gmem[UAdd+RCB_KmdAlt] = 0; // clean this one, before reading the actions : one that comes now will be seen at the next block
 
     ((KmdAlt === KmdAct)) ? (
         0 ? (
@@ -4472,9 +4478,6 @@ ActivePlaying ? (
         (ptIm != 0) ? evalActions(actlL3);
     );
 
-
-    gmem[UAdd+RCB_KmdAlt] = 0; // clean this one
-
 );// Command2 received
 
 // Delayed actions : evaluated after 2 switches of the 3 lists (here, as the immediate ones, and not in @gfx :
@@ -4494,6 +4497,8 @@ actlflg ? (
     (playHold === 0) ? (
         GState = GSStInactive;
         SmpPStart = currSmpl;
+        reapeat = (gmem[UAdd+RCB_Cl_Flgs] & pmFlagRepeat) != 0; // the lock may have changed meanwhile
+        reapeat ? 0 :
         (KmdKurrent === KmdPlay) ? playEndAsk() : (
             SmpFOStrt = 0|(SmpPStart + (clDur - FOutDur/1000) * currSrate);
             smplNewEV(SmpFOStrt, 3, 0, 0);
@@ -6444,8 +6449,7 @@ while (g__ent = Scheduler()) (
                 (dirChangeNum != gmem[dirChange]) ? (
                     // we have changed the clip directory
                     dirChangeNum = gmem[dirChange]; // update our number
-                    getexpldstr(0,0);
-                    strcpy(#clNameFormat, #sct);
+                    getexpldstr(#clNameFormat, clNameFmtG); // (here only, in @gfx, where it is used)
                 );
 
                 (FP_TraceFlags & 0x100) ? (
@@ -6754,9 +6758,10 @@ while (g__ent = Scheduler()) (
                         sprintf(#gfxu, "* %s * [%d] ActivePlaying 'Long Play' mode", #nowtim, RState);
                         mSL_log(SysLogBox, #gfxu);
                 );
+                // (2026-12-22) the lock is known at the start (a short clip ended before it was read)
+                reapeat = (gmem[UAdd+RCB_Cl_Flgs] & pmFlagRepeat) != 0;
                 // (2026-12-19) the duration asked (until then the file was always played to its end ; its end : RState 8)
-                !g__hold ? playEndAsk();
-                reapeat = 0;
+                (!g__hold && !reapeat) ? playEndAsk();
                 RState = 2;
                 doStop ? (
                     Pmode = mdInactive; // (2026-12-19) stopped meanwhile
@@ -6824,7 +6829,8 @@ while (g__ent = Scheduler()) (
                 // xdur = min(clDur, CTSize / SpdFact); // in seconds
                 // SmpFOStrt = 0|(SmpPStart + (clDur - FOutDur/1000) * currSrate); // as sample
                 // smplNewEV(SmpFOStrt, 1, 0, 0);
-                !g__hold ? playEndAsk(); // run event 3 at that date
+                reapeat = (gmem[UAdd+RCB_Cl_Flgs] & pmFlagRepeat) != 0; // the lock, known at the start
+                (!g__hold && !reapeat) ? playEndAsk(); // run event 3 at that date
                 //ii = max(0, min(96, 48 + gmem[paramGCopy+p_Transpose]));
                 // ClRIndInc = clRSpeed * FAdjRate * scale_12TET[ii];
                 (FP_TraceFlags & 4) ? (
@@ -6836,7 +6842,6 @@ while (g__ent = Scheduler()) (
                 );
                 gmem[UAdd+cbStat] = uSBusy;  // playing
                 0 ? sprintf(#dbg_trace6, "ActivePlaying 'Play' mode");
-                reapeat = 0;
                 doStop ? (
                     Pmode = mdInactive; // (2026-12-19) stopped meanwhile
                 ) :
@@ -6915,8 +6920,8 @@ while (g__ent = Scheduler()) (
                 gmem[UAdd+cbStat] = uSBusy;  // playing
                 manageGrainsMods(0xf);
                 GrLen = GrMLen;
-                !g__hold ? smplNewEV(SmpFOStrt, 3, 0, 0); // we should start fading out at that date
-                reapeat = 0;
+                reapeat = (gmem[UAdd+RCB_Cl_Flgs] & pmFlagRepeat) != 0; // the lock, known at the start
+                (!g__hold && !reapeat) ? smplNewEV(SmpFOStrt, 3, 0, 0); // we should start fading out at that date
                 (FP_TraceFlags & 4) ? sprintf(#dbg_trace2, "ActivePlaying 'Loop' mode -- %d  %.3f", GrLen, GrXpect * GrXpectX);
                 trcNL2 = 1; status = 8; lpSmplCnt = 0;
                 doStop ? (
@@ -7779,7 +7784,7 @@ function do_Plugin_Keys()
 
     flagCheckMemory ? (
         flagCheckMemory = 0;
-        gfxMcnt = 6 + irand(6);
+        gfxMcnt = 6 + floor(rand(6));
         mSL_StM_Check(); // check static mem
         mem_walk(8); // check dynamic mem
     );
@@ -7788,7 +7793,7 @@ function do_Plugin_Keys()
     mSL_Dyn_TmpProtect(-1);
 
     (gfxuicnt < 0) ? (
-        gfxuicnt = 10 + irand(5);
+        gfxuicnt = 10 + floor(rand(5));
         flagdogfx = 1;
     );
     // signal any error

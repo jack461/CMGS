@@ -165,6 +165,12 @@ plTInfo = gMemFree;
 gMemFree += 40; // (?)
 playLogStrt = gMemFree;
 playLogEnd = gMemFree = playLogStrt + playLogEcnt * playLogESize;
+
+// (2026-12-22) The format of the names of the clips, given by the Game Master to the File Players (setexpldstr, getexpldstr ;
+// gmem[dirChange] + 1 at each change). Until then in the exploded string of gmem : 160 characters, and other uses
+clNameFmtS = 512;
+clNameFmtG = gMemFree; gMemFree += clNameFmtS;
+
 // Some fields in the 8 word block pointing to gmem
 plLEINum = 5;  // entry number in record order
 plLEntRcrd = 6; // start date of the sound
@@ -505,7 +511,26 @@ function isBissext(y)
 );
 
 
-function timeGMemUpdate() local (vv, yy, zz) (
+// (2026-12-22) The legal time in France at the date ts (UTC, seconds since 1970) of the year y : 2 (summer) from the last
+// sunday of march to the last sunday of october, both at 01:00 UTC, 1 otherwise (until then a table that ended in 2026)
+function legalGMTdec(ts, y)
+local (d, m, o)
+(
+    d = 365 * (y - 1970) + floor((y - 1969) / 4) + isBissext(y); // days from 1970-01-01 to the 1st of january (+ the 29/2)
+    m = d + 89; m -= (m + 4) % 7; // the last sunday of march (the day 0 was a thursday)
+    o = d + 303; o -= (o + 4) % 7; // the last sunday of october
+    ((ts >= m * 86400 + 3600) && (ts < o * 86400 + 3600)) ? 2 : 1;
+);
+
+
+function timeGMemUpdate() local (vv, zz) (
+    // summer / winter time
+    vv = legalGMTdec(tUnix, locT.year);
+    (locT.GMT_dec != vv) ? (
+        locT.GMT_dec = vv;
+        locT.DTG_update(tUnix);
+    );
+AAAtdec = locT.GMT_dec;
     // keep values available for others
     (gmem[timeYear] != locT.year) ? (
         gmem[timeYear] = locT.year;
@@ -529,19 +554,6 @@ AAAmday =
         (vv > 11) ? zz += 30; // november;
 AAAmyear =
         gmem[timeDofYear] = zz; // day of year
-        yy = locT.year;
-        vv = 2; // default GMT_dec
-        // built-in update of GMT_dec
-        (yy == 2022) ? (((zz < 86)||(zz > 303)) ? vv = 1;);
-        (yy == 2023) ? (((zz < 85)||(zz > 302)) ? vv = 1;);
-        (yy == 2024) ? (((zz < 91)||(zz > 301)) ? vv = 1;);
-        (yy == 2025) ? (((zz < 89)||(zz > 299)) ? vv = 1;);
-        (yy == 2026) ? (((zz < 88)||(zz > 298)) ? vv = 1;);
-        (locT.GMT_dec != vv) ? (
-            locT.GMT_dec = vv;
-            gmem[timeDay] = -1;
-        );
-AAAtdec = locT.GMT_dec;
 AAAtday = gmem[timeDay];
     );
     gmem[timeHour] = locT.hour;
@@ -734,7 +746,8 @@ local (newId, Ukill, iir, yU, isl)
         gmem[UAdd+cbRUniq] = UIrId = (gmem[idAlloc] += 1);
         gmem[UAdd+cbUSt] = UStime = time_precise() + gmem[timeDelta];
         gmem[UAdd+cbLocPrime] = gmem[somePrimes + (gmem[primeCurrent] = (gmem[primeCurrent]+1)%primeCount)];
-        Rndm_n += gmem[Ubg+cbLocPrime];
+        // (2026-12-22) a seed proper to this unit (it was the same for all the File Players)
+        Rndm_n = (Rndm_n + 7919 * gmem[UAdd+cbLocPrime] + 104729 * (UId + 1) + floor(time_precise() * 1000)) % Rndm_m;
     );
 
     ((Ukill >= UGAddr) && (Ukill < UGAddrLast) && (Ukill != UAdd)) ? (
@@ -1094,14 +1107,23 @@ local(Unit, p, q, zc)
     while (p < q) (
         Unit = gmem[addPlayer + p];
         ((Unit >= UGAddr) && (Unit < UGAddrLast) && (gmem[Unit + cbType] == uPlayer)) ? (
-            gmem[Unit + RCB_Kmd] = kmd;
-            gmem[Unit + cbP08] = p1;
+            // (2026-12-22) a command not yet taken by the player (the start of a clip) is never replaced
+            (gmem[Unit + RCB_Kmd] === 0) ? (
+                gmem[Unit + cbP08] = p1; // first, the parameter
+                gmem[Unit + RCB_Kmd] = kmd;
+            ) :
+            // unlock a clip about to start : it will start unlocked
+            ((kmd === KmdUnlock) && (gmem[Unit + RCB_PlaySource] === p1)) ? (
+                gmem[Unit + RCB_Cl_Flgs] &= -1 ~ pmFlagRepeat;
+                gmem[Unit + cbClipLoop] &= -1 ~ pmFlagRepeat;
+            );
         );
         p += 1;
     );
 );
 
 
+// (a stop replaces a start not yet taken by the player)
 function doActivePlayer(n, kmd, p1)
 local(Unit, p, q, zc)
 (
@@ -1117,8 +1139,8 @@ local(Unit, p, q, zc)
         Unit = gmem[addPlayer + p];
         ((Unit >= UGAddr) && (Unit < UGAddrLast) && (gmem[Unit + cbType] == uPlayer)
             && (gmem[Unit+cbStat] != uSReady)) ? (
+            gmem[Unit + cbP08] = p1; // first, the parameter
             gmem[Unit + RCB_Kmd] = kmd;
-            gmem[Unit + cbP08] = p1;
         );
         p += 1;
     );
@@ -1139,7 +1161,8 @@ local (Unt, xV, xW, plc, cnt, plyr)
             xW = gmem[addPlayer + plyr];
             (gmem[xW + cbType] == uPlayer) ? (
                 xV = xW; // is a player
-                (gmem[xV + cbStat] == uSReady) ? (
+                // (2026-12-22) not a player removed, or that no more works : its flag is reset by itself every tick
+                ((gmem[xV + cbStat] == uSReady) && (gmem[xV + cbInacFlg] <= 2)) ? (
                     Unt = xV; // keep unit
                     gmem[xV + cbStat] = uSReserved; // (was "==" : the unit was not reserved)
                 );
