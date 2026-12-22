@@ -270,7 +270,7 @@ Un module utilisateur est un module construit par un script : des textes, des pa
 des valeurs, des lignes de diffusion et des matrices, de haut en bas. On le choisit ensuite dans le sous-menu User du
 menu des panneaux, comme un module d'Espaces ; il est sauvé avec le projet. Ses éléments peuvent être liés aux réglages
 d'un projecteur (ils les montrent et les changent sans script), ou conduits par les fonctions d'un script, appelées à
-chaque geste. Le module Scène (CMGS-data/Scripts/Scene.mSL) et les tutoriels de CMGS-data/Scripts/Tutorials en sont des
+chaque geste. Le module Scène (CMGS-data/Scripts/Scene.mSL et Scene-2.0.mSL) et les tutoriels de CMGS-data/Scripts/Tutorials en sont des
 exemples.
 
 ### La description
@@ -311,15 +311,15 @@ Les éléments, chacun ``genre nom ["texte"] clés`` ; un nom a 8 caractères au
 | ``separator``                   | un trait                                                                                                        |
 | ``diffusion nom``               | une ligne où l'on tape une diffusion (« 1 > 1 ; 2 > 2 »), et sa matrice : ``init "texte"``, ``conf n`` ou ``conf "nom"`` |
 | ``matrix nom "titre"``          | une matrice de valeurs : ``rows n``, ``cols n`` (1 à 128), ``min``, ``max`` (l'échelle des couleurs), ``fmt``, ``scale dB`` ; des matrices qui se suivent sont côte à côte |
-| ``plan nom``                    | le plan de la Scène (un seul par Espaces)                                                                       |
+| ``plan nom``                    | le plan de la Scène (un seul par Espaces) ; ``levels`` : celui de la Scène 2.0 (la hauteur, ses touches)          |
 
 ``bind Projector n réglage`` lie l'élément au projecteur n : ``status`` (un pad ou une valeur ; les cellules dans
 l'ordre Active, Mute, Solo, Off), ``mode`` (Manual, Random 1 à 16, Hyper Slider), ``volume``, ``morph``, ``blur``,
 ``delay`` (un curseur, un potentiomètre ou une valeur), ``config`` (une valeur, une diffusion). Une diffusion liée au
 projecteur sans réglage lui donne la ligne tapée ; une matrice liée au projecteur en montre les poids actuels. ``bind
 Sound n réglage`` lie l'élément à un son de la Scène (n de 1 à 16 ; 0 : le son choisi sur le plan) : ``level``,
-``width``, ``reverb``, ``decay``, ``pass``, ``inleft``, ``inright``, et les pads ``list``, ``options``, ``tools``,
-``snaps`` (voir le script Scene.mSL).
+``width``, ``reverb``, ``height`` (0 à 100 %), ``decay``, ``pass``, ``inleft``, ``inright``, et les pads ``list``, ``options``, ``tools``,
+``snaps`` (voir les scripts Scene.mSL et Scene-2.0.mSL).
 
 Un geste sur un élément lié agit sans script. Tout geste sur un module (un curseur aussi) met le projecteur de sa
 diffusion en route, en mode Manual ; la définition du module, elle, ne change rien.

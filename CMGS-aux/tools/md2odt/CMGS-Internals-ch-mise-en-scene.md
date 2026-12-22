@@ -364,6 +364,7 @@ appartient à la **Scène 2.0** (`Scene-2.0.mSL`). Le moteur est commun : la cl�
 | la largeur de l'échelle | elle glisse en 0,7 s quand le nombre des sons affichés change : le plan se déplace sans sauter |
 | une paire découplée | ses deux pastilles sont reliées par des tirets (dans la 1.0 aussi) |
 | le projecteur d'un son | rallumé s'il devient `Off` autrement qu'à la main (Scène 1.0 aussi) ; éteint à la main, un clic sur la cellule du son choisi le rallume |
+| le rappel d'un tableau | si l'audio s'arrête juste après, le rappel est appliqué tout de suite par `@gfx` ; il ne revient plus par-dessus le suivant quand l'audio reprend (Scène 1.0 aussi) |
 | un script | `bind Sound n height`, de 0 à 100 % |
 
 Restent à faire : le mode `Dôme` et le geste `Monte`. Le test est `Ex-3045`.

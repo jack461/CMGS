@@ -178,8 +178,44 @@ def scene():
     return W, H, o
 
 
+def scene2():
+    """the plan of the Scène 2.0, two circles of 8, and its ladder : a pair not coupled on two levels, a mono sound between them"""
+    W, H, cx, cy, R = 470, 262, 135, 126, 92
+    BLUE, ORANGE = '0.20 0.50 0.85', '0.95 0.52 0.08'
+    o = '0.955 0.955 0.955 K %g %g %g %g rectfill 0.75 0.75 0.75 K 0.8 setlinewidth %g %g %g %g rectstroke\n' % (
+        (cx - R, cy - R, 2 * R, 2 * R) * 2)
+    o += center(cx, cy + R + 14, 11, 'avant', '0.4 0.4 0.4')
+    for k in range(8):
+        a = math.radians(-22.5 + 45 * k)
+        x, y = cx + R * math.sin(a), cy + R * math.cos(a)
+        for h in (8, 5):
+            o += '0.4 0.4 0.4 K 0.8 setlinewidth %g %g %g %g rectstroke\n' % (x - h, y - h, 2 * h, 2 * h)
+    ax, ay, bx, by = cx - 42, cy + 48, cx + 36, cy + 48
+
+    def pair(x0, y0, x1, y1):
+        return '%s K 1.4 setlinewidth [5 4] 0 setdash %g %g moveto %g %g lineto stroke [] 0 setdash\n' % (BLUE, x0, y0, x1, y1) + dot(
+            x0, y0, 8, BLUE, 'o') + dot(x1, y1, 8, BLUE, '+')
+    o += pair(ax, ay, bx, by) + center(cx - 3, cy + 27, 11, '1 Voix')
+    ox, oy = cx + 30, cy - 38
+    o += dot(ox, oy, 8, ORANGE, '') + center(ox, oy - 19, 11, '2 Cloche')
+    # the ladder
+    lx, lw, lo, hi = 262, 100, cy - 62, cy + 62
+    o += '0.955 0.955 0.955 K %g %g %g %g rectfill\n' % (lx, cy - R, lw, 2 * R)
+    for y in (lo, hi):
+        o += '%s K 2 setlinewidth %g %g moveto %g %g lineto stroke\n' % ('0.55 0.72 0.92', lx, y, lx + lw, y)
+    o += pair(lx + 25, lo, lx + 45, hi) + dot(lx + 78, cy, 8, ORANGE, '')
+    o += center(lx + 35, cy - R + 11, 11, '1') + center(lx + 78, cy - R + 11, 11, '2')
+
+    def call(tx, ty, x, y, text):
+        return '0.35 0.35 0.35 K 0.6 setlinewidth %g %g moveto %g %g lineto stroke\n' % (tx - 4, ty, x, y) + left(tx, ty, 10.5, text)
+    o += center(lx + lw / 2, cy + R + 14, 11, "l'échelle", '0.4 0.4 0.4')
+    o += call(378, hi, lx + lw + 1, hi, 'niveau du haut') + call(378, lo, lx + lw + 1, lo, 'niveau du bas')
+    o += call(378, cy, lx + 89, cy, 'entre les deux')
+    return W, H, o
+
+
 os.makedirs(OUT, exist_ok=True)
-todo = [(n, figure(n, *v)) for n, v in PLANS.items()] + [('Espaces-Scene-plan', scene())]
+todo = [(n, figure(n, *v)) for n, v in PLANS.items()] + [('Espaces-Scene-plan', scene()), ('Espaces-Scene-echelle', scene2())]
 for name, (W, H, body) in todo:
     ps = (PRO.format(w=math.ceil(W), h=math.ceil(H)) + body + 'showpage\n').encode('latin-1')
     r = subprocess.run(['gs', '-q', '-dSAFER', '-dBATCH', '-dNOPAUSE', '-dEPSCrop', '-sDEVICE=png16m', '-r220', '-dTextAlphaBits=4',

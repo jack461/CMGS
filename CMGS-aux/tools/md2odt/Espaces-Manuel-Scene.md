@@ -70,7 +70,7 @@ La pastille `o` est le canal gauche, `+` le canal droit. Elles se déplacent ens
 `Couplage`.
 
 - Pour les écarter, tenez **Alt** pendant que vous tirez l'une d'elles : elle seule bouge.
-- Pour les rendre indépendantes, cliquez `✓ Couplés` : la cellule devient `Couplage`. La petite marque, entre les deux, les déplace encore ensemble.
+- Pour les rendre indépendantes, cliquez `✓ Couplés` : la cellule devient `Couplage`. La petite marque, entre les deux, les déplace encore ensemble. Le trait qui les relie devient alors un trait en tirets.
 - Pour faire **tourner** la paire, tirez `o` ou `+` avec **Cmd** (Ctrl sous Windows). Pour l'**écarter** ou la resserrer, tirez avec **Shift**. Son
   milieu ne bouge pas. Avec les deux touches, la pastille suit la souris et l'autre lui reste opposée.
 - La touche `c` couple ou découple les pastilles.
@@ -135,7 +135,7 @@ Un **tableau** est un instantané de toute la scène : les sons présents, leur
 | Pour | Faire |
 |----------------------------|------------------------------------------------------------|
 | rappeler un tableau | un clic sur sa case, ou son chiffre au clavier (`0` pour le 10) |
-| aller au suivant, au précédent | les flèches droite et gauche |
+| aller au suivant, au précédent | les flèches droite et gauche (`t` et `T` dans la Scène 2.0) |
 | remplacer un tableau, l'effacer | un clic droit sur sa case |
 
 Un point après le numéro (« 2 • ») dit que la scène a changé depuis. Le nom et la couleur d'un son ne font pas partie des tableaux.
@@ -145,6 +145,48 @@ tableaux ; 0 ne commande rien. Donnez aux points la forme *Square* : le tablea
 entre deux points, c'est la courbe qui fait le passage ; elle traverse alors les tableaux intermédiaires.
 
 Vous pouvez aussi jouer les tableaux en écoutant : mettez l'enveloppe en écriture (Touch ou Write), lancez la lecture, et rappelez-les au clavier.
+
+### La Scène 2.0 : les sons en hauteur
+
+Tout ce qui précède vaut pour les deux versions de la Scène. La **Scène 2.0** s'ajoute à la première : elle place aussi les sons en hauteur, quand les
+haut-parleurs sont sur plusieurs niveaux, et elle a plus de touches. Déposez le fichier « Scene-2.0.mSL » au lieu de « Scene.mSL ». Vous pouvez le faire dans un projet
+commencé avec la première : le module est remplacé, les sons et les tableaux restent.
+
+Pour l'essayer sans salle à étages, faites un clic droit sur un endroit vide du plan, puis « Deux cercles, bas et haut » et « 8 + 8 ». La piste doit alors avoir
+16 canaux.
+
+![La Scène 2.0 (schéma). Le son 1, découplé, a un canal en bas et l'autre en haut ; le son 2 est entre les deux niveaux.](images/Espaces-Scene-echelle.png){width=15cm}
+
+**L'échelle**, à droite du plan, montre la hauteur des sons, une colonne par son. Elle n'apparaît que si les haut-parleurs sont sur plusieurs niveaux ; chaque
+niveau y est un trait.
+
+| Pour | Faire |
+|----------------------------|------------------------------------------------------------|
+| monter ou descendre un son | tirez sa pastille dans l'échelle ; elle s'accroche aux niveaux, et entre deux niveaux le son est partagé entre eux |
+| le placer sur un niveau | un clic sur le trait de ce niveau, ou les flèches haut et bas |
+| monter un seul canal d'une paire | découplez la paire, ou tenez Alt pendant le geste |
+
+Un nouveau son arrive au niveau le plus bas. Sur le plan, les haut-parleurs du niveau du son choisi sont nets, les autres pâles ; ceux du bas sont dessinés plus
+grands, pour rester visibles sous ceux du haut. `Spread` étale d'abord le son dans son niveau ; il ne gagne les autres niveaux qu'au-delà de 75 %. La hauteur fait partie
+des tableaux, et `Passage` la fait glisser comme le reste. La réduction pour le casque ne la rend pas : elle se juge dans la salle.
+
+**Les touches**, la souris sur le module. Celles de la première version restent, sauf les flèches gauche et droite :
+
+| Touche | Effet dans la Scène 2.0 |
+|----------------------------|------------------------------------------------------------|
+| flèches gauche et droite | choisir le son précédent ou le suivant |
+| flèches haut et bas | monter ou descendre le son choisi d'un niveau |
+| `t`, `T` | rappeler le tableau suivant, le précédent |
+| `r` | noter la scène dans le tableau affiché, qui est remplacé sans confirmation ; si aucun n'est affiché, dans la première case vide |
+| `m`, `s` | Mute, Solo du son choisi |
+| `h` | masquer le son choisi, ou le réafficher |
+
+**Masquer un son** allège le plan : il n'y est plus dessiné, ni dans l'échelle, mais on l'entend toujours. Shift + clic sur la cellule d'un son fait de même, sans le
+choisir. Le numéro d'un son masqué est entre parenthèses dans sa cellule. Les sons masqués sont sauvés avec le projet ; les tableaux ne les changent pas. Avec
+`Masquer autres`, le son choisi est toujours affiché, même s'il est masqué.
+
+**Ouvrir** montre Space A à côté de la Scène, dans le même onglet, s'il y a de la place en dessous ou dans un panneau voisin. Space A suit ensuite le son que
+vous choisissez dans la Scène, tant que vous n'y choisissez pas vous-même un autre projecteur.
 
 ### Trois exercices
 
@@ -168,6 +210,6 @@ Vous pouvez aussi jouer les tableaux en écoutant : mettez l'enveloppe en écri
 ### Et ensuite
 
 La Scène place les sons et passe d'un tableau à l'autre ; elle ne dessine pas encore de trajets. Pour aller plus loin, choisissez un son et cliquez `Ouvrir` : Espaces
-montre, dans un autre onglet, le module Space A du projecteur qui porte ce son, avec sa source, sa loi et ses trajectoires (voir « Les projecteurs spatiaux »).
+montre, dans un autre onglet (ou à côté, avec la Scène 2.0), le module Space A du projecteur qui porte ce son, avec sa source, sa loi et ses trajectoires (voir « Les projecteurs spatiaux »).
 Le son 1 est porté par le projecteur 1, le son 2 par le projecteur 2, et ainsi de suite. Quand vous arrêtez la Scène avec le bouton placé avant son titre, les
 projecteurs retrouvent ce qu'ils faisaient avant elle.
