@@ -37,7 +37,7 @@ GEMBIN = os.path.expanduser("~/.gem/ruby/2.6.0/bin")
 HEADERS = ["CMGS-effects/GamePlayer.jsfx", "CMGS-data/CMGS-data.data", "CMGS-scripts/CMGS-scripts.data",
            "ReaPack/CMGS-auxiliary.data"]
 USER_FILES = {"Expressions.mSL"}  # untracked files of the author, never part of a version
-TRAILER = "\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n"
+TRAILER = "\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n"
 STABLE_RE = re.compile(r"^\d+\.\d+(\.\d+)?$")
 
 
