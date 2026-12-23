@@ -102,6 +102,7 @@ viennent pas de CMGS). Du plus important au moins important ; les parties sont i
 ## Interstys
 
 - [ ] Une recette de `CMGS-scripts/Algorithms` et un preset de `Presets` : on entend le résultat.
+- [ ] Le tutoriel `Tuto-03-Grains.mSL` : le module Grains s'ouvre dans l'onglet ; un fichier son lâché sur chacune des quatre cases : son nom, deux pastilles vertes à droite, le son en grains aussitôt ; lâché à côté : comme avant dans Interstys ; un clic : Off, Play, Solo, Mute, tour à tour (deux grises ; deux vertes ; noire et jaune ; rouge et noire) ; un autre son en Solo : rouge et verte ; Mute et Solo : rouge et jaune ; clic droit : Play, Off, Mute, Solo, Retirer le son ; un fichier mono, un de 16 canaux, un très long (message : seul son début est lu) ; les noms longs coupés avant les pastilles ; chaque curseur s'entend ; Vitesse : hasard négatif, des grains à l'envers ; Réverb : durée (0.1 à 60 s) et mix (0 : son direct seul, 100 : réverbération seule), en Ensemble et en Séparées ; les canaux et Ensemble / Séparées sur une seule ligne, l'avertissement s'efface ; On/Off ; projet enregistré, rouvert : tout revient. Le menu Studio, User ; clic droit sur le module ; Delete a user module.
 - [ ] Le graphe Patch ; export d'un patch et d'une session, puis réimport.
 
 ## Les documents, à la première version stable (1.0)

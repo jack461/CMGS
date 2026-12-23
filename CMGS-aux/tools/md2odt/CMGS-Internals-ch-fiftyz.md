@@ -136,6 +136,45 @@ dont la fréquence et l'amplitude évoluent. Sa thèse, publique, décrit tout l
 sinusoïdes. **Ses souhaits** : un langage de script pour choisir les partiels, et des données en plus pour chaque point, dont une
 position en trois dimensions. CMGS a déjà le langage, et Espaces a déjà les positions.
 
+### PaulXStretch
+
+PaulXStretch (Jesse Chappell, d'après Xenakios et l'algorithme de Nasca Octavian Paul) étire un son de façon extrême. Ses
+sources sont publiques, sous licence GPL v3 : elles ont été lues pour en comprendre les idées ; aucune ligne n'en sera reprise.
+
+- **L'étirement**, jusqu'à 1 024 fois, avec de très longues fenêtres : on garde les amplitudes de chaque trame, et l'on tire
+  toutes les phases au hasard. Il ne reste aucune attaque, seulement une matière lisse.
+- **Les attaques rendues.** Un seuil détecte les attaques. À chacune, l'étirement s'interrompt pour la laisser passer à sa
+  vitesse, et le temps ainsi avancé est rendu ensuite, peu à peu. La durée totale ne change pas.
+- **Une chaîne de modules que l'on réordonne**, chacun avec son bouton marche-arrêt. Voici ceux que FiFTyz n'avait pas prévus :
+    - *Harmonics* : ne garde que les harmoniques d'une fondamentale (jusqu'à 100, avec une largeur en centièmes de demi-ton) ;
+    - *Tonal vs Noise* : fait pencher le son vers ses raies stables, ou vers son bruit ;
+    - *Ratio mix* : ajoute au spectre jusqu'à huit copies transposées, chacune avec son niveau ;
+    - *Spread* : élargit chaque raie en fréquence ;
+    - *Compressor* : rapproche les niveaux des trames successives ;
+    - *Free filter* : un filtre dessiné, que l'on décale, incline, ou remplace par des bandes tirées au hasard.
+- **Les battements binauraux** : un léger écart de fréquence entre la gauche et la droite.
+
+**Ce que FiFTyz pourrait en retenir** (proposé) :
+
+| Idée | Dans FiFTyz |
+|-------------------------|----------------------------------------------------------------|
+| les attaques rendues | un réglage `Onset` des têtes : elles ralentissent le son sans perdre ses attaques. C'est l'apport le plus utile, et la détection sert déjà à `Relais` et aux instantanés |
+| Harmonics | un traitement `Comb` : la fondamentale, le nombre d'harmoniques, la largeur ; la fondamentale est modulable |
+| Tonal vs Noise | un traitement `Tonal`, de -1 (le bruit) à 1 (les raies). Il donne en direct ce que les traces et leur reste donnent en studio, et chaque moitié peut avoir sa place dans la salle |
+| Ratio mix | un traitement `Stack` : huit copies transposées. Dans l'espace, chacune sur son groupe de haut-parleurs |
+| Spread | un troisième réglage de `Blur` : l'élargissement des raies, plus fort dans les aigus si on le veut |
+| Compressor | un traitement `Level` : utile après un étirement, où les niveaux des trames voisines diffèrent beaucoup |
+| le filtre au hasard | un mode de `Curve` : une nouvelle courbe tirée à intervalles réguliers, avec un glissement de l'une à l'autre |
+| les battements | généralisés à N canaux : un écart de quelques dixièmes de hertz d'un haut-parleur au suivant, donc un son qui tourne ou qui respire selon la place de l'auditeur |
+
+Deux points demandent une décision. **Les longues fenêtres** : l'étirement extrême vit de fenêtres bien plus longues que les
+16 384 échantillons prévus ici. Une seconde à 48 kHz dépasse ce qu'une transformée de JSFX accepte en une fois (32 768 points). Au-delà,
+il faudrait la découper, et répartir le calcul sur plusieurs blocs. **La phase au hasard** laisse une modulation du niveau
+d'une trame à l'autre ; PaulXStretch la corrige, et FiFTyz devra le faire aussi.
+
+FiFTyz prévoit déjà, en revanche, le gel, le décalage, la transposition, l'ordre libre des traitements et le filtre
+dessiné.
+
 ### Un mot de REAPER
 
 REAPER est livré avec des effets JSFX spectraux, dont « Spectral Hold » (un gel) et « Spectropaint Filter » (un filtre peint).
@@ -603,6 +642,9 @@ Comme pour les opérations du FilePlayer, il est conseillé de ne commencer l'é
    traitements.
 3. **La chaîne** : des traitements en série dans chaque voie (proposé), ou un patch libre, avec des câbles spectraux, comme dans
    Interstys ?
+4. **Les apports de PaulXStretch** (23 décembre 2026) : `Onset`, `Comb`, `Tonal`, `Stack`, `Level`, le hasard de `Curve`, les
+   battements sur N canaux. Proposition : `Onset` à l'étape 1, avec l'étirement ; les autres à l'étape 6. Faut-il des fenêtres
+   d'une seconde et plus ?
 
 ## Les documents consultés
 
@@ -618,4 +660,5 @@ Pages lues les 19 et 20 décembre 2026 :
   On Sound (soundonsound.com/reviews/ui-software-metasynth-xx-ctx).
 - SPEAR : son site (klingbeil.com/spear) ; la thèse de son auteur, « Spectral Analysis, Editing, and Resynthesis: Methods and
   Applications », 2009 (klingbeil.com/data/Klingbeil_Dissertation_web.pdf), chapitres 3 à 5.
+- PaulXStretch, lu le 23 décembre 2026 : sa présentation et ses sources (github.com/essej/paulxstretch).
 - JSFX : la référence de REAPER (reaper.fm/sdk/js/advfunc.php et vars.php).

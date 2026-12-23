@@ -831,3 +831,70 @@ s'y logent).
 
 Au passage : un `script "<CMGS>/Scripts/..."` (un chemin abrégé avec un « / ») n'était pas résolu par `umd_ScriptFind` ;
 c'est le chemin que `umd_AutoScript` donne au module d'un script déposé depuis un sous-dossier de REAPER/Data/CMGS.
+
+## Les modules utilisateur dans Interstys (23 décembre 2026)
+
+Interstys accepte les mêmes descriptions qu'Espaces : `UserModule ... End` dans ses settings, et `umod(...)`. Un module et des
+blocs d'Interstys (`Algorithm`, `Instance`...) peuvent être dans les mêmes settings. Il n'y a pas d'objet à lier : `bind` donne l'erreur
+0885, et c'est le script qui relie un élément à un réglage.
+
+### Ce qui a été ajouté
+
+| Ajout | Où | Usage |
+|---------------------------|--------------------------------|-----------------------------------------|
+| le geste `` `drop `` | `umod`, dans toute application | un fichier son déposé sur un élément : `ev[`val]` est son chemin, `ev[`cell]` la case d'un pad |
+| `scale lin` ou `scale log` | `slider` et `dial` sans `bind` | l'échelle d'une fréquence ou d'une durée (0 < min < max, sinon l'erreur 0883) |
+| `` call(`param, instance, nom) `` | Interstys | la valeur d'un paramètre d'une instance ; un texte pour une entrée ou une sortie ; `$undef` si elle n'existe pas |
+| `` call(`file, instance, ligne) `` | Interstys | le fichier son d'une ligne |
+| `Line id file ""` | settings d'Interstys | le fichier retiré : une ligne neuve et muette (1 s par défaut), la mémoire rendue |
+| `Line id file "…" maxlen s maxmem p` | settings d'Interstys | le début seulement d'un fichier trop long : *s* secondes au plus, ou ce que *p* % de la mémoire des lignes peut contenir |
+| `` call(`maxlen, instance, ligne) `` | Interstys | les secondes lues d'un fichier trop long ; 0 s'il est lu en entier |
+| `` call(`status, instance, lecteur) `` | Interstys | l'état d'un lecteur : 1 s'il joue, + 2 s'il est Mute, + 4 s'il est Solo |
+| `pad … beside` | description, dans toute application | le pad est sur la même ligne que le pad qui le précède ; la largeur est partagée selon le nombre de cases |
+| `` umod(`dots, module, pad, case, c1 [, c2 [, c3]]) `` | `umod`, dans toute application | des pastilles sur une case (0, 1…) d'un pad sans `bind` : *c1* à gauche, *c2* et *c3* à droite ; une couleur `0xRRGGBB` (0 : un anneau vide), `` `mute ``, `` `solo ``, ou -1 (aucune) ; erreur 0906 |
+
+Le geste `` `drop `` n'appelle qu'une fonction donnée avec ce geste. Ni la fonction générale de l'élément, ni celle du module
+(`handler`) ne le reçoivent : elles attendent une valeur, pas un chemin. Sans fonction, le fichier reste à l'application. Un pad d'une
+seule case accepte le fichier sur toute sa ligne.
+
+La limite d'un fichier trop long est gardée par ligne (`its_LnMax`, en échantillons), sauvée avec le nom du fichier (record `lfil`)
+et écrite par `Dump` et par les exports (`maxlen`). Un fichier déposé à la main sur le module Line est lu en entier. Les pastilles ne
+sont pas sauvées : le script du module les redonne, avec ses fonctions.
+
+Quand un fichier remplace celui d'une ligne (`Ln_Rebind`), une boucle réglée sur toute la ligne s'étend à tout le nouveau fichier, et un
+lecteur qui lisait tous les canaux lit tous ceux du fichier. Avant, la boucle gardait sa durée (la première seconde, dans le
+tutoriel), et un fichier mono était refusé par un lecteur stéréo (erreur 2758).
+
+### Ce que l'hôte fournit
+
+`mSL_UserModules_Host.jsfx-inc` réunit ce qu'il faut à une application sans `mSL_Panes` ni objets. Sa partie 1 donne les numéros et les
+noms des modules ; elle est incluse avant `mkModuleMenu`. Sa partie 2 donne les fonctions `umd_Host...` vides. L'hôte écrit
+`umd_HostChOk` et `umd_HostDiffIO`, puis appelle :
+
+- `umd_Extract` au début de l'analyse des settings, et `umd_Stage` à la fin ;
+- `umd_Frame` à chaque `@gfx`, `umd_Show` à la place du module, `umd_DropFile` pour chaque fichier déposé ;
+- `umd_SerMods` dans `@serialize` (Interstys : le record `umd1`, écrit seulement s'il existe un module).
+
+### Le tutoriel
+
+`CMGS-data/Scripts/Tutorials/Tuto-03-Grains.mSL` : quatre cases où déposer des sons, quatre lecteurs en grains, un Mixer, quatre
+filtres pour trois bandes, 1 à 16 canaux par bande, une Reverb. Les bandes vont dans le bus 48, dont les canaux se suivent
+(« Séparées ») ou se superposent (« Ensemble ») ; la Reverb le lit en entier, et l'envoie dans `Out`. Les curseurs portent le nom des paramètres de l'algorithme ; une seule ligne les relie tous. Test
+Ex-1071.
+
+### Et dans le GamePlayer ?
+
+C'est faisable avec les mêmes fichiers. Rien n'est écrit. Ce qu'il faut :
+
+1. **Les tables des modules** : `dcbNamesCnt` vaut 200, et `blockDispInverts` a la même taille. Les modules utilisateur ont les
+   numéros 257 à 511 : ces deux tables sont à agrandir, comme dans Interstys.
+2. **Les settings** : `umd_Extract` avant `Set_Table_App`, comme pour les parties GUI et Layout.
+3. **Le jeton.** C'est la vraie différence. Dans le GamePlayer, `@block` et `@gfx` partagent les structures de mSL. `umd_Frame`, et tout
+   geste qui lance une fonction, doivent tenir le jeton (`mSL_tok_take`, `mSL_tok_give`). L'affichage peut s'en passer, à
+   condition de noter l'événement et de le lancer ensuite, dans `umd_Frame`.
+4. **Le dépôt** : la boucle existe et tient déjà le jeton ; il suffit d'y appeler `umd_DropFile`.
+5. **L'enregistrement** : un record de plus dans `@serialize`, qui tient aussi le jeton.
+6. **Les modules `gui`** existants restent : leurs numéros sont différents.
+
+L'intérêt musical viendrait des lectures : `call(...)` pour l'état d'un clip et d'un groupe, et des modules qui jouent avec `play`. Les
+points 1 à 6 d'abord, puis un tutoriel sur le même modèle que celui d'Interstys.

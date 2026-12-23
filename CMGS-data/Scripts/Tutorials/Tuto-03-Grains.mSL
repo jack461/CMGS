@@ -1,0 +1,334 @@
+// Débuter avec Interstys : des grains tirés de quatre sons, séparés en trois bandes de fréquences, puis une réverbération.
+// Déposez ce fichier dans la fenêtre d'Interstys : il crée le module utilisateur "Grains" et l'ouvre dans l'onglet courant. Déposez ensuite un fichier
+// son (wav, aif, flac, mp3, ogg) sur l'une des quatre cases de la première ligne : on l'entend aussitôt, en grains.
+//
+// Le module :
+//   - le bouton On/Off, avant son titre : la lecture des quatre sons (Off : plus de nouveaux grains, les derniers s'éteignent) ;
+//   - les quatre cases : un son par case. Un clic : l'état suivant, Off, Play, Solo, Mute, puis de nouveau Off. Un clic droit : le menu
+//     Play, Off, Mute, Solo, Retirer le son.
+//     Les deux pastilles, à droite du nom : deux vertes, Play ; deux grises, Off ; une jaune, Solo ; une rouge, Mute ; une rouge
+//     et une verte, un son qui se tait parce qu'un autre est Solo ; une rouge et une jaune, Mute et Solo à la fois (on l'entend) ;
+//   - "Taille", "Taille : hasard" : la durée des grains, et l'écart au hasard autour d'elle (1 : aucun ; 2 : chaque grain dure
+//     entre la moitié et le double) ;
+//   - "Densité" : le nombre de grains par seconde, en moyenne, pour chaque son ;
+//   - "Vitesse" : la vitesse de lecture des grains, donc leur hauteur (2 : une octave plus haut) ;
+//   - "Vitesse : hasard" : l'écart au hasard autour d'elle, de 0 (aucun) à 5 (entre le cinquième et cinq fois la vitesse). De 0 à
+//     -5 : le même écart, et un grain sur deux, en moyenne, est lu à l'envers ;
+//   - "Grave / médium", "Médium / aigu" : les deux fréquences qui séparent les trois bandes ;
+//   - "Niveau" : le volume des grains ;
+//   - "Réverb : durée" : le temps que met la réverbération à s'éteindre (de 0.1 s à 60 s) ;
+//   - "Réverb : mix" : la part de la réverbération dans ce que l'on entend (0 : aucune ; 100 : elle seule, sans le son direct) ;
+//   - "Canaux par bande" : chaque grain sort sur un canal tiré au hasard parmi N ;
+//   - "Ensemble" : les trois bandes sur les mêmes canaux, 1 à N. "Séparées" : le grave sur les canaux 1 à N, le médium sur les N
+//     suivants, l'aigu sur les N d'après ; un grain sort alors de trois haut-parleurs. La piste doit avoir 3 x N canaux.
+//     (La réverbération, elle, se répand toujours sur tous les canaux utilisés.)
+//
+// Un son trop long n'est pas lu en entier : chacun prend au plus 20 % de la mémoire (maxmem, dans la fonction charger), pour
+// laisser de la place aux autres. Cela fait plusieurs minutes d'un son stéréo, une demi-minute environ d'un son de 16 canaux.
+//
+// Comment cela marche, en trois parties :
+//   1. un algorithme d'Interstys (Algorithm ... End) décrit le son : quatre lignes (les fichiers), quatre lecteurs en mode Grains,
+//      un mélangeur, quatre filtres, une réverbération. Ses réglages sont des paramètres (param : son nom, sa valeur, son minimum, son maximum) ;
+//   2. un module utilisateur (UserModule ... End) décrit l'écran. Ses curseurs portent le même nom que les paramètres ;
+//   3. quelques fonctions relient les deux : un curseur bouge, le paramètre du même nom change (settings(`Set, ...)).
+//
+// À essayer : une taille de 2000 et une densité de 2 (des nappes) ; une taille de 20 et une densité de 80 (du sable) ; une vitesse
+// de 0.25 ; un hasard de 5 partout. Pour voir le patch : le module "Patch" d'Interstys (menu Studio) ; un clic sur sa case "Its patch"
+// le change en "All modules" : sinon, il ne montre que ce qui mène au module choisi.
+// Pour tout retirer : settings(data( UserModule "Grains" remove End  Free Instance grains ));
+
+// ---- 1. le son
+
+// Le mélangeur réunit les quatre lecteurs. "bas" garde le grave ; "reste" garde tout le reste, que "milieu" et "haut" partagent.
+//
+//     son1 -> lect1 --+
+//     son2 -> lect2 --+-> melange -> bas ------------> grave  --+
+//     son3 -> lect3 --+           -> reste -> milieu -> medium --+-> Bus 48 -> reverb -> sortie
+//     son4 -> lect4 --+                    -> haut ---> aigu   --+
+//
+// Les trois bandes se retrouvent dans un bus : un bus additionne tout ce qu'on lui envoie, canal par canal, c'est le mélangeur
+// d'avant la réverbération. "Ensemble" : les bandes vont sur les mêmes canaux du bus ; "Séparées" : les unes après les autres.
+// La réverbération lit les "total" canaux du bus. (Si votre patch se sert déjà du bus 48, changez ce numéro partout ici.)
+// ("out Own" : un lecteur garde son signal pour lui, seul le mélangeur l'entend ; sans cela il sortirait aussi, entier, sur la
+// piste. direction : 1, les grains à l'endroit ; 0, un sur deux à l'envers.)
+function creer() (
+    settings(data(
+        Interstys
+        Algorithm Grains4
+            output grave  output medium  output aigu  output sortie
+            param taille 150 10 5000
+            param htaille 1.5 1 5
+            param dens 12 0.1 100
+            param vit 1 0.1 4
+            param hvit 1.2 1 5
+            param sens 1 0 1
+            param coupe1 300 40 2000
+            param coupe2 2500 200 15000
+            param niveau -6 -60 12
+            param canaux 2 1 32
+            param total 2 1 96
+            param duree 3 0.1 60
+            param mixrev 25 0 100
+            Line son1  length 1  chan 2
+            Line son2  length 1  chan 2
+            Line son3  length 1  chan 2
+            Line son4  length 1  chan 2
+            Reader lect1  line son1  mode Grains  loop loop  outchan canaux  out Own  vol niveau  status Paused
+                   size taille  sizernd htaille  density dens  speed vit  speedrnd hvit  direction sens  plateau 20  fadein 50
+            Reader lect2  line son2  mode Grains  loop loop  outchan canaux  out Own  vol niveau  status Paused
+                   size taille  sizernd htaille  density dens  speed vit  speedrnd hvit  direction sens  plateau 20  fadein 50
+            Reader lect3  line son3  mode Grains  loop loop  outchan canaux  out Own  vol niveau  status Paused
+                   size taille  sizernd htaille  density dens  speed vit  speedrnd hvit  direction sens  plateau 20  fadein 50
+            Reader lect4  line son4  mode Grains  loop loop  outchan canaux  out Own  vol niveau  status Paused
+                   size taille  sizernd htaille  density dens  speed vit  speedrnd hvit  direction sens  plateau 20  fadein 50
+            Effect melange type Mixer   chan canaux  src1 Reader lect1  src2 Reader lect2  src3 Reader lect3  src4 Reader lect4
+            Effect bas     type Filter  chan canaux  source Effect melange  mode LP  freq coupe1  q 0.707  stages 2  out grave
+            Effect reste   type Filter  chan canaux  source Effect melange  mode HP  freq coupe1  q 0.707  stages 2
+            Effect milieu  type Filter  chan canaux  source Effect reste    mode LP  freq coupe2  q 0.707  stages 2  out medium
+            Effect haut    type Filter  chan canaux  source Effect reste    mode HP  freq coupe2  q 0.707  stages 2  out aigu
+            Effect reverb  type Reverb  chan total  source Bus 48:0  decay duree  mix mixrev  out sortie
+        End
+        Instance grains Grains4  grave Bus 48:0  medium Bus 48:0  aigu Bus 48:0  sortie Out:0
+    ));
+);
+
+// ---- 2. l'écran
+
+settings(data(
+UserModule "Grains"  show  power Off own
+    text   aide     "Déposez un fichier son sur l'une des quatre cases."
+    pad    sons     "Son 1|Son 2|Son 3|Son 4"
+    slider taille   label "Taille (ms)"       min 10  max 5000   default 150   scale log  fmt "%.0f"
+    slider htaille  label "Taille : hasard"   min 1   max 5      default 1.5   fmt "%.2f"
+    slider dens     label "Densité (/s)"      min 0.1 max 100    default 12    scale log  fmt "%.1f"
+    slider vit      label "Vitesse"           min 0.1 max 4      default 1     scale log  fmt "%.2f"
+    slider hvit     label "Vitesse : hasard"  min -5  max 5      default 0.25  fmt "%.2f"
+    slider coupe1   label "Grave / médium (Hz)"  min 40   max 2000   default 300   scale log  fmt "%.0f"
+    slider coupe2   label "Médium / aigu (Hz)"   min 200  max 15000  default 2500  scale log  fmt "%.0f"
+    slider niveau   label "Niveau (dB)"       min -60 max 12     default -6    fmt "%.1f"
+    slider duree    label "Réverb : durée (s)"   min 0.1  max 60     default 3     scale log  fmt "%.1f"
+    slider mixrev   label "Réverb : mix (%)"     min 0    max 100    default 25    fmt "%.0f"
+    text   "Canaux par bande, et leur place :"
+    pad    canaux   "1|2|4|8|16"
+    pad    place    "Ensemble|Séparées"  beside
+End
+));
+wait(0.5);    // Interstys installe le module
+
+// ---- 3. les liens entre les deux
+
+var M = "Grains";
+var reglages = array(`taille, `htaille, `dens, `vit, `coupe1, `coupe2, `niveau, `duree, `mixrev);   // (hvit : à part, voir hasard)
+var nombres = array(1, 2, 4, 8, 16);    // les cases du pad "canaux"
+var lignes = array(`son1, `son2, `son3, `son4);
+var lecteurs = array(`lect1, `lect2, `lect3, `lect4);
+var joue = array(1, 1, 1, 1);           // 1 : Play, 0 : Off, pour chaque son (tous se taisent quand le module est Off)
+
+function aide(s) ( umod(`set, M, `aide, s); );
+
+// le nom du fichier p, sans son dossier : on recopie les caractères, et l'on repart de zéro à chaque "/"
+function nom(p) local(i, c, s) (
+    s = stralloc(); strcpy(s, ""); i = 0;
+    while (i < strlen(p)) (
+        c = strgetch(p, i, 'cu');
+        (c == 124) ? (c = 45);              // ("|" sépare les cases d'un pad : un tiret à sa place)
+        (c == 47) ? strcpy(s, "") : strsetch(s, strlen(s), c, 'cu');      // (47 : le code de "/")
+        i += 1;
+    );
+    s;
+);
+
+// y a-t-il un son dans la case i (0 à 3) ?
+function plein(i) ( strlen(call(`file, `grains, lignes[i])) > 0; );
+
+// les deux pastilles de la case i, e l'état de son lecteur : call(`status), 1 il joue, + 2 Mute, + 4 Solo ; solos : 1 si l'un des
+// quatre est Solo. Dans umod(`dots), -1 : pas de pastille (ici, celle de gauche), 0 : une pastille vide
+function pastilles(i, e, solos) local(vert, gris) (
+    vert = 0x30C840; gris = 0x808080;
+    !plein(i) ? umod(`dots, M, `sons, i, -1) :
+    !(e & 1) ? umod(`dots, M, `sons, i, -1, gris, gris) :                       // Off
+    ((e & 6) == 6) ? umod(`dots, M, `sons, i, -1, `mute, `solo) :               // Mute et Solo : Solo l'emporte, on l'entend
+    (e & 4) ? umod(`dots, M, `sons, i, -1, 0, `solo) :                          // Solo
+    (e & 2) ? umod(`dots, M, `sons, i, -1, `mute, 0) :                          // Mute
+    solos ? umod(`dots, M, `sons, i, -1, `mute, vert) :                         // il se tait : un autre est Solo
+    umod(`dots, M, `sons, i, -1, vert, vert);                                   // Play
+);
+
+// les quatre cases : leurs noms, leurs pastilles
+function montrer() local(i, t, n, solos) (
+    t = stralloc(); strcpy(t, ""); i = 0;
+    while (i < 4) (
+        (i > 0) ? strcat(t, "|");
+        plein(i) ? ( n = nom(call(`file, `grains, lignes[i])); strcat(t, n); strfree(n); ) : strcat(t, sprintf(0, "Son %d", i + 1));
+        i += 1;
+    );
+    umod(`set, M, `sons, t); strfree(t);
+    i = 0; solos = 0;
+    while (i < 4) ( (call(`status, `grains, lecteurs[i]) & 4) ? (solos = 1); i += 1; );
+    i = 0;
+    while (i < 4) ( pastilles(i, call(`status, `grains, lecteurs[i]), solos); i += 1; );
+    umod(`set, M, `sons, -1);           // (aucune case ne reste allumée)
+);
+
+// la ligne d'aide, d'après l'état du module : les canaux qui manquent à la piste, sinon ce que l'on peut faire
+function conseil() local(n, k) (
+    n = nombres[umod(`get, M, `canaux)];
+    k = (umod(`get, M, `place) == 1) ? 3 * n : n;
+    (k > num_ch()) ? aide(sprintf(0, "Il faut %d canaux : la piste en a %d.", k, num_ch())) :
+    (plein(0) || plein(1) || plein(2) || plein(3)) ? aide("Un clic sur un son : Off, Play, Solo, Mute, tour à tour. Un clic droit : son menu.") :
+    aide("Déposez un fichier son sur l'une des quatre cases.");
+);
+
+// les quatre lecteurs : en route si le module est On, si la case a un son, et s'il est sur Play
+function jouer() local(i, marche) (
+    marche = umod(`power, M); i = 0;
+    while (i < 4) (
+        settings(`Reader, `grains, `:, lecteurs[i], `status, (marche && joue[i] && plein(i)) ? `Reading : `Paused);
+        i += 1;
+    );
+    montrer();
+);
+
+// Mute, Solo (cle) du son i : v 1 ou 0
+function regler(i, cle, v) ( settings(`Reader, `grains, `:, lecteurs[i], cle, v ? `On : `Off); );
+
+// le son i retiré : un nom de fichier vide rend sa mémoire et laisse une seconde de silence
+function vider(i) (
+    regler(i, `mute, 0); regler(i, `solo, 0);
+    settings(`Line, `grains, `:, lignes[i], `file, "");
+    jouer(); conseil();
+);
+
+// ce que veut dire une erreur de lecture
+function raison(r) (
+    (r == 2610) ? "pas assez de mémoire, retirez un autre son" :
+    (r == 2770) ? "fichier introuvable, ou format que JSFX ne lit pas" :
+    (r == 2773) ? "fichier incomplet" :
+    "ce fichier n'a pas pu être lu";
+);
+
+// un son déposé sur la case i : il remplace celui de la ligne (son début, s'il est trop long), et la lecture commence
+function charger(i, p) local(r, q, s) (
+    q = stralloc(); strcpy(q, p);       // (une copie du chemin, à nous : on va peut-être attendre)
+    r = settings(`Line, `grains, `:, lignes[i], `file, q, `maxmem, 20);
+    // plus assez de mémoire pour l'ancien son et le nouveau ensemble : on retire l'ancien, et l'on recommence
+    (r == 2610) ? ( vider(i); wait(1.5); r = settings(`Line, `grains, `:, lignes[i], `file, q, `maxmem, 20); );
+    (r == 0) ? (
+        joue[i] = 1; umod(`power, M, 1); jouer(); conseil();
+        s = call(`maxlen, `grains, lignes[i]);
+        (s > 0) ? aide(sprintf(0, "Son %d, trop long : seules ses %d premières secondes sont lues.", i + 1, s));
+    ) : ( montrer(); aide(sprintf(0, "Erreur %04d : %s. Le détail est dans le System Log.", r, raison(r))); );
+    strfree(q);
+);
+
+// Play (v 1) ou Off (v 0) pour le son i ; Play remet le module On
+function marche(i, v) (
+    joue[i] = v;
+    v ? umod(`power, M, 1);
+    jouer(); conseil();
+);
+
+// un clic sur la case i : l'état suivant, Off -> Play -> Solo -> Mute -> Off
+function suivant(i) local(e) (
+    e = call(`status, `grains, lecteurs[i]);
+    !(e & 1) ? ( regler(i, `mute, 0); regler(i, `solo, 0); marche(i, 1); ) :          // Off : Play
+    (e & 2) ? ( regler(i, `mute, 0); regler(i, `solo, 0); marche(i, 0); ) :           // Mute : Off
+    (e & 4) ? ( regler(i, `solo, 0); regler(i, `mute, 1); montrer(); conseil(); ) :   // Solo : Mute
+    ( regler(i, `solo, 1); montrer(); conseil(); );                                   // Play : Solo
+);
+
+// le choix k du menu de la case i. Off efface Mute et Solo (un son Off et Solo ferait taire les autres) ; Mute ou Solo, sur un
+// son Off, le met aussi sur Play
+function choix(i, k) local(e) (
+    e = call(`status, `grains, lecteurs[i]);
+    (k == 1) ? marche(i, 1) :
+    (k == 2) ? ( regler(i, `mute, 0); regler(i, `solo, 0); marche(i, 0); ) :
+    (k == 3) ? ( regler(i, `mute, (e & 2) == 0); (e & 1) ? montrer() : marche(i, 1); ) :
+    (k == 4) ? ( regler(i, `solo, (e & 4) == 0); (e & 1) ? montrer() : marche(i, 1); ) :
+    (k == 5) ? vider(i);
+);
+// le menu d'une case : "!" coche une ligne, "||" trace un trait
+function menu(i) local(e, k) (
+    e = call(`status, `grains, lecteurs[i]);
+    k = umod(`menu, M, sprintf(0, "%sPlay|%sOff||%sMute|%sSolo||Retirer le son", (e & 1) ? "!" : "", (e & 1) ? "" : "!",
+        (e & 2) ? "!" : "", (e & 4) ? "!" : ""));
+    choix(i, k);
+);
+
+// "Vitesse : hasard", h de -5 à 5 : l'écart (1 à 5 pour Interstys), et le sens des grains (0 : un sur deux à l'envers)
+function hasard(h) ( settings(`Set, `grains, `hvit, 1 + 0.8 * abs(h), `sens, (h < 0) ? 0 : 1); );
+
+// les canaux : n par bande ; les bandes sur les mêmes canaux du bus, ou les unes après les autres ; la réverbération les lit tous
+function sorties() local(n, d) (
+    n = nombres[umod(`get, M, `canaux)];
+    d = (umod(`get, M, `place) == 1) ? n : 0;
+    settings(`Set, `grains, `canaux, n, `total, n + 2 * d, `medium, `Bus, 48, `:, d, `aigu, `Bus, 48, `:, 2 * d);
+    conseil();
+);
+
+// tous les curseurs : le paramètre du même nom prend la valeur du curseur
+umod(`handler, M, function (ev) ( settings(`Set, `grains, ev[`elem], ev[`val]); ));
+// les autres éléments ont leur propre fonction ; ev[`cell] : la case (-1, dans umod(`on) : toutes les cases)
+umod(`on, M, `hvit, function (ev) ( hasard(ev[`val]); ));
+umod(`on, M, `sons, -1, `drop, function (ev) ( charger(ev[`cell], ev[`val]); ));
+umod(`on, M, `sons, -1, `left, function (ev) (
+    plein(ev[`cell]) ? suivant(ev[`cell]) :
+        ( umod(`set, M, `sons, -1); aide("Prenez un fichier son dans le Finder, et lâchez-le sur cette case."); );
+));
+umod(`on, M, `sons, -1, `right, function (ev) ( plein(ev[`cell]) ? menu(ev[`cell]) : conseil(); ));
+umod(`on, M, `canaux, function (ev) ( sorties(); ));
+umod(`on, M, `place, function (ev) ( sorties(); ));
+umod(`on, M, `power, function (ev) ( jouer(); ));
+
+// Au premier dépôt, l'instance "grains" n'existe pas : on la crée. À la réouverture du projet, Interstys l'a retrouvée, avec ses
+// fichiers : on ne fait que lire ses réglages. L'instance d'une version précédente de ce tutoriel (sans réverbération, ou à un
+// seul son) est refaite, avec ses sons et ses réglages.
+var i = 0;
+var ancien = (call(`param, `grains, `taille) != $undef) && (call(`param, `grains, `mixrev) == $undef);
+var garder = array(`taille, `htaille, `dens, `vit, `hvit, `sens, `coupe1, `coupe2, `niveau, `canaux);
+var valeurs = array(0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+var fichiers = array(0, 0, 0, 0);
+var etats = array(1, 0, 0, 0);          // (la version à un seul son : son lecteur est repris sur Play)
+var separe = 0;
+ancien ? (
+    while (i < size(garder)) ( valeurs[i] = call(`param, `grains, garder[i]); i += 1; );
+    separe = strcmp(call(`param, `grains, `medium), "Out:0") != 0;
+    i = 0;
+    while (i < 4) (
+        fichiers[i] = stralloc(); strcpy(fichiers[i], "");
+        (valeurs[5] == $undef) ? ( (i == 0) ? strcpy(fichiers[0], call(`file, `grains, `son)); ) : (
+            strcpy(fichiers[i], call(`file, `grains, lignes[i]));
+            etats[i] = call(`status, `grains, lecteurs[i]);
+        );
+        i += 1;
+    );
+    settings(data( Free Instance grains ));
+    wait(1.5);
+);
+(call(`param, `grains, `taille) == $undef) ? creer();
+i = 0;
+while (ancien && (i < size(garder))) ( (valeurs[i] != $undef) ? settings(`Set, `grains, garder[i], valeurs[i]); i += 1; );
+i = 0;
+while (i < size(reglages)) ( umod(`set, M, reglages[i], call(`param, `grains, reglages[i])); i += 1; );
+umod(`set, M, `hvit, (call(`param, `grains, `hvit) - 1) / 0.8 * ((call(`param, `grains, `sens) == 0) ? -1 : 1));
+i = 0;
+while (i < size(nombres)) ( (nombres[i] == call(`param, `grains, `canaux)) ? umod(`set, M, `canaux, i); i += 1; );
+umod(`set, M, `place, ancien ? separe : (strcmp(call(`param, `grains, `medium), "Bus 48:0") == 0) ? 0 : 1);
+ancien ? sorties();
+// Play ou Off : tels que les lecteurs ont été retrouvés, si le module est On
+i = 0;
+while (i < 4) ( (umod(`power, M) && plein(i)) ? (joue[i] = call(`status, `grains, lecteurs[i]) & 1); i += 1; );
+montrer(); conseil();
+// les sons d'une version précédente, avec leur état
+var allume = umod(`power, M);
+i = 0;
+while (ancien && (i < 4)) (
+    (strlen(fichiers[i]) > 0) ? (
+        charger(i, fichiers[i]);
+        joue[i] = allume ? (etats[i] & 1) : 1;
+        regler(i, `mute, etats[i] & 2); regler(i, `solo, etats[i] & 4);
+    );
+    i += 1;
+);
+ancien ? ( umod(`power, M, allume); jouer(); );
+print("Tuto-03 : le module \"Grains\" est prêt.");
