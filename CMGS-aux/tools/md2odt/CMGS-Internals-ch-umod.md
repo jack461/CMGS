@@ -851,6 +851,7 @@ blocs d'Interstys (`Algorithm`, `Instance`...) peuvent être dans les mêmes set
 | `` call(`maxlen, instance, ligne) `` | Interstys | les secondes lues d'un fichier trop long ; 0 s'il est lu en entier |
 | `` call(`status, instance, lecteur) `` | Interstys | l'état d'un lecteur : 1 s'il joue, + 2 s'il est Mute, + 4 s'il est Solo |
 | `pad … beside` | description, dans toute application | le pad est sur la même ligne que le pad qui le précède ; la largeur est partagée selon le nombre de cases |
+| `dial … groups n` | description, dans toute application | ce potentiomètre commence une nouvelle grille, partagée en *n* groupes de même largeur, côte à côte (sous un pad de *n* cases : un groupe par case) ; dans un groupe, une ligne, ou plusieurs lignes égales si la place manque (4 : 2 + 2) |
 | `` umod(`dots, module, pad, case, c1 [, c2 [, c3]]) `` | `umod`, dans toute application | des pastilles sur une case (0, 1…) d'un pad sans `bind` : *c1* à gauche, *c2* et *c3* à droite ; une couleur `0xRRGGBB` (0 : un anneau vide), `` `mute ``, `` `solo ``, ou -1 (aucune) ; erreur 0906 |
 
 Le geste `` `drop `` n'appelle qu'une fonction donnée avec ce geste. Ni la fonction générale de l'élément, ni celle du module
@@ -879,7 +880,12 @@ noms des modules ; elle est incluse avant `mkModuleMenu`. Sa partie 2 donne les 
 
 `CMGS-data/Scripts/Tutorials/Tuto-03-Grains.mSL` : quatre cases où déposer des sons, quatre lecteurs en grains, un Mixer, quatre
 filtres pour trois bandes, 1 à 16 canaux par bande, une Reverb. Les bandes vont dans le bus 48, dont les canaux se suivent
-(« Séparées ») ou se superposent (« Ensemble ») ; la Reverb le lit en entier, et l'envoie dans `Out`. Les curseurs portent le nom des paramètres de l'algorithme ; une seule ligne les relie tous. Test
+(« Séparées ») ou se superposent (« Ensemble ») ; la Reverb le lit en entier, et l'envoie dans `Out`.
+
+`Tuto-03-Grains-2.0.mSL` (Grains 2.0) : le même, avec quatre potentiomètres sous chaque case (`groups 4`), propres à chaque lecteur : taille,
+densité, vitesse, gain (`vol`). « Niveau » est devenu le gain des quatre entrées du Mixer. Module « Grains 2 », instance `grains2`, bus 47 : il
+peut servir à côté de Grains 1.0, qui reste tel quel (`Tuto-03-Grains.mSL`, à ne plus modifier).
+ Les curseurs portent le nom des paramètres de l'algorithme ; une seule ligne les relie tous. Test
 Ex-1071.
 
 ### Et dans le GamePlayer ?
