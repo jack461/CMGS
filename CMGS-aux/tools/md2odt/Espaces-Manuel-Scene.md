@@ -170,12 +170,18 @@ Un nouveau son arrive au niveau le plus bas. Sur le plan, les haut-parleurs du n
 grands, pour rester visibles sous ceux du haut. `Spread` étale d'abord le son dans son niveau ; il ne gagne les autres niveaux qu'au-delà de 75 %. La hauteur fait partie
 des tableaux, et `Passage` la fait glisser comme le reste. La réduction pour le casque ne la rend pas : elle se juge dans la salle.
 
+**Dôme.** Au-dessus de l'échelle, choisissez `Libre` ou `Dôme`. En mode `Dôme`, la hauteur suit la place : au bord des haut-parleurs, le son est en bas ; plus
+il approche du centre, plus il monte. Un son qui traverse la salle passe ainsi au-dessus du public, sans autre geste. L'échelle montre alors la hauteur, mais on ne la
+règle plus à la main. Ce mode convient surtout à une salle qui a un haut-parleur au zénith. Il vaut pour toute la scène ; les tableaux ne le changent pas. Le retour
+à `Libre` garde les hauteurs du moment.
+
 **Les touches**, la souris sur le module. Celles de la première version restent, sauf les flèches gauche et droite :
 
 | Touche | Effet dans la Scène 2.0 |
 |----------------------------|------------------------------------------------------------|
 | flèches gauche et droite | choisir le son précédent ou le suivant |
 | flèches haut et bas | monter ou descendre le son choisi d'un niveau |
+| `d` | passer de `Libre` à `Dôme`, et retour |
 | `t`, `T` | rappeler le tableau suivant, le précédent |
 | `r` | noter la scène dans le tableau affiché, qui est remplacé sans confirmation ; si aucun n'est affiché, dans la première case vide |
 | `m`, `s` | Mute, Solo du son choisi |

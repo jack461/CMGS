@@ -367,7 +367,7 @@ appartient à la **Scène 2.0** (`Scene-2.0.mSL`). Le moteur est commun : la cl�
 | le rappel d'un tableau | si l'audio s'arrête juste après, le rappel est appliqué tout de suite par `@gfx` ; il ne revient plus par-dessus le suivant quand l'audio reprend (Scène 1.0 aussi) |
 | un script | `bind Sound n height`, de 0 à 100 % |
 
-Restent à faire : le mode `Dôme` et le geste `Monte`. Le test est `Ex-3045`.
+Reste à faire : le geste `Monte`. Les tests sont `Ex-3045` et, pour le mode Dôme, `Ex-3046`.
 
 ### Le mode Dôme
 
@@ -379,6 +379,17 @@ résultat.
 Le prix : on ne peut plus placer un son au milieu du public, à hauteur d'oreille. C'est pourquoi `Libre` reste le mode de départ ;
 `Dôme` est proposé quand la disposition a un haut-parleur près du zénith. Dans une salle à étages aux murs droits, où les niveaux
 sont superposés, il a moins de sens.
+
+**Tel qu'il est écrit** *(22 décembre 2026, Scène 2.0)*.
+
+| Élément | Réalisation |
+|-----------------------|---------------------------------------------------------------------------|
+| le choix | `Libre` et `Dôme`, au-dessus de l'échelle ; la touche `d` ; le menu du plan ; `bind Sound n dome` (0, 1). Il vaut pour toute la scène, il est sauvé avec le projet, `z` l'annule ; les tableaux ne le changent pas |
+| la hauteur | 0 au bord des haut-parleurs (leur contour, vu du milieu), 1 au centre. Entre les deux, le profil passe par les niveaux : la distance moyenne au centre de chaque niveau plus étroit que ceux du dessous. Une pastille posée sur un haut-parleur d'un dôme est donc à son niveau. Avec des murs droits, c'est un cône |
+| le calcul | dans le moteur (`mesb_Apply`), à chaque bloc : pendant un passage, un son qui traverse la salle passe au-dessus du public |
+| l'échelle | elle montre les hauteurs ; on ne les y tire plus |
+| retour à `Libre` | les hauteurs restent, rien ne saute. Un tableau noté en `Libre` y retrouve les siennes |
+| la proposition | un haut-parleur près du zénith : la ligne sous le plan suggère `Dôme`, la souris sur l'échelle |
 
 ### Ce que la hauteur change ailleurs
 
@@ -531,7 +542,7 @@ tableaux et la réverbération partagée. Une seule instance est donc proposée.
 | 0 | le projet modèle, avec les modules actuels | écouter, répondre aux questions |
 | 1 | `plan`, ajouter un son, mono et stéréo, trois réglages, casque, annuler | **placer** |
 | 2 | gestes, durée, départ avec le son | **mouvoir** |
-| 3 | *(l'échelle : faite, Scène 2.0)* l'échelle, le mode `Dôme`, le geste `Monte` | **élever** |
+| 3 | *(l'échelle et le mode `Dôme` : faits, Scène 2.0)* l'échelle, le mode `Dôme`, le geste `Monte` | **élever** |
 | 4 | *(fait)* tableaux, passage, leur automation | **composer une forme** |
 | 5 | automation des places, gestes en continu | **écrire précisément** |
 | 6 | un tutoriel de deux pages, trois sons d'exemple | travailler seule |

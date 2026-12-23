@@ -318,7 +318,7 @@ l'ordre Active, Mute, Solo, Off), ``mode`` (Manual, Random 1 à 16, Hyper Slider
 ``delay`` (un curseur, un potentiomètre ou une valeur), ``config`` (une valeur, une diffusion). Une diffusion liée au
 projecteur sans réglage lui donne la ligne tapée ; une matrice liée au projecteur en montre les poids actuels. ``bind
 Sound n réglage`` lie l'élément à un son de la Scène (n de 1 à 16 ; 0 : le son choisi sur le plan) : ``level``,
-``width``, ``reverb``, ``height`` (0 à 100 %), ``decay``, ``pass``, ``inleft``, ``inright``, et les pads ``list``, ``options``, ``tools``,
+``width``, ``reverb``, ``height`` (0 à 100 %), ``dome`` (0 ou 1, pour toute la scène), ``decay``, ``pass``, ``inleft``, ``inright``, et les pads ``list``, ``options``, ``tools``,
 ``snaps`` (voir les scripts Scene.mSL et Scene-2.0.mSL).
 
 Un geste sur un élément lié agit sans script. Tout geste sur un module (un curseur aussi) met le projecteur de sa
