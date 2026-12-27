@@ -149,7 +149,8 @@ its_Rdr_Flgs = idx; idx += 1; //  Flags du reader
 its_Rdr_Mode = idx; idx += 1; //  Mode du reader
 its_Rdr_LoopType = idx; idx += 1; //  Type of looping
 its_Rdr_InAction = idx; idx += 1; //  internal action
-its_Rdr_Caught = idx; idx += 1; // type "catch" : 1 quand la lecture a été attrapée par la boucle (elle y reste)
+its_Rdr_Caught = idx; idx += 1; // type "catch" : 1 quand la lecture a été attrapée par la boucle (elle y reste) ;
+                                // type "bounce" : 1 pendant le retour (la vitesse, ou le tempo, inversés)
 //  8
 its_Rdr_LineNb = idx; idx += 1; //  Source du reader : numéro du buffer   -1/ [0 ... N-1]
 its_Rdr_Lcbl = idx; idx += 1; // pointeur sur le bloc de controle du (des) buffer(s)
@@ -400,17 +401,18 @@ its_RdrAct_Dials = 14; // (2026-12-02 : the settings of the module as dials, or 
 its_RdrSolos = 0; // count of readers in solo mode
 its_RdrErrCr = 0; // last create error
 its_RdrErrXe = 0; // last exec error
-its_RdrLoopTypeCnt = 6;
+its_RdrLoopTypeCnt = 7;
 its_RdrLoopTypeOnce = 0;
 its_RdrLoopTypeRepeat = 1;
 its_RdrLoopTypeCatch = 2;
 its_RdrLoopTypeLoop = 3;
 its_RdrLoopTypeExit = 4;
 its_RdrLoopTypeStop = 5;
+its_RdrLoopTypeBounce = 6; // (2026-12-27, the user) back and forth in the loop
 // the loop that follows a writer (its_Rdr_LfSt, see its_Rdr_LoopFollow), or a free loop that crosses the end of the line
 // (its_Rd_Cross)
 its_RdrLf_On = 1; // the loop follows the writer : its end is the head of the writer (the same line, not in mode W-Mix)
-its_RdrLf_Frame = 2; // the positions of the reader are in a frame (types catch, loop, exit, stop ; modes Reader, Stretch) :
+its_RdrLf_Frame = 2; // the positions of the reader are in a frame (types catch, loop, exit, stop, bounce ; modes Reader, Stretch) :
                      // the frame of the writer, or a frame centered on a free loop that crosses the end of the line (its_Rd_FrLo)
 its_RdrLf_Move = 4; // the writer writes : the loop moves at 1 (a sample of the line per sample)
 its_RdrLf_Cross = 8; // the free loop crosses the end of the line (the option its_Rdr_LoopCross) : the line is circular
@@ -4615,7 +4617,7 @@ local (A1, B1)
     not a segment of it (its_Rd_HasSeg) (else the loop is free, see
     its_Rdr_LoopMove).
     The line is circular : the loop can straddle its end and its start. In the types that use the loop (catch, loop,
-    exit, stop) of the modes Reader and Stretch, the positions of the reader are kept in the frame of the writer,
+    exit, stop, bounce) of the modes Reader and Stretch, the positions of the reader are kept in the frame of the writer,
     [head - size, head) (its_Rd_LfShift), read in the line (modulo its size), and the loop types act on the direction
     of the reading relative to the loop (its_Rd_LfSpd) ; the modes Brage and Grains read in the line already, their
     segments or grains are drawn in the loop ; types "once" and "repeat" read the line itself, they stop or loop at its
@@ -4681,7 +4683,7 @@ local (md, ty, wn, w, wp, st, n, s, X, L, B1, cs, ln)
     the free loop of the reader "r" (it does not follow a writer), during an audio block (@block), after its move
     (its_Rdr_LoopMove) : with the option "cross the end of the line" (its_Rdr_LoopCross, see its_Rd_CrossOk), the line
     is circular, the loop crosses its end (no jump) and it may straddle the end and the start (its form : its_Rd_CrossForm,
-    its start below 0) ; as when the loop follows a writer, in the types that use the loop (catch, loop, exit, stop) of
+    its start below 0) ; as when the loop follows a writer, in the types that use the loop (catch, loop, exit, stop, bounce) of
     the modes Reader and Stretch, the positions of the reader are kept in a frame, centered on the loop (its_Rd_FrLo,
     its_Rd_LfShift), read in the line (modulo its size) ; the modes Brage and Grains read in the line already. Without
     the option (or a loop too long) : the positions back in the line, the loop too (its_Rd_Uncross)
@@ -4731,12 +4733,12 @@ local (v, p, lo, hi, cs, ln)
 );
 
 // the position from which the reader "r" starts (Ready -> Reading, see Rd_Set_Status), by the direction of its
-// progression : type "exit", the end of its loop where it enters it (the direction relative to the loop when the loop
+// progression : types "exit" and "bounce", the end of its loop where it enters it (the direction relative to the loop when the loop
 // follows a writer), else the end of its line
 function its_Rd_Home(r)
 local (d)
 (
-    (r[its_Rdr_LoopType] === its_RdrLoopTypeExit) ? (
+    ((r[its_Rdr_LoopType] === its_RdrLoopTypeExit) || (r[its_Rdr_LoopType] === its_RdrLoopTypeBounce)) ? (
         d = its_Rd_Dir(r) * r[its_Rdr_AdjInc] - its_Rd_LfSpd(r);
         r[its_Rdr_Start] + floor(((d >= 0) ? r[its_Rdr_LowPosSec] : r[its_Rdr_HighPosSec]) * srate);
     ) :
@@ -4964,6 +4966,7 @@ menu_Rdr_Loop_N[2] = "catch";
 menu_Rdr_Loop_N[3] = "loop";
 menu_Rdr_Loop_N[4] = "exit";
 menu_Rdr_Loop_N[5] = "stop";
+menu_Rdr_Loop_N[6] = "bounce";
 menu_Rdr_Loop = make_jmenu(
     ui_jmenu_typ_sel | ui_jmenu_opt_rndrect | ui_jmenu_opt_rclick | ui_jmenu_opt_notitle,
             "reader-loop", its_RdrLoopTypeCnt, menu_Rdr_Loop_N);
@@ -5134,24 +5137,25 @@ menu_Wrt_Grp = <? printf("%d", wr_grp); ?>; // writers per sub-menu : the header
 
 // Menu 5b for readers (cell 19) : the looping type (as menu 5), what the free loop does at the end of the line
 // (its_Rdr_LoopCross), then the writer that the loop follows (its_Rdr_LoopWr) : a separator, "Free loop", the writers
-// in sub-menus of 32 ; results 1-6 the types, 7 "Jump at the line end", 8 "Cross the line end", 9 "Free loop",
-// 10 ... the writers ; the header of group g is item 11 + g * (menu_Wrt_Grp + 1), the writer i is item 12 + i + g
-menu_Rdr_LoopF_N = make_array(<? printf("%d", wr_mnc + 11); ?>);
+// in sub-menus of 32 ; results 1-7 the types, 8 "Jump at the line end", 9 "Cross the line end", 10 "Free loop",
+// 11 ... the writers ; the header of group g is item 12 + g * (menu_Wrt_Grp + 1), the writer i is item 13 + i + g
+menu_Rdr_LoopF_N = make_array(<? printf("%d", wr_mnc + 12); ?>);
 menu_Rdr_LoopF_N[0] = "once";
 menu_Rdr_LoopF_N[1] = "repeat";
 menu_Rdr_LoopF_N[2] = "catch";
 menu_Rdr_LoopF_N[3] = "loop";
 menu_Rdr_LoopF_N[4] = "exit";
 menu_Rdr_LoopF_N[5] = "stop";
-menu_Rdr_LoopF_N[6] = "";
-menu_Rdr_LoopF_N[7] = "Jump at the line end";
-menu_Rdr_LoopF_N[8] = "Cross the line end";
-menu_Rdr_LoopF_N[9] = "";
-menu_Rdr_LoopF_N[10] = "Free loop";
-<? i=0; j=11; loop(WR_CNT, (i % wr_grp) == 0 ? (printf("menu_Rdr_LoopF_N[%d] = \">Follow writers %d-%d\";", j, i+1, min(i+wr_grp, WR_CNT)); j += 1;); printf("menu_Rdr_LoopF_N[%d] = \"%sWriter %d\";", j, (((i % wr_grp) == wr_grp-1) || (i == WR_CNT-1)) ? "<" : "", i+1); i += 1; j += 1;); ?>
+menu_Rdr_LoopF_N[6] = "bounce";
+menu_Rdr_LoopF_N[7] = "";
+menu_Rdr_LoopF_N[8] = "Jump at the line end";
+menu_Rdr_LoopF_N[9] = "Cross the line end";
+menu_Rdr_LoopF_N[10] = "";
+menu_Rdr_LoopF_N[11] = "Free loop";
+<? i=0; j=12; loop(WR_CNT, (i % wr_grp) == 0 ? (printf("menu_Rdr_LoopF_N[%d] = \">Follow writers %d-%d\";", j, i+1, min(i+wr_grp, WR_CNT)); j += 1;); printf("menu_Rdr_LoopF_N[%d] = \"%sWriter %d\";", j, (((i % wr_grp) == wr_grp-1) || (i == WR_CNT-1)) ? "<" : "", i+1); i += 1; j += 1;); ?>
 menu_Rdr_LoopF = make_jmenu(
     ui_jmenu_typ_opt | ui_jmenu_opt_rndrect | ui_jmenu_opt_rclick | ui_jmenu_opt_notitle,
-            "reader-loopf", <? printf("%d", wr_mnc + 11); ?>, menu_Rdr_LoopF_N);
+            "reader-loopf", <? printf("%d", wr_mnc + 12); ?>, menu_Rdr_LoopF_N);
 
 // Menu of the segment of a reader and of the zoom of its waveform (cell 4 of the pad, right clic in the waveform : see
 // its_Rd_SegMenu) : 1 the part read (gray, its text set by its_Rd_SegMenu), 2 restrict to the loop, 3 the whole line,
@@ -7009,11 +7013,11 @@ local (reader, md, rdst, err, lcbl, wcbl, ns)
             ) :
             (nstat === its_RdrStat_Reading) ? (
                 (reader[its_Rdr_Status] === its_RdrStat_Ready) ? (
-                    // Restart reading from the appropriate end (of the line, or of the loop in type "exit")
+                    // Restart reading from the appropriate end (of the line, or of the loop in types "exit", "bounce")
                     reader[its_Rdr_Abspos] = its_Rd_Home(reader);
                     reader[its_Rdr_PosDisp] = 0; // (the input Offset : applied again from there)
                     reader[its_Rdr_StJ] = -1; // (mode Stretch : from there, with a fade in ; from Paused : it goes on)
-                    reader[its_Rdr_Caught] = 0; // (type "catch" : free again)
+                    reader[its_Rdr_Caught] = 0; // (type "catch" : free again ; "bounce" : in the direction of the speed)
                     its_Rd_OnceRestart(reader); // (Brage, Grains : a loop "once" at an end of the line)
                 );
                 ns = its_RdrStat_Reading;
@@ -7089,7 +7093,8 @@ local (ty, sp, mdr)
     (mdr === its_RdrMode_Read) ? (
         ty = reader[its_Rdr_LoopType];
         sp = reader[its_Rdr_Speed];
-        (ty === its_RdrLoopTypeLoop) ? (
+        reader[its_Rdr_Caught] = 0; // (type "bounce" : in the direction of the speed)
+        ((ty === its_RdrLoopTypeLoop) || (ty === its_RdrLoopTypeBounce)) ? (
             reader[its_Rdr_Abspos] = (sp >= 0) ? reader[its_Rdr_RegSIn] : reader[its_Rdr_RegEIn];
         ) : (
             reader[its_Rdr_Abspos] = (sp >= 0) ? reader[its_Rdr_Start] : reader[its_Rdr_Last];
@@ -8890,9 +8895,9 @@ local (ix, p, pdx, pp, pb, ii, ix, iy, u, w,mi, ma)
 */
 function File_Handle(fname, lnb, lcbl)
 local (FFrRate, FlCC, Fhandle, Fformat, FFSize, cbfsiz, bread, ptbuf, bcnt, addbuffs, rdcnt,
-        rc, i, pb, ends, its_FilErr, bflen)
+        rc, miss, i, pb, ends, its_FilErr, bflen)
 (
-    FFrRate = FlCC = its_FilErr = 0;
+    FFrRate = FlCC = its_FilErr = miss = 0;
     Fhandle = file_open(fname);
     Fformat = 1;
     (Fhandle < 0) ? (
@@ -8951,8 +8956,13 @@ local (FFrRate, FlCC, Fhandle, Fformat, FFSize, cbfsiz, bread, ptbuf, bcnt, addb
         while (bread < FFSize) (
             rdcnt = min(bcnt, FFSize - bread);
             rc = file_mem(Fhandle, savwrk, rdcnt);
-            (rc != rdcnt) ? (
-                its_FilErr = 0416;
+            // (2026-12-27) a file shorter than the size of its header : what was read is kept (as Ln_Load_File)
+            (rc < rdcnt) ? (rdcnt = FlCC * floor(max(0, rc) / FlCC));
+            (rdcnt === 0) ? (
+                (bread === 0) ? (its_FilErr = 0416) : (
+                    miss = floor(FFSize / FlCC) + BF_LIM - ptbuf; // the frames missing, silent
+                    i = 0; loop(FlCC, memset(addbuffs[i] + ptbuf, 0, miss); i += 1;);
+                );
                 bread = FFSize;
             ) : (
                 // Update buffers
@@ -8998,6 +9008,10 @@ local (FFrRate, FlCC, Fhandle, Fformat, FFSize, cbfsiz, bread, ptbuf, bcnt, addb
             (its_FilErr === 0416) ? "read error" : "error");
     );
     mSL_log(SysLogBox, #s);
+    ((its_FilErr === 0) && (miss > 0)) ? (
+        sprintf(#s, "Line %d : the file ends %.3f s before the size of its header (silence added)", lnb + 1, miss / FFrRate);
+        mSL_log(SysLogBox, #s);
+    );
 
     file_close(Fhandle);
     Fhandle = -1;
@@ -9030,13 +9044,13 @@ local (p)
 );
 
 // the position "x" of the reader "r" (mode reader) after a jump of its input Offset : in its loop when it is in it (types
-// loop and exit, catch caught : [RegSOut, RegEIn), as the loop repeats), else in its line (following a writer, "lf" :
+// loop, exit and bounce, catch caught : [RegSOut, RegEIn), as the loop repeats), else in its line (following a writer, "lf" :
 // in the frame of the writer, as it is)
 function its_Rd_PosIn(r, x, lf)
 local (ty, a, n)
 (
     ty = r[its_Rdr_LoopType]; a = r[its_Rdr_RegSOut]; n = r[its_Rdr_RegEIn] - a;
-    (((ty === its_RdrLoopTypeLoop) || (ty === its_RdrLoopTypeExit) || ((ty === its_RdrLoopTypeCatch) && r[its_Rdr_Caught]))
+    (((ty === its_RdrLoopTypeLoop) || (ty === its_RdrLoopTypeExit) || (ty === its_RdrLoopTypeBounce) || ((ty === its_RdrLoopTypeCatch) && r[its_Rdr_Caught]))
         && (n > 0)) ? (x - n * floor((x - a) / n)) :
     lf ? x : its_Rd_Wrap(r, x);
 );
@@ -9158,6 +9172,8 @@ local (N, L, Hs, r, rho, a, lag, cur, nom, nn, ty, st, ln, en, ra, rb, ext, stop
         reader[its_Rdr_NxtPosSec] = -1;
         reader[its_Rdr_Caught] = 0; // (type "catch" : free again, caught if it is in the loop)
     ) : (
+        // (type "bounce", on its way back : the progression reversed)
+        ((ty === its_RdrLoopTypeBounce) && reader[its_Rdr_Caught]) ? (t = -t);
         // (the input Offset : the change of its displacement, backward ; then in the loop or the line, as the progression)
         nn = nom + t * Hs * a + reader[its_Rdr_PosDisp] - dsp;
         reader[its_Rdr_PosDisp] = dsp;
@@ -9166,9 +9182,16 @@ local (N, L, Hs, r, rho, a, lag, cur, nom, nn, ty, st, ln, en, ra, rb, ext, stop
         // type "catch" : caught when its nominal start is in the loop (or crosses its end, below), then it stays in it,
         // as with the type "loop" (a moving loop could pass over it between two blocks) ; the loop moved by hand : no new
         // catch while it moves (its_Rd_HandMove)
+        (ty === its_RdrLoopTypeBounce) ? 0 : // (its direction)
         (ty !== its_RdrLoopTypeCatch) ? (reader[its_Rdr_Caught] = 0) :
         ((reader !== its_RdNoCatch) && (nom >= ra) && (nom < rb)) ? (reader[its_Rdr_Caught] = 1);
         (ty === its_RdrLoopTypeStop) ? (stop = 1) :
+        (ty === its_RdrLoopTypeBounce) ? (
+            // back and forth : a block that would leave the loop stays at its end, the progression turns back
+            (tr >= 0) ? ((nn + e2 >= rb) ? (reader[its_Rdr_Caught] = !reader[its_Rdr_Caught])) :
+                ((nn + e1 <= ra) ? (reader[its_Rdr_Caught] = !reader[its_Rdr_Caught]));
+            nn = max(ra - e1, min(rb - e2, nn));
+        ) :
         ((ty === its_RdrLoopTypeLoop) || ((ty === its_RdrLoopTypeCatch) && reader[its_Rdr_Caught])) ? (
             // in the region at once
             nn = ra + (nn - ra) - (rb - ra) * floor((nn - ra) / (rb - ra));
@@ -9465,7 +9488,7 @@ local (wk, g, n, j, fi, pl, t, u, x, e, b, d, ow, stop)
 
 function exec_reader(reader, nbr)
 local (lcbl, wcbl, k, act, ty, w, s, d, f, it, lcn, vol, val, val_aux, mdr, loc, loc_aux, SP, A, A_aux, playing, l_valid, lax_valid, wps, oc,
-        mp, c, inc, dm, off, ds, lc, lf, v, x, dd, pc, dz, mq)
+        mp, c, inc, dm, off, ds, lc, lf, v, x, dd, pc, dz, mq, bv)
 (
     its_RdrErrXe = (reader[its_Rdr_Check] !== BLOCK_CHECK);
     (its_RdrErrXe) ? (
@@ -9598,6 +9621,7 @@ local (lcbl, wcbl, k, act, ty, w, s, d, f, it, lcn, vol, val, val_aux, mdr, loc,
             // (2026-12-08) Per channel : each channel its displacement (its_Rd_DsCh)
             mq = reader + its_Rdr_Mod1 + 4 * its_ModDist; pc = its_Rd_PerCh(mq);
             ty = reader[its_Rdr_LoopType];
+            ((ty === its_RdrLoopTypeBounce) && reader[its_Rdr_Caught]) ? (inc = -inc); // (type "bounce", on its way back)
             // the loop follows a writer (its_Rdr_LoopFollow) : the positions are in the frame of the writer, read in the line
             lf = reader[its_Rdr_LfSt] & its_RdrLf_Frame;
             // the input Offset : the head moves back by its modulation (its_Rdr_PosDisp, the displacement applied) ; by cross
@@ -9741,7 +9765,7 @@ local (lcbl, wcbl, k, act, ty, w, s, d, f, it, lcn, vol, val, val_aux, mdr, loc,
                 v = (lf ? inc - its_Rd_LfSpd(reader) : inc) + dd; // (dd : the input Offset, Doppler)
                 f = reader[its_Rdr_BFadeCntNxt];
 
-                (ty !== its_RdrLoopTypeCatch) ? (reader[its_Rdr_Caught] = 0);
+                ((ty !== its_RdrLoopTypeCatch) && (ty !== its_RdrLoopTypeBounce)) ? (reader[its_Rdr_Caught] = 0);
                 (ty === its_RdrLoopTypeCatch) ? (
                     // Normal read, is catched by a loop : when it reaches its end, or when it is in it (its_Rdr_Caught) ;
                     // then it stays in the loop, as with the type "loop" (a moving loop jumps at each audio block : its end
@@ -9794,6 +9818,31 @@ local (lcbl, wcbl, k, act, ty, w, s, d, f, it, lcn, vol, val, val_aux, mdr, loc,
                     );
                 ) :
 
+                (ty === its_RdrLoopTypeBounce) ? (
+                    // back and forth in the loop [w, x] : at an end, the reading turns back from where it is (no jump, no
+                    // cross fade) ; the loop has gone away (it moved faster than the reading, it jumped at the end of the
+                    // line : further than dz, what it moves in two audio blocks) : a cross fade to its far end, then the
+                    // reading crosses it ; bv : the direction once turned back
+                    w = reader[its_Rdr_RegSIn]; x = reader[its_Rdr_RegEOut];
+                    dz = max(2 * samplesblock, x - reader[its_Rdr_RegEIn]);
+                    bv = v - 2 * inc;
+                    (k < w - dz) ? (
+                        ((v >= 0) && (bv < 0)) ? (reader[its_Rdr_Caught] = !reader[its_Rdr_Caught]);
+                        reader[its_Rdr_Abspos] = x; // will X-fade with this
+                        f = reader[its_Rdr_XFadeCntNxt];
+                        s = 1;
+                    ) :
+                    (k > x + dz) ? (
+                        ((v < 0) && (bv >= 0)) ? (reader[its_Rdr_Caught] = !reader[its_Rdr_Caught]);
+                        reader[its_Rdr_Abspos] = w; // will X-fade with this
+                        f = reader[its_Rdr_XFadeCntNxt];
+                        s = 1;
+                    ) :
+                    (((k >= x) && (v >= 0) && (bv < 0)) || ((k < w) && (v < 0) && (bv >= 0))) ? (
+                        reader[its_Rdr_Caught] = !reader[its_Rdr_Caught];
+                    );
+                ) :
+
                 (ty === its_RdrLoopTypeExit) ? (
                     // immediately catched by the loop
                     ((k >= reader[its_Rdr_RegEIn]) && (v >= 0)) ? (
@@ -9816,7 +9865,7 @@ local (lcbl, wcbl, k, act, ty, w, s, d, f, it, lcn, vol, val, val_aux, mdr, loc,
                     s = 1;
                 );
 
-                ((s === 0) && (lf === 0)) ? (
+                ((s === 0) && (lf === 0) && (ty !== its_RdrLoopTypeBounce)) ? ( // (bounce : it turns back at the end)
                     // we may be at some end and need to loop (following a writer : the line has no end, it is read modulo its size)
                     (ty !== its_RdrLoopTypeOnce) ? (
                         // loop at the end
@@ -12079,7 +12128,7 @@ local(res, kw, npar, pp, r, sr, n, cnt, i, j, v, chk, idt,
                    WMix : fade s  plateau s  wait s  direction d (a number in [-1, 1])  desync %
                    mod Gain|Overdub|Fade|Plateau|Wait|Dir|Desync S [options] (the inputs of the pad)
         Reader id  line L | writer W  delay s  speed x  status Ready|Paused|Reading  out D  vol dB  first n  used n
-                   loop once|repeat|catch|loop|exit|stop  loopspeed s/s  desync s  outchan n
+                   loop once|repeat|catch|loop|exit|stop|bounce  loopspeed s/s  desync s  outchan n
                    cross On|Off (the free loop at the end of the line : it crosses it, or it jumps to the other end)
                    follow W|none (the loop follows the writer W : a forward writer of the line, not in W-Mix)
                    mode Read|Delay|Stretch|Brage|Grains ("Reader" : Read)
@@ -12335,8 +12384,8 @@ its_TbWSt[2] = its_TbRSt[2] = its_TK_Ready; its_TbWSt[3] = its_TbRSt[3] = its_TK
 its_TbWSt[4] = its_TK("Writing"); its_TbRSt[4] = its_TK("Reading");
 its_TbWMd = make_array(its_WrtModeCnt); its_TbWMd[its_WrtMode_XFade] = mSL_symbol("XFade"); its_TbWMd[its_WrtMode_Sum] = mSL_symbol("Sum");
 its_TbWMd[its_WrtMode_WMix] = mSL_symbol("WMix");
-its_TbRLp = make_array(6);
-i__ii = 0; loop(6, its_TbRLp[i__ii] = mSL_symbol(menu_Rdr_Loop_N[i__ii]); i__ii += 1;);
+its_TbRLp = make_array(its_RdrLoopTypeCnt);
+i__ii = 0; loop(its_RdrLoopTypeCnt, its_TbRLp[i__ii] = mSL_symbol(menu_Rdr_Loop_N[i__ii]); i__ii += 1;);
 
 // the keys of the effects (one table for all the types : its_Tb_FxOk tells which keys a type takes) ; "source" and "gain"
 // are src1 and gain1 ; the keys its_TbFMod ... : "mod" for each modulation input (its_TbFMI)
@@ -13028,13 +13077,13 @@ local (lcbl, i, j, r, w, d, a, b, n, al, ac)
     Read the sound file "fname" into the line "lnb" : the line is created, or replaced if its size or its channels differ
     (its writers and readers follow, Ln_Rebind) ; it keeps the name of the file (its_LnFile) ; runs in @gfx
     Result : 0, or an error (logged) : 2771 the file can't be opened, 2772 not a sound file for a line (channels not in
-    [1, 128], frequency not in [2400, 384000], too short, more than 67108864 samples), 2773 read error (the line is then
+    [1, 128], frequency not in [2400, 384000], too short, more than 67108864 samples), 2773 nothing can be read (the line is then
     not the file : its name is cleared), 2610 not enough memory (logged by Ln_Make) ; except for 2773, the line is unchanged
 */
 function Ln_Load_File(lnb, fname)
-local (fh, cc, fr, fsz, nfr, lcbl, err, wasold, bread, ptbuf, bcnt, rdcnt, i, c, pb, addbuffs)
+local (fh, cc, fr, fsz, nfr, lcbl, err, wasold, bread, ptbuf, bcnt, rdcnt, rc, miss, i, c, pb, addbuffs)
 (
-    err = cc = fr = nfr = 0;
+    err = cc = fr = nfr = miss = 0;
     ((fh = file_open(fname)) < 0) ? (
         err = 2771;
     ) : (
@@ -13061,8 +13110,14 @@ local (fh, cc, fr, fsz, nfr, lcbl, err, wasold, bread, ptbuf, bcnt, rdcnt, i, c,
         fsz = nfr * cc;
         while (bread < fsz) (
             rdcnt = min(bcnt, fsz - bread);
-            (file_mem(fh, savwrk, rdcnt) != rdcnt) ? (
-                err = 2773;
+            rc = file_mem(fh, savwrk, rdcnt);
+            // (2026-12-27) the file ends before the size of its header (some FLAC files) : what was read is kept
+            (rc < rdcnt) ? (rdcnt = cc * floor(max(0, rc) / cc));
+            (rdcnt === 0) ? (
+                (bread === 0) ? (err = 2773) : (
+                    miss = nfr + BF_LIM - ptbuf; // the frames missing, silent
+                    c = 0; loop(cc, memset(addbuffs[c] + ptbuf, 0, miss); c += 1;);
+                );
                 bread = fsz;
             ) : (
                 i = 0; while (i < rdcnt) (
@@ -13086,6 +13141,11 @@ local (fh, cc, fr, fsz, nfr, lcbl, err, wasold, bread, ptbuf, bcnt, rdcnt, i, c,
         strcpy(its_LnFile[lnb], fname);
         wasold ? Ln_Rebind(lnb, 1); // (the frequency of the file, a new block)
         lnupdt = 1;
+        (miss > 0) ? (
+            sprintf(#its_LnFMsg, "Line %d : the file ends %.3f s before the size of its header (silence added) : \"%s\"",
+                lnb + 1, miss / fr, fname);
+            mSL_log(SysLogBox, #its_LnFMsg);
+        );
     ) :
     (err !== 2610) ? (
         (err === 2773) ? strcpy(its_LnFile[lnb], ""); // (the line is not the file)
@@ -14520,7 +14580,7 @@ function its_Tb_Key(ty, w) local(keys, nk, ki, i, nm, j)
             (ki === 6) ? ( its_Tb_v1 = its_Tb_Num(nm, -120, 40); ) :
             (ki === 7) ? ( its_Tb_v1 = its_Tb_Int(nm, 0, 127); ) :
             (ki === 8) ? ( its_Tb_v1 = its_Tb_Int(nm, 1, 128); ) :
-            (ki === 9) ? ( its_Tb_v1 = its_Tb_Enum(nm, its_TbRLp, 6); ) :
+            (ki === 9) ? ( its_Tb_v1 = its_Tb_Enum(nm, its_TbRLp, its_RdrLoopTypeCnt); ) :
             ((ki === 10) || (ki === 11)) ? ( its_Tb_v1 = its_Tb_Num(nm, -1, 1); ) : // loopspeed, desync
             (ki === 12) ? ( its_Tb_v1 = its_Tb_Int(nm, 0, 128); ) :
             (ki === 13) ? ( its_Tb_v1 = its_Tb_Enum(nm, its_TbFSt, 2); ) : // Off, On
@@ -14654,7 +14714,7 @@ function its_Tb_ValText(str, ty, ki, v1, v2, v3, v4, v5)
         (ki === 4) ? strcpy(str, menu_Rdr_Status_N[(v1 > 4) ? 4 : max(0, v1)]) : // (stopping, starting : Reading)
         (ki === 5) ? ((v1 === 0) ? strcpy(str, "Own") : its_Tb_SrcText(str, v1, v2)) :
         ((ki === 7) || (ki === 8) || (ki === 12)) ? sprintf(str, "%d", v1) :
-        (ki === 9) ? strcpy(str, menu_Rdr_Loop_N[max(0, min(5, v1))]) :
+        (ki === 9) ? strcpy(str, menu_Rdr_Loop_N[max(0, min(its_RdrLoopTypeCnt - 1, v1))]) :
         ((ki === 13) || (ki === 38) || (ki === 39)) ? strcpy(str, v1 ? "On" : "Off") :
         (ki === 14) ? strcpy(str, its_TbRMdN[max(0, min(its_RdrModeCnt - 1, 0|v1))]) :
         (ki === 26) ? (((v1 >= 0) && (v1 < its_CrvMx)) ? its_Crv_TbName(str, v1) : strcpy(str, "none")) :
@@ -22442,12 +22502,12 @@ local (x, h1, h2, h3, h4, h5, uix_jneed, uix_jmini, rdr, rcbl, rok, lnb, lcbl, d
                                 k = rcbl[its_Rdr_LoopType];
                                 ui_menu_tick(menu_Rdr_LoopF, -1, 0);
                                 ui_menu_tick(menu_Rdr_LoopF, k+1, 1);
-                                ui_menu_tick(menu_Rdr_LoopF, (rcbl[its_Rdr_LoopCross] !== 0) ? 8 : 7, 1);
+                                ui_menu_tick(menu_Rdr_LoopF, (rcbl[its_Rdr_LoopCross] !== 0) ? 9 : 8, 1);
                                 w = rcbl[its_Rdr_LoopWr];
-                                ui_menu_tick(menu_Rdr_LoopF, 9 + w, 1);
+                                ui_menu_tick(menu_Rdr_LoopF, 10 + w, 1);
                                 (w > 0) ? (
                                     // also tick the header of the sub-menu that holds the writer (reset below by the tick -1)
-                                    rgh = menu_Rdr_LoopF[ui_jmenu_items + 11 + (0|((w - 1) / menu_Wrt_Grp)) * (menu_Wrt_Grp + 1)];
+                                    rgh = menu_Rdr_LoopF[ui_jmenu_items + 12 + (0|((w - 1) / menu_Wrt_Grp)) * (menu_Wrt_Grp + 1)];
                                     str_setchar(rgh, 1, '!');
                                 );
                                 // a writer that can't be chosen is gray, with the reason (its line, W-Mix, its direction ;
@@ -22467,15 +22527,15 @@ local (x, h1, h2, h3, h4, h5, uix_jneed, uix_jmini, rdr, rcbl, rok, lnb, lcbl, d
                                     (wy === 5) ? sprintf(#its_LfTx, "Writer %d (%s)", i+1,
                                         menu_Wrt_Dir_N[max(0, min(its_WrtDirCnt - 1, 0|x[its_Wrt_Dir]))]) :
                                     sprintf(#its_LfTx, "Writer %d", i+1);
-                                    its_Menu_Item(menu_Rdr_LoopF, 12 + i + (0|(i / menu_Wrt_Grp)), i+1 === w, wy !== 0, #its_LfTx);
+                                    its_Menu_Item(menu_Rdr_LoopF, 13 + i + (0|(i / menu_Wrt_Grp)), i+1 === w, wy !== 0, #its_LfTx);
                                     i += 1;
                                 );
                                 xx = control_jmenu(menu_Rdr_LoopF);
-                                (xx >= 9) ? (
-                                    rcbl[its_Rdr_LoopWr] = xx - 9; // 0 : free
+                                (xx >= 10) ? (
+                                    rcbl[its_Rdr_LoopWr] = xx - 10; // 0 : free
                                 ) :
-                                (xx >= 7) ? (
-                                    rcbl[its_Rdr_LoopCross] = xx - 7; // 0 : the loop jumps, 1 : it crosses
+                                (xx >= 8) ? (
+                                    rcbl[its_Rdr_LoopCross] = xx - 8; // 0 : the loop jumps, 1 : it crosses
                                 ) :
                                 (xx != 0) ? (
                                     rcbl[its_Rdr_LoopType] = xx - 1;

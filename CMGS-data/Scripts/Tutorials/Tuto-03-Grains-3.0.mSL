@@ -1,0 +1,262 @@
+// Grains 3.0. Un seul son, stéréo, relu en allers-retours, séparé en quatre bandes de fréquences ; chaque bande est enregistrée sans fin
+// dans une ligne courte, d'où sont tirés des grains, au hasard, sur tous les canaux de la piste, à travers une réverbération.
+// (Tuto-03-Grains.mSL et Tuto-03-Grains-2.0.mSL sont plus simples : commencez par eux. Les trois modules peuvent servir ensemble.)
+//
+// Déposez ce fichier dans la fenêtre d'Interstys : il crée le module utilisateur "Grains 3" et l'ouvre dans l'onglet courant. Déposez
+// ensuite un fichier son stéréo sur la case "Son". Le son s'installe peu à peu : les lignes, vides au début, se remplissent en 11 à 15 s.
+//
+// Le chemin du son :
+//
+//                          +-> bande 1 : 10 Hz à F0/2.5  -> writer w1 -> ligne l1 (11 s) -> grains g1 --+
+//     fichier -> lecteur --+-> bande 2 : F0/2.5 à F0     -> writer w2 -> ligne l2 (13 s) -> grains g2 --+-> Bus 46 -> réverb -> sortie
+//     (allers-retours)     +-> bande 3 : F0 à F0 x 2.5   -> writer w3 -> ligne l3 (14 s) -> grains g3 --+
+//                          +-> bande 4 : F0 x 2.5 et plus -> writer w4 -> ligne l4 (15 s) -> grains g4 --+
+//
+// Le module :
+//   - le bouton On/Off, avant son titre : tout le module ;
+//   - la case "Son" : le fichier ; un clic droit le retire ;
+//   - "Écriture", "Gelé" : gelé, plus rien ne s'écrit dans les quatre lignes, les grains sont tirés de ce qu'elles contiennent ;
+//   - les potentiomètres, en haut les moyennes, en bas leurs balances. Une balance va de -1 à 1 ; à 0, les quatre bandes sont égales :
+//       "Taille" : la durée moyenne des grains ; balance -1, les grains graves plus longs ; 1, les aigus plus longs ;
+//       "Densité" : le nombre de grains par seconde, les quatre bandes ensemble ; -1, les graves plus nombreux ; 1, les aigus ;
+//       "Vitesse" : la vitesse de lecture des grains, donc leur hauteur ; -1, les graves plus rapides ; 1, les aigus ;
+//       "Volume" : le volume général ; -1, les graves plus forts (l'aigu baisse de 24 dB) ; 1, les aigus ;
+//   - "F0" : la fréquence qui sépare les deux bandes du milieu ; les deux autres coupures sont F0/2.5 et F0 x 2.5 ;
+//   - "Attack" : la part de la montée dans les fondus de chaque grain, la même pour les quatre bandes : 0, une attaque franche et une
+//     longue chute ; 50, montée et chute égales ; 100, une longue montée et une fin franche (de 1 à 99 % : jamais tout à fait 0) ;
+//   - "Link" : le lien entre la vitesse de lecture du fichier et "Vitesse" : 0, le fichier est toujours lu à la vitesse 1 ; 1, il est lu à
+//     la vitesse des grains (les deux transpositions s'ajoutent : à la vitesse 2, deux octaves plus haut) ; 0.5, la moitié du chemin ;
+//   - "Q" : la résonance aux trois coupures : 0.707, neutre ; 10, 20 dB de plus à ces fréquences (attention au niveau) ;
+//   - à droite des potentiomètres, "Réverb durée" et, dessous, "Mix" : comme dans Grains 2.0.
+//
+// Fixés dans l'algorithme : la boucle lue dans le fichier dure 10 s, et avance de 0.2 s par seconde ; le canal droit y est lu 1 s avant
+// le gauche (desync) ; chaque tour d'écriture efface le précédent.
+//
+// Les limites : la vitesse des grains reste entre 0.1 et 3, balance comprise. Une bande a au plus 64 grains à la fois : au-delà, les
+// nouveaux sont ignorés (de très longs grains, très nombreux). Un grain ne lit jamais plus des trois quarts de sa ligne : il est raccourci.
+// À une vitesse de plus de 1, un grain peut rattraper l'endroit où l'on écrit : un petit accident s'entend parfois ("Gelé" l'évite).
+// Un fichier de plus de 40 % de la mémoire n'est lu qu'en partie : son début.
+//
+// Pour tout retirer : settings(data( UserModule "Grains 3" remove End  Free Instance grains3 ));
+
+// ---- 1. le son
+
+// Les premiers paramètres sont les réglages de l'écran, gardés avec le projet : l'algorithme ne s'en sert pas lui-même, c'est la fonction
+// "calculer", plus bas, qui en tire les réglages des lecteurs. Les suivants, à partir de coupe1, sont ceux que l'algorithme emploie.
+// (Si votre patch se sert déjà du bus 46, changez ce numéro partout ici.)
+function creer() (
+    settings(data(
+        Interstys
+        Algorithm GrainsV3
+            output sortie
+            param taille 200 10 2000    param btaille 0 -1 1
+            param dens 40 0.4 150       param bdens 0 -1 1
+            param vit 1 0.1 3           param bvit 0 -1 1
+            param niveau -6 -60 12         param bniveau 0 -1 1
+            param f0 800 250 4000
+            param attaque 50 0 100
+            param qual 0.707 0.5 10
+            param lien 0.5 0 1
+            param gel 0 0 1
+            param coupe1 320 20 20000
+            param coupe3 2000 20 20000
+            param canaux 2 1 128
+            param duree 3 0.1 60
+            param mixrev 25 0 100
+            Line son  length 1  chan 2
+            Line l1   length 11  chan 2
+            Line l2   length 13  chan 2
+            Line l3   length 14  chan 2
+            Line l4   length 15  chan 2
+            Reader lecteur  line son  mode Read  used 2  loop bounce  loopspeed 0.2  desync 1  out Own  status Paused
+            Effect graves type Filter  chan 2  source Reader lecteur  mode LP  freq f0      q qual  stages 2
+            Effect aigus  type Filter  chan 2  source Reader lecteur  mode HP  freq f0      q qual  stages 2
+            Effect grave1 type Filter  chan 2  source Effect graves   mode LP  freq coupe1  q qual  stages 2
+            Effect b1     type Filter  chan 2  source Effect grave1    mode HP  freq 10      q 0.707  stages 1
+            Effect b2     type Filter  chan 2  source Effect graves   mode HP  freq coupe1  q qual  stages 2
+            Effect b3     type Filter  chan 2  source Effect aigus    mode LP  freq coupe3  q qual  stages 2
+            Effect b4     type Filter  chan 2  source Effect aigus    mode HP  freq coupe3  q qual  stages 2
+            Writer w1  line l1  source Effect b1  mode XFade  overdub 0  status Paused
+            Writer w2  line l2  source Effect b2  mode XFade  overdub 0  status Paused
+            Writer w3  line l3  source Effect b3  mode XFade  overdub 0  status Paused
+            Writer w4  line l4  source Effect b4  mode XFade  overdub 0  status Paused
+            Reader g1  line l1  mode Grains  used 2  loop loop  follow w1  outchan canaux  out Bus 46:0  status Paused
+                   sizernd 1.5  speedrnd 1.1  plateau 20  fadein 50
+            Reader g2  line l2  mode Grains  used 2  loop loop  follow w2  outchan canaux  out Bus 46:0  status Paused
+                   sizernd 1.5  speedrnd 1.1  plateau 20  fadein 50
+            Reader g3  line l3  mode Grains  used 2  loop loop  follow w3  outchan canaux  out Bus 46:0  status Paused
+                   sizernd 1.5  speedrnd 1.1  plateau 20  fadein 50
+            Reader g4  line l4  mode Grains  used 2  loop loop  follow w4  outchan canaux  out Bus 46:0  status Paused
+                   sizernd 1.5  speedrnd 1.1  plateau 20  fadein 50
+            Effect reverb type Reverb  chan canaux  source Bus 46:0  decay duree  mix mixrev  out sortie
+        End
+        Instance grains3 GrainsV3  sortie Out:0
+    ));
+);
+
+// ---- 2. l'écran
+
+settings(data(
+UserModule "Grains 3"  show  power Off own
+    text   aide     "Déposez un fichier son stéréo sur la case Son."
+    pad    son      "Son"
+    pad    gel      "Écriture|Gelé"  beside
+    dial   taille   groups 1  label "Taille"   min 10   max 2000  default 200   scale log  fmt "%.0f ms"
+    dial   attaque  label "Attack (%)"         min 0    max 100   default 50    fmt "%.0f"
+    dial   dens     label "Densité"            min 0.4  max 150   default 40    scale log  fmt "%.1f /s"
+    dial   vit      label "Vitesse"            min 0.1  max 3     default 1     scale log  fmt "%.2f"
+    dial   f0       label "F0"                 min 250  max 4000  default 800   scale log  fmt "%.0f Hz"
+    dial   niveau   label "Volume"             min -60  max 12    default -6    fmt "%.1f dB"
+    dial   duree    label "Réverb durée"       min 0.1  max 60    default 3     scale log  fmt "%.1f s"
+    dial   btaille  groups 1  label "Bal. taille"  min -1  max 1  default 0     fmt "%.2f"
+    dial   lien     label "Link"               min 0    max 1     default 0.5   fmt "%.2f"
+    dial   bdens    label "Bal. densité"       min -1   max 1     default 0     fmt "%.2f"
+    dial   bvit     label "Bal. vitesse"       min -1   max 1     default 0     fmt "%.2f"
+    dial   qual     label "Q"                  min 0.5  max 10    default 0.707  scale log  fmt "%.2f"
+    dial   bniveau  label "Bal. volume"        min -1   max 1     default 0     fmt "%.2f"
+    dial   mixrev   label "Mix (%)"            min 0    max 100   default 25    fmt "%.0f"
+End
+));
+wait(0.5);    // Interstys installe le module
+
+// ---- 3. les liens entre les deux
+
+var M = "Grains 3";
+var reglages = array(`taille, `btaille, `dens, `bdens, `vit, `bvit, `niveau, `bniveau, `f0, `qual, `attaque, `lien, `duree, `mixrev);
+var ecriv = array(`w1, `w2, `w3, `w4);
+var grains = array(`g1, `g2, `g3, `g4);
+var longs = array(11, 13, 14, 15);          // les longueurs des quatre lignes (s), comme dans l'algorithme
+
+function aide(s) ( umod(`set, M, `aide, s); );
+function regl(nom) ( call(`param, `grains3, nom); );       // la valeur d'un réglage
+function borne(x, a, b) ( max(a, min(b, x)); );
+
+// le nom du fichier p, sans son dossier ("|" sépare les cases d'un pad : un tiret à sa place)
+function nom(p) local(i, c, s) (
+    s = stralloc(); strcpy(s, ""); i = 0;
+    while (i < strlen(p)) (
+        c = strgetch(p, i, 'cu');
+        (c == 124) ? (c = 45);
+        (c == 47) ? strcpy(s, "") : strsetch(s, strlen(s), c, 'cu');      // (47 : le code de "/")
+        i += 1;
+    );
+    s;
+);
+
+function plein() ( strlen(call(`file, `grains3, `son)) > 0; );
+function gele() ( regl(`gel) == 1; );
+
+// Les réglages des quatre lecteurs de grains. La place d'une bande : x, de -1 (la plus grave) à 1 (la plus aiguë), par pas de 2/3.
+// Une balance b multiplie la valeur moyenne par k^(b x) : k = 4 pour la taille et la densité, 2 (une octave) pour la vitesse. Les parts
+// de la densité sont divisées par leur somme : le nombre total de grains ne change pas. Le volume, lui, ne fait que baisser.
+function calculer() local(i, x, som, t, d, v, g, n) (
+    som = 0; i = 0;
+    while (i < 4) ( som += 4 ^ (regl(`bdens) * (2 * i / 3 - 1)); i += 1; );
+    i = 0;
+    while (i < 4) (
+        x = 2 * i / 3 - 1;
+        v = borne(regl(`vit) * 2 ^ (regl(`bvit) * x), 0.1, 3);
+        t = regl(`taille) * 4 ^ (regl(`btaille) * x);
+        t = borne(t, 10, 750 * longs[i] / (1.65 * max(1, v)));          // (1.65 : les écarts au hasard, 1.5 x 1.1)
+        d = borne(regl(`dens) * 4 ^ (regl(`bdens) * x) / som, 0.01, 100);
+        g = regl(`niveau) - 12 * (abs(regl(`bniveau)) - regl(`bniveau) * x);
+        // la partie de la ligne où l'on prend les grains : toute la ligne, sauf ce que l'écriture recouvrira pendant un grain lent
+        n = longs[i] - 0.1 - 0.0015 * t * max(0, 1 - v / 1.1);
+        settings(`Reader, `grains3, `:, grains[i], `size, t, `density, d, `speed, v, `vol, g, `looplen, max(0.5 * longs[i], n),
+            `fadein, floor(1.5 + 0.98 * regl(`attaque)));               // (0 à 100 : une montée de 1 à 99 % des fondus, un nombre entier)
+        i += 1;
+    );
+);
+
+// Le lecteur du fichier : la taille de sa boucle, 10 s (elle garde sa place dans le fichier), sa vitesse
+function lire() (
+    settings(`Reader, `grains3, `:, `lecteur, `looplen, 10, `speed, regl(`vit) ^ regl(`lien));
+);
+
+function filtrer() ( settings(`Set, `grains3, `coupe1, regl(`f0) / 2.5, `coupe3, regl(`f0) * 2.5); );
+
+// tous les canaux de la piste (128 au plus)
+function canaux() local(n) (
+    n = borne(num_ch(), 1, 128);
+    (n != regl(`canaux)) ? settings(`Set, `grains3, `canaux, n);
+);
+
+// en route si le module est On et si un son est là ; gelé : ni lecture, ni écriture, les grains seulement
+function jouer() local(i, marche, e) (
+    canaux();
+    marche = umod(`power, M) && plein();
+    e = marche && !gele();
+    settings(`Reader, `grains3, `:, `lecteur, `status, e ? `Reading : `Paused);
+    i = 0;
+    while (i < 4) (
+        settings(`Writer, `grains3, `:, ecriv[i], `status, e ? `Writing : `Paused);
+        settings(`Reader, `grains3, `:, grains[i], `status, marche ? `Reading : `Paused);
+        i += 1;
+    );
+);
+
+// les cases, la ligne d'aide
+function montrer() local(n) (
+    plein() ? ( n = nom(call(`file, `grains3, `son)); umod(`set, M, `son, n); strfree(n); ) : umod(`set, M, `son, "Son");
+    umod(`set, M, `son, -1);
+    umod(`set, M, `gel, gele() ? 1 : 0);
+    !plein() ? aide("Déposez un fichier son stéréo sur la case Son.") :
+    gele() ? aide("Gelé : les grains sont tirés de ce que les lignes contiennent.") :
+    aide(sprintf(0, "Les grains sortent sur les %d canaux de la piste.", regl(`canaux)));
+);
+
+function raison(r) (
+    (r == 2610) ? "pas assez de mémoire" :
+    (r == 2770) ? "fichier introuvable, ou format que JSFX ne lit pas" :
+    (r == 2773) ? "fichier incomplet" :
+    "ce fichier n'a pas pu être lu";
+);
+
+// le son retiré : un nom de fichier vide rend sa mémoire
+function vider() ( settings(`Line, `grains3, `:, `son, `file, ""); jouer(); montrer(); );
+
+function charger(p) local(r, q, s) (
+    q = stralloc(); strcpy(q, p);       // (une copie du chemin, à nous : on va peut-être attendre)
+    r = settings(`Line, `grains3, `:, `son, `file, q, `maxmem, 40);
+    // plus assez de mémoire pour l'ancien son et le nouveau ensemble : on retire l'ancien, et l'on recommence
+    (r == 2610) ? ( vider(); wait(1.5); r = settings(`Line, `grains3, `:, `son, `file, q, `maxmem, 40); );
+    (r == 0) ? (
+        settings(`Set, `grains3, `gel, 0);
+        umod(`power, M, 1); lire(); jouer(); montrer();
+        s = call(`maxlen, `grains3, `son);
+        (s > 0) ? aide(sprintf(0, "Fichier trop long : seules ses %d premières secondes sont lues.", s));
+    ) : ( montrer(); aide(sprintf(0, "Erreur %04d : %s. Le détail est dans le System Log.", r, raison(r))); );
+    strfree(q);
+);
+
+// un potentiomètre : le paramètre du même nom prend sa valeur, puis on refait les calculs qui en dépendent
+umod(`handler, M, function (ev) local(e) (
+    e = ev[`elem];
+    settings(`Set, `grains3, e, (e == `attaque) ? floor(ev[`val] + 0.5) : ev[`val]);      // (attaque : un nombre entier)
+    (e == `f0) ? filtrer();
+    ((e == `lien) || (e == `vit)) ? lire();
+    ((e == `attaque) || (e == `taille) || (e == `btaille) || (e == `dens) || (e == `bdens) || (e == `vit) || (e == `bvit) || (e == `niveau) || (e == `bniveau)) ? calculer();
+));
+umod(`on, M, `son, -1, `drop, function (ev) ( charger(ev[`val]); ));
+umod(`on, M, `son, -1, `left, function (ev) ( montrer(); ));
+umod(`on, M, `son, -1, `right, function (ev) (
+    (plein() && (umod(`menu, M, "Retirer le son") == 1)) ? vider() : montrer();
+));
+umod(`on, M, `gel, function (ev) ( settings(`Set, `grains3, `gel, (ev[`cell] == 1) ? 1 : 0); jouer(); montrer(); ));
+umod(`on, M, `power, function (ev) ( jouer(); montrer(); ));
+
+// Au premier dépôt, l'instance "grains3" n'existe pas : on la crée. À la réouverture du projet, Interstys l'a retrouvée, avec son
+// fichier : on ne fait que lire ses réglages.
+// (Une instance faite par la première écriture de ce fichier, sans "qual", est refaite ; on lui rend son fichier son.)
+var ancien = stralloc(); strcpy(ancien, "");
+((regl(`taille) != $undef) && (regl(`qual) == $undef)) ? (
+    plein() ? strcpy(ancien, call(`file, `grains3, `son));
+    settings(data( Free Instance grains3 ));
+);
+(regl(`taille) == $undef) ? creer();
+var i = 0;
+while (i < size(reglages)) ( umod(`set, M, reglages[i], regl(reglages[i])); i += 1; );
+filtrer(); lire(); calculer(); jouer(); montrer();
+(strlen(ancien) > 0) ? charger(ancien);
+strfree(ancien);
+print("Tuto-03 : le module \"Grains 3\" est prêt.");

@@ -321,6 +321,7 @@ et le reader est relié à cette ligne.
 | loop | démarre dans la région et y boucle |
 | exit | lit jusqu'à la limite de la région, puis s'arrête avec un fondu |
 | stop | s'arrête avec un fondu |
+| bounce | démarre dans la région et y fait des allers-retours : la lecture rebrousse chemin à chaque limite, sans fondu ; modes Brage et Grains : comme loop |
 
 Les passages d'un bout de boucle à l'autre se font par un fondu enchaîné (curseur **Cross Fade**).
 
@@ -670,7 +671,7 @@ Writer id  line L  source S  gain dB  overdub %  mode XFade|Sum  first n  used n
 
 ```
 Reader id  line L | writer W  delay s  speed x  out D  vol dB  first n  used n
-           loop once|repeat|catch|loop|exit|stop  status Ready|Paused|Reading
+           loop once|repeat|catch|loop|exit|stop|bounce  status Ready|Paused|Reading
 ```
 
 `line` met le reader en mode lecture, `writer` en mode délai. L'état est appliqué en dernier.
@@ -803,7 +804,7 @@ Les erreurs sont écrites dans le journal sous la forme « ERR: NNNN » suivie d
 | 2715 | effet : une entrée de modulation n'est pas valide (l'effet tourne sans elle) |
 | 2771 | fichier son : impossible de l'ouvrir |
 | 2772 | fichier son : pas utilisable pour une ligne (canaux, fréquence, durée) |
-| 2773 | fichier son : erreur de lecture |
+| 2773 | fichier son : rien ne peut être lu (un fichier plus court que ne l’annonce son en-tête est accepté, complété par du silence) |
 
 ## La table
 

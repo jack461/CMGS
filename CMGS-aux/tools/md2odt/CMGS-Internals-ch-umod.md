@@ -888,6 +888,10 @@ peut servir à côté de Grains 1.0, qui reste tel quel (`Tuto-03-Grains.mSL`, �
  Les curseurs portent le nom des paramètres de l'algorithme ; une seule ligne les relie tous. Test
 Ex-1071.
 
+`Tuto-03-Grains-3.0.mSL` (Grains 3.0, 2026-12-27) : un seul son, lu en allers-retours (type de boucle `bounce`), séparé en quatre bandes
+écrites sans fin dans quatre lignes courtes, d'où quatre lecteurs en mode Grains tirent leurs grains. Les réglages de l'écran (moyennes et balances)
+sont des paramètres que l'algorithme n'emploie pas : ils sont gardés avec le projet, et le script en déduit les réglages de chaque lecteur.
+
 ### Et dans le GamePlayer ?
 
 C'est faisable avec les mêmes fichiers. Rien n'est écrit. Ce qu'il faut :
