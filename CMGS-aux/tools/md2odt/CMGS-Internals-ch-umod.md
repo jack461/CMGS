@@ -896,6 +896,45 @@ Ex-1071.
 écrites sans fin dans quatre lignes courtes, d'où quatre lecteurs en mode Grains tirent leurs grains. Les réglages de l'écran (moyennes et balances)
 sont des paramètres que l'algorithme n'emploie pas : ils sont gardés avec le projet, et le script en déduit les réglages de chaque lecteur.
 
+### Les présets des modules (2026-12-28)
+
+Un module dont un pad porte la clé `presets` a des présets : la dernière case de ce pad devient le menu Action (Save, Save N°, Reload, Load N°,
+Set identification), qu'un clic droit sur le titre du module ouvre aussi. Un préset est un fichier du dossier Data du projet,
+`CMGS-INT-Grains-Preset-3.mSL` : l'application (INT, ESP), le module, l'identification (« Preset » par défaut), le numéro (1 à 32). Il est cherché
+dans le projet, puis dans `REAPER/Data/CMGS-data/Presets` ; il n'est écrit que dans le projet, par `CMGS-auxiliary.eel`.
+
+```
+settings(data(
+UserModule "Grains"  preset 3 "Preset"
+    taille 150
+    place 1
+    onLoad  1 "<ProjectDir>/Media/pluie.wav" 1
+End
+));
+```
+
+C'est un script : le déposer dans la fenêtre le charge aussi. Les pads (la case allumée), curseurs, potentiomètres et diffusions qui ont un nom sont
+gardés sans aucun script. Au chargement, toutes les valeurs sont d'abord données, puis les fonctions des éléments sont appelées comme si on les avait
+bougés (geste `` `left ``, quatre fils à la fois) ; quand toutes ont fini, `onLoad` est appelée. Un élément inconnu est ignoré, une ligne du log le dit.
+
+| Appel | Rôle |
+|----------------|-----------|
+| `` umod(`onSave, M, function () (array(1, …))) `` | rend ce que le script ajoute au préset : nombres, chaînes, symboles, à plat ; commencer par un numéro de version |
+| `` umod(`onLoad, M, function (d) (…)) `` | appelée en dernier ; `d` : ces mots, ou `$undef` ; elle peut attendre (`wait`) |
+| `` umod(`changed, M [, v]) `` | met l'étoile du titre (`v` 0 : l'enlève) ; les gestes de l'utilisateur la mettent déjà, sauf un clic droit sur un pad |
+| `` umod(`action, M, "A|B", f) `` | des entrées du script en tête du menu Action ; `` ev[`val] `` : 1, 2… |
+| `` umod(`preset, M) `` | le numéro du préset en cours (0 : aucun) |
+| `` umod(`preset, M, `save [, n]) ``, `` `load `` | sauve (sans demander confirmation), charge ; l'opération continue après l'appel |
+| `` umod(`preset, M, `busy) `` | 1 tant qu'elle n'est pas finie |
+| `` umod(`preset, M, `ident [, "x"]) `` | l'identification (lettres, chiffres, `_`) |
+
+`onSave` rend un `array(...)`, et non un `data(...)` : `data` ne contient que des constantes. Un chemin situé dans le dossier du projet est écrit
+relatif (`<ProjectDir>/`). Le numéro, l'identification et l'étoile sont dans le pad (mots 9, 10, 14), donc sauvés avec le projet ; le préset n'est
+pas relu à l'ouverture : les valeurs du projet l'emportent.
+
+Le code : `mSL_UserPresets.jsfx-inc`, inclus par la partie 2 de `mSL_UserModules`. L'hôte appelle `umd_PrFrame()` après `umd_Frame()`, `umd_ThrEnd(fil, ok)`
+après `mcon_End` (la valeur rendue par `onSave`), et donne son code, `#umd_hostC`. Erreurs 0907 à 0912. Test Ex-1074 ; premier exemple : Grains 1.0.
+
 ### Et dans le GamePlayer ?
 
 C'est faisable avec les mêmes fichiers. Rien n'est écrit. Ce qu'il faut :

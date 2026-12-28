@@ -1,0 +1,482 @@
+/*
+    mSL_UserPresets.jsfx-inc  (2026-12-28, the user : the presets of the user modules ; CMGS-Internals, "Les modules utilisateurs")
+    The values shown in a user module, saved in a file and loaded again, whatever the application :
+        <project>/Data/CMGS-INT-Grains-Preset-3.mSL     INT : the application (#umd_hostC), the module, the identification
+                                                        ("Preset" by default), the number (1 ... 32)
+    read there first, then in <REAPER>/Data/CMGS-data/Presets ; written in the project only.
+    The file is a script, a settings of a module that exists (dropped on the application, it is loaded too) :
+        settings(data(
+        UserModule "Grains"  preset 3 "Preset"
+            taille 150
+            place 1
+            onLoad  1 "<ProjectDir>/Media/pluie.wav" 1
+        End
+        ));
+    The name of each element, its value : the pads (the cell lit), sliders, dials, diffusions that have a name ; then, after
+    onLoad, the words that the script of the module gave when it was saved (numbers, strings, symbols ; a path in the folder of
+    the project : kept relative to it, <ProjectDir>/).
+
+    A module has presets when one of its pads has the key presets : the last cell of this pad is the menu Action (Save, Save N°,
+    Reload, Load N°, Set identification) ; a right clic on the title of the module opens it too. The title : "Grains Preset 3 *",
+    * when something was changed by the user since. The identification, the number and the * are saved with the project (in the
+    pad : its words 9 the number, 10 the *, 14 the place of the identification, UMD_IDL characters) ; the preset is not loaded
+    again with the project.
+    A loading : all the values are given, then the functions of their elements are called as if they had been moved (gesture `left,
+    4 threads at a time), then, all of them ended, the function `onLoad.
+
+        umod(`onSave, module, f)            f() : returns the words to save with the preset, array(...) ; 0 : none
+        umod(`onLoad, module, f)            f(d) : called at the end of a loading ; d these words, $undef if none
+        umod(`changed, module [, v])        the * put (v 0 : taken out)
+        umod(`action, module, "A|B", f)     items of the script, before those of the menu Action ; f(ev) : ev[`val] 1 ...
+        umod(`preset, module)               the number of its preset (0 : none)
+        umod(`preset, module, `save, n)     saved (a file that exists is replaced), umod(`preset, module, `load, n) loaded : both go on
+                                            after the call ; umod(`preset, module, `busy) 1 until then ; n : its own number by
+                                            default
+        umod(`preset, module, `ident [, "x"])   its identification
+    Errors 0907 ... 0912.
+
+    Included by mSL_UserModules part 2, before umd_Op (it needs mSL_Export, mSL_Remote names #rmt_PrjDir, #rmt_ResDir, and the
+    functions scr_* of mSL_Settings). The host calls umd_PrFrame() after umd_Frame(), and, in its dispatcher, umd_ThrEnd(entry, ok)
+    after mcon_End.
+*/
+
+UMD_PRN = 32;                       // the presets of an identification
+UMD_PRT = 4;                        // the functions run at the same time by a loading
+umd_pvQ = make_array(UMD_WMX); umd_pvQn = 0;    // the presets read, waiting : the size, then the words (as in umd_wk, op 3)
+umd_pvSt = 0;                       // 0 nothing ; loading : 1 the functions of the elements, 2 onLoad ; saving : 3 onSave, 4 to
+                                    // be written, 5 the file awaited
+umd_pvK = 0; umd_pvN = 0; umd_pvT = 0;          // the module, the number, the time of the start of the state
+umd_pvE = make_array(UMD_EMX); umd_pvEn = 0; umd_pvEi = 0;  // the elements whose function is to be called
+umd_pvTE = make_array(UMD_PRT); umd_pvTP = make_array(UMD_PRT);  // the threads running (the entry, the process)
+umd_pvD = 0; umd_pvBad = 0;         // 1 : the words of onLoad, of onSave are in umd_list[0][0] ; an error of onSave
+umd_pvW = 0; umd_pvWk = 0; umd_pvWn = 0;        // a file launched : the time (0 : none), its module, its number
+umd_pvAsk = 0;                      // the prompt of the identification, open for this module
+umd_pvX = make_array(UMD_PRN + 1);  // the files that exist (1 : in the project, 2 : in the library)
+#umd_pvPrm = ""; #umd_pvTtl = "";
+
+// s with only letters, digits, _ (in place ; a character of several bytes : one _)
+function umd_PrClean(s) local(i, c, n)
+(
+    strcpy(#umd_pvC, s); strcpy(s, ""); n = strlen(#umd_pvC); i = 0;
+    loop(n,
+        c = str_getchar(#umd_pvC, i, 'cu');
+        ((c & 0xC0) !== 0x80) ? (
+            strcat(s, " ");
+            str_setchar(s, strlen(s) - 1, (((c >= 'A') && (c <= 'Z')) || ((c >= 'a') && (c <= 'z')) || ((c >= '0') && (c <= '9'))) ? c : '_', 'cu');
+        );
+        i += 1;
+    );
+    s;
+);
+function umd_PrSetIdent(b, p, s) local(i, n)
+(
+    strcpy(#umd_pvI, s); umd_PrClean(#umd_pvI); n = min(UMD_IDL, strlen(#umd_pvI));
+    memset(b + p[14], 0, UMD_IDL);
+    i = 0; loop(n, (b + p[14])[i] = str_getchar(#umd_pvI, i, 'cu'); i += 1;);
+);
+// the name of the file of the preset n
+function umd_PrName(b, p, n, s)
+(
+    umd_Name(b, #umd_pvM); umd_PrClean(#umd_pvM);
+    sprintf(s, "CMGS-%s-%s-%s-%d.mSL", #umd_hostC, #umd_pvM, umd_PrIdent(b, p, #umd_pvI), n);
+    s;
+);
+// its path into f : 1 in the project, 2 in the library, 0 : there is none
+function umd_PrFind(b, p, n, f) local(r)
+(
+    umd_PrName(b, p, n, #umd_pvF); r = 0;
+    sprintf(#umd_pvG, "<Project>/%s", #umd_pvF);
+    (scr_Resolve(f, #umd_pvG) && scr_Exists(f)) ? (r = 1) :
+    ((rmt_ResSt > 0) && (strlen(#rmt_ResDir) > 0)) ? (
+        sprintf(f, "%s/Data/CMGS-data/Presets/%s", #rmt_ResDir, #umd_pvF);
+        scr_Exists(f) ? (r = 2);
+    );
+    r;
+);
+function umd_PrErr(b, code, msg)
+(
+    sprintf(#umd_pvL, "ERR: %04d    User module \"%s\" : %s", code, umd_Name(b, #umd_dn), msg);
+    mSL_log(SysLogBox, #umd_pvL); mSL_ErrNote(code, #umd_pvL);
+    0;
+);
+function umd_PrBusy() ( (umd_pvSt !== 0) || (umd_pvQn > 0) || (umd_pvW > 0); );
+
+// ---- the threads of a loading, of a saving
+function umd_PrFree() local(i, r) ( r = -1; i = 0; loop(UMD_PRT, (umd_pvTE[i] === 0) ? (r = i); i += 1;); r; );
+function umd_PrNote(ent) local(i)
+(
+    ((ent > 0) && ((i = umd_PrFree()) >= 0)) ? ( umd_pvTE[i] = ent; umd_pvTP[i] = SchedPid[ent]; );
+);
+// the threads still running (one that disappeared without its end : forgotten)
+function umd_PrRunning() local(i, n)
+(
+    n = i = 0;
+    loop(UMD_PRT,
+        (umd_pvTE[i] !== 0) ? (((SchedPid[umd_pvTE[i]] === umd_pvTP[i]) && (SchedStatus[umd_pvTE[i]] !== 0)) ? (n += 1) : (umd_pvTE[i] = 0));
+        i += 1;
+    );
+    n;
+);
+// (host) the end of a thread (ok 0 : an error) ; the value of onSave kept (umd_list[0][0] : kept from the garbage collector)
+function umd_ThrEnd(ent, ok) local(i, l)
+(
+    (umd_pvSt !== 0) ? (
+        i = 0;
+        loop(UMD_PRT,
+            ((umd_pvTE[i] === ent) && (umd_pvTP[i] === SchedPid[ent])) ? (
+                umd_pvTE[i] = 0;
+                (umd_pvSt === 3) ? (
+                    !ok ? (umd_pvBad = 1) : (mSL_ExitValue !== 0) ? (
+                        (mSL_bl_check(mSL_ExitValue) && (mSL_ExitValue[-2] === 'data')) ? ( l = umd_RtList(1); (l > 0) ? ( l[0] = mSL_ExitValue; umd_pvD = 1; ); ) : (umd_pvBad = 2);
+                    );
+                );
+            );
+            i += 1;
+        );
+    );
+);
+function umd_PrState(s) ( umd_pvSt = s; umd_pvT = time_precise(); );
+function umd_PrEnd() local(l)
+(
+    umd_PrState(0); umd_pvD = 0; memset(umd_pvTE, 0, UMD_PRT); l = umd_RtList(0); (l > 0) ? (l[0] = 0);
+    ui_GFXdoNow |= 4;
+);
+
+// ---- the text of a preset
+// v without exponent, its zeros at the end taken out
+function umd_PrNum(v, s) local(n)
+(
+    (v === floor(v)) ? sprintf(s, "%.0f", v) : (
+        sprintf(s, "%.8f", v); n = strlen(s);
+        while ((n > 1) && (str_getchar(s, n - 1, 'cu') === '0')) (n -= 1;);
+        (str_getchar(s, n - 1, 'cu') === '.') ? (n -= 1);
+        str_setlen(s, n);
+        (strcmp(s, "-0") === 0) ? strcpy(s, "0");
+    );
+    s;
+);
+// the string v between quotes ; a path in the folder of the project : <ProjectDir>/...
+function umd_PrStr(v, s) local(i, c, n)
+(
+    strcpy(#umd_pvA, v); n = strlen(#rmt_PrjDir);
+    ((rmt_PrjSt > 0) && (n > 1) && (strncmp(v, #rmt_PrjDir, n) === 0) && (str_getchar(v, n, 'cu') === '/')) ? (
+        strcpy_substr(#umd_pvB, v, n, strlen(v) - n); sprintf(#umd_pvA, "<ProjectDir>%s", #umd_pvB);
+    );
+    strcpy(s, "\""); i = 0;
+    loop(strlen(#umd_pvA),
+        c = str_getchar(#umd_pvA, i, 'cu');
+        ((c === '"') || (c === 92)) ? strcat(s, sprintf(#umd_pvB, "%c", 92));
+        strcat(s, " "); str_setchar(s, strlen(s) - 1, (c < 32) ? 32 : c, 'cu');
+        i += 1;
+    );
+    strcat(s, "\"");
+    s;
+);
+function umd_PrSaved(p) ( (p[1] !== 0) && !(p[15] & 8) && ((p[0] === UMD_TY_PAD) || (p[0] === UMD_TY_SLIDER) || (p[0] === UMD_TY_DIAL) || (p[0] === UMD_TY_DIFF)); );
+// written (mSL_Export) ; 0, or the error : 912 a word of onSave that is not a number, a string, a symbol
+function umd_PrText(b, pp, n) local(e, p, v, d, i, r, l)
+(
+    r = 0; xpt_ToLog = 0; xpt_Begin();
+    sprintf(#umd_pvL, "// %s : preset %d \"%s\" of the user module \"%s\" (%s)", #umd_host, n, umd_PrIdent(b, pp, #umd_pvI), umd_Name(b, #umd_dn), xpt_Date(#umd_pvG, 1));
+    xpt_Line(#umd_pvL);
+    xpt_Line("settings(data(");
+    sprintf(#umd_pvL, "UserModule \"%s\"  preset %d \"%s\"", #umd_dn, n, #umd_pvI); xpt_Line(#umd_pvL);
+    e = 0;
+    loop(b[3],
+        p = b + UMD_HS + e * UMD_ES;
+        umd_PrSaved(p) ? (
+            v = (p[0] === UMD_TY_DIFF) ? 0 : umd_EGet(b, e);
+            ((p[0] !== UMD_TY_PAD) || (v >= 0)) ? (
+                sprintf(#umd_pvL, "    %s %s", mSL_edit_value(#umd_v, p[1]), (p[0] === UMD_TY_DIFF) ? umd_PrStr(umd_OpGet(b, e, p), #umd_pvG) : umd_PrNum(v, #umd_pvG));
+                xpt_Line(#umd_pvL);
+            );
+        );
+        e += 1;
+    );
+    l = umd_RtList(0); d = (umd_pvD && (l > 0)) ? l[0] : 0;
+    (d > 0) ? (
+        strcpy(#umd_pvL, "    onLoad "); i = 0;
+        loop(d[-1],
+            v = d[i];
+            mSL_isString(v) ? umd_PrStr(v, #umd_pvG) :
+            (umd_IsIdt(v) && (v !== umd_kEnd) && (v !== umd_kEnd2)) ? mSL_edit_value(#umd_pvG, v) :
+            (abs(v) < mSL_CharConst) ? umd_PrNum(v, #umd_pvG) : ( strcpy(#umd_pvG, ""); r = 912; );
+            (strlen(#umd_pvL) + strlen(#umd_pvG) > 116) ? ( xpt_Line(#umd_pvL); strcpy(#umd_pvL, "       "); );
+            strcat(#umd_pvL, " "); strcat(#umd_pvL, #umd_pvG);
+            i += 1;
+        );
+        xpt_Line(#umd_pvL);
+    );
+    xpt_Line("End"); xpt_Line("));");
+    r;
+);
+
+// ---- save, load (asked by the menu or by a script) ; 1 : begun, 0 : an error, in the log
+function umd_PrSave(b, n) local(p, rt, c)
+(
+    p = umd_PrPad(b);
+    (((c = xpt_Ready()) === 1) || (c === 2)) ? umd_PrErr(b, 911, "its preset can't be written : CMGS-auxiliary.eel is not running, or too old") :
+    umd_PrBusy() ? umd_PrErr(b, 909, "a preset is being loaded or saved") : (
+        umd_pvK = b[1]; umd_pvN = n; umd_pvD = umd_pvBad = 0; memset(umd_pvTE, 0, UMD_PRT);
+        umd_PrState(4);
+        rt = umd_Rt(b[1], 0);
+        ((rt > 0) && umd_IsFn(rt[1])) ? (
+            umd_PrState(3);
+            umd_ev[0] = umd_ev[1] = 0; c = mSL_run_fct(rt[1], 0, umd_ev);
+            (c > 0) ? umd_PrNote(c) : ( mSL_errX = 0; umd_pvBad = 1; );
+        );
+        1;
+    );
+);
+function umd_PrLoad(b, n) local(p, f, r)
+(
+    p = umd_PrPad(b);
+    umd_PrBusy() ? umd_PrErr(b, 909, "a preset is being loaded or saved") : (
+        f = umd_sf[umd_sfi]; umd_sfi = (umd_sfi + 1) % UMD_SFN;
+        r = umd_PrFind(b, p, n, f);
+        r ? (
+            umd_pvW = time_precise(); umd_pvWk = b[1]; umd_pvWn = n;
+            scr_HostRun(f);
+            1;
+        ) : umd_PrErr(b, 910, sprintf(#umd_pvG, "no preset %s", #umd_pvF));
+    );
+);
+
+// ---- a preset read (umd_Frame, op 3 : umd_pvQ) : its values given to the module
+function umd_PrStrAt(q, s) local(i, n)
+(
+    n = q[0]; strcpy(s, ""); i = 0;
+    loop(n, strcat(s, " "); str_setchar(s, i, q[1 + i], 'cu'); i += 1;);
+    n + 1;
+);
+function umd_PrTake() local(sz, q, z, k, b, p, pp, n, w, t, v, e, l, d, c, miss)
+(
+    sz = umd_pvQ[0]; q = umd_pvQ + 1; z = q + sz;
+    q += umd_PrStrAt(q, #umd_pvM); q += umd_PrStrAt(q, #umd_pvI); n = q[0]; q += 1;
+    k = umd_OpMod(mSL_Str_Tmp(#umd_pvM)); b = umd_Blk(k); pp = umd_PrPad(b);
+    (pp === 0) ? (
+        sprintf(#umd_pvL, "ERR: 0908    Preset %d of the user module \"%s\" : %s", n, #umd_pvM,
+            (b > 0) ? "this module has no presets (key presets of a pad)" : "no such module");
+        mSL_log(SysLogBox, #umd_pvL); mSL_ErrNote(908, #umd_pvL);
+    ) : (
+        strcpy(#umd_pvJ, #umd_pvI);
+        ((umd_pvW > 0) && (umd_pvWk === k)) ? (n = umd_pvWn); // (the file launched : the number of its name)
+        umd_pvK = k; umd_pvN = n; umd_pvEn = umd_pvEi = 0; umd_pvD = 0; memset(umd_pvTE, 0, UMD_PRT);
+        umd_PrSetIdent(b, pp, #umd_pvJ); pp[9] = n;
+        miss = 0;
+        while ((q < z) && (q[0] !== 0)) (
+            w = q[0]; t = q[1]; q += 2;
+            (t === 2) ? ( q += umd_PrStrAt(q, #umd_pvG); ) : ( v = q[0]; q += 1; );
+            e = umd_ElFind(b, w); p = b + UMD_HS + e * UMD_ES;
+            ((e < 0) || !umd_PrSaved(p) || ((p[0] === UMD_TY_DIFF) !== (t === 2)) || (t === 1)) ? (miss += 1) : (
+                (p[0] === UMD_TY_DIFF) ? ( umd_OpSet(b, e, p, mSL_Str_Tmp(#umd_pvG)); umd_OpApply(b, e, p); ) :
+                (p[0] === UMD_TY_PAD) ? (
+                    umd_PadGeo(b, p, b[10]);
+                    ((p[6] > 0) || ((v >= 0) && (v < umd_pn))) ? umd_ESetV(b, e, v) : (miss += 1; e = -1;);
+                ) : umd_OpSet(b, e, p, v);
+                (e >= 0) ? ( umd_pvE[umd_pvEn] = w; umd_pvEn = min(UMD_EMX - 1, umd_pvEn + 1); );
+            );
+        );
+        // the words of the script : a block, its strings of their own (temporary ones would not last)
+        (q < z) ? (
+            q += 1; c = q[0]; q += 1;
+            d = mSL_Dyn_Alloc(c, 'data', mSL_StM_FlClear); l = umd_RtList(1);
+            ((d > 0) && (l > 0)) ? (
+                memset(d, 0, c); l[0] = d; umd_pvD = 1; e = 0;
+                loop(c,
+                    (q[0] === 2) ? (
+                        q += 1 + umd_PrStrAt(q + 1, #umd_pvG);
+                        ((rmt_PrjSt > 0) && (strncmp(#umd_pvG, "<ProjectDir>/", 13) === 0)) ? (
+                            strcpy_substr(#umd_pvA, #umd_pvG, 12, strlen(#umd_pvG) - 12);
+                            sprintf(#umd_pvG, "%s%s", #rmt_PrjDir, #umd_pvA);
+                        );
+                        d[e] = mSL_Str_Alloc(#umd_pvG);
+                    ) : ( d[e] = q[1]; q += 2; );
+                    e += 1;
+                );
+            );
+        );
+        (miss > 0) ? (
+            sprintf(#umd_pvL, "User module \"%s\", preset %d : %d value%s not used (another version of the module ?)", #umd_pvM, n, miss, (miss > 1) ? "s" : "");
+            mSL_log(SysLogBox, #umd_pvL);
+        );
+        umd_PrState(1);
+    );
+    umd_pvW = 0;
+    umd_pvQn -= sz + 1; memcpy(umd_pvQ, umd_pvQ + sz + 1, umd_pvQn);
+    ui_GFXdoNow |= 4;
+);
+function umd_PrDone(b, msg) local(p)
+(
+    p = umd_PrPad(b);
+    (p > 0) ? (
+        p[9] = umd_pvN; p[10] = 0;
+        sprintf(#umd_pvL, "User module \"%s\" : preset %d \"%s\" %s", umd_Name(b, #umd_dn), umd_pvN, umd_PrIdent(b, p, #umd_pvI), msg);
+        mSL_log(SysLogBox, #umd_pvL);
+    );
+    umd_PrEnd();
+);
+
+// ---- the menu Action
+function umd_PrSay(b) local(p)
+(
+    p = umd_PrPad(b); umd_pvAsk = b[1];
+    umd_PrIdent(b, p, #umd_pvPrm);
+    sprintf(#umd_pvTtl, "%s : the identification of its presets (letters, digits, _)", umd_Name(b, #umd_dn));
+    ui_screen_open("control.prompt"); ui_screen_arg(0, #umd_pvPrm); ui_screen_arg(1, #umd_pvTtl);
+);
+// the numbers into the menu #umd_pvU (all, or those that exist ; cur checked) ; their count
+function umd_PrNums(all, cur) local(i, c)
+(
+    c = 0; i = 1;
+    loop(UMD_PRN,
+        (all || umd_pvX[i]) ? (
+            c += 1;
+            strcat(#umd_pvU, sprintf(#umd_pvG, "%s%s%d%s", (c > 1) ? "|" : "", (i === cur) ? "!" : "", i,
+                (umd_pvX[i] === 2) ? "  (CMGS)" : (all && umd_pvX[i]) ? "  (used)" : ""));
+        );
+        i += 1;
+    );
+    c;
+);
+function umd_PrNth(m) local(i, c, r) ( r = c = 0; i = 1; loop(UMD_PRN, umd_pvX[i] ? ( c += 1; (c === m) ? (r = i); ); i += 1;); r; );
+function umd_PrShowMenu() local(m) ( gfx_x = mouse_x; gfx_y = mouse_y; m = gfx_showmenu(#umd_pvU); uix_menu_end(m > 0); m; );
+// saved under the number n ; a file of another preset : confirmed first
+function umd_PrSaveAsk(b, p, n)
+(
+    ((n === p[9]) || (umd_pvX[n] !== 1)) ? umd_PrSave(b, n) : (
+        sprintf(#umd_pvU, "#%s exists||Replace it", umd_PrName(b, p, n, #umd_pvF));
+        (umd_PrShowMenu() === 2) ? umd_PrSave(b, n);
+    );
+);
+function umd_PrMenu(b) local(p, rt, i, n, u, c, m)
+(
+    p = umd_PrPad(b);
+    (p > 0) ? (
+        i = 1; loop(UMD_PRN, umd_pvX[i] = umd_PrFind(b, p, i, #umd_pvP); i += 1;);
+        n = p[9]; rt = umd_Rt(b[1], 0); u = 0;
+        umd_PrTitle(b, #umd_pvU); strcpy(#umd_pvU, sprintf(#umd_pvG, "#%s|", #umd_pvU));
+        ((rt > 0) && (rt[3] > 0) && umd_IsFn(rt[4])) ? ( u = umd_MnCount(rt[3]); strcat(#umd_pvU, "|"); strcat(#umd_pvU, rt[3]); strcat(#umd_pvU, "|"); );
+        strcat(#umd_pvU, (n > 0) ? sprintf(#umd_pvG, "|Save (%d)", n) : "|Save...");
+        strcat(#umd_pvU, "|>Save N°|"); umd_PrNums(1, n);
+        // (the last item of a sub-menu : "<")
+        strcat(#umd_pvU, "|<#(checked : the preset in use)");
+        strcat(#umd_pvU, ((n > 0) && umd_pvX[n]) ? sprintf(#umd_pvG, "||Reload (%d)", n) : "||#Reload");
+        strcat(#umd_pvU, "|>Load N°|"); c = umd_PrNums(0, n);
+        strcat(#umd_pvU, (c > 0) ? "|<#(in the project, or CMGS)" : "<#(none)");
+        strcat(#umd_pvU, sprintf(#umd_pvG, "||Set identification... (%s)", umd_PrIdent(b, p, #umd_pvI)));
+        m = umd_PrShowMenu() - 1 - u; // (the title, the items of the script)
+        // 1 Save ; 2 ... 33 Save N° ; 34 its note ; 35 Reload ; 36 ... 35 + c Load N° ; 36 + c its note ; 37 + c Set identification
+        ((m <= 0) && (m > -u)) ? umd_Call(rt[4], b[1], umd_kAction, -1, umd_Gest(0), m + u, 0) :
+        (m === 1) ? (
+            (n > 0) ? umd_PrSaveAsk(b, p, n) : (
+                strcpy(#umd_pvU, "#Save the preset under the number :||"); umd_PrNums(1, 0);
+                m = umd_PrShowMenu() - 1; (m >= 1) ? umd_PrSaveAsk(b, p, m);
+            );
+        ) :
+        ((m >= 2) && (m <= UMD_PRN + 1)) ? umd_PrSaveAsk(b, p, m - 1) :
+        (m === UMD_PRN + 3) ? umd_PrLoad(b, n) :
+        ((m >= UMD_PRN + 4) && (m <= UMD_PRN + 3 + c)) ? umd_PrLoad(b, umd_PrNth(m - UMD_PRN - 3)) :
+        (m === UMD_PRN + 5 + c) ? umd_PrSay(b);
+        ui_GFXdoNow |= 4;
+    );
+);
+
+// ---- at each run of @gfx, after umd_Frame
+function umd_PrFrame() local(b, p, t, rt, f, e, v, i, r, l)
+(
+    t = time_precise();
+    umd_pvMenu ? ( b = umd_Blk(umd_pvMenu); umd_pvMenu = 0; (b > 0) ? umd_PrMenu(b); );
+    ((umd_pvAsk > 0) && !(ui_screen() == "control.prompt")) ? (
+        b = umd_Blk(umd_pvAsk); umd_pvAsk = 0;
+        ((b > 0) && ((p = umd_PrPad(b)) > 0) && (strlen(#umd_pvPrm) > 0)) ? (
+            strcpy(#umd_pvJ, umd_PrIdent(b, p, #umd_pvI));
+            umd_PrSetIdent(b, p, #umd_pvPrm);
+            (strcmp(#umd_pvJ, umd_PrIdent(b, p, #umd_pvI)) !== 0) ? (p[10] = 1);
+        );
+        ui_GFXdoNow |= 4;
+    );
+    ((umd_pvW > 0) && (t - umd_pvW > 5)) ? ( umd_pvW = 0; b = umd_Blk(umd_pvWk); (b > 0) ? umd_PrErr(b, 910, "its preset could not be read (see the log)"); );
+    ((umd_pvSt === 0) && (umd_pvQn > 0)) ? umd_PrTake();
+    (umd_pvSt !== 0) ? (
+        b = umd_Blk(umd_pvK); rt = umd_Rt(umd_pvK, 0);
+        (umd_PrPad(b) === 0) ? umd_PrEnd() : // (the module removed)
+        (umd_pvSt === 1) ? (
+            r = umd_PrRunning();
+            while ((umd_pvEi < umd_pvEn) && (r < UMD_PRT)) (
+                e = umd_ElFind(b, umd_pvE[umd_pvEi]); umd_pvEi += 1;
+                (e >= 0) ? (
+                    p = b + UMD_HS + e * UMD_ES;
+                    v = (p[0] === UMD_TY_DIFF) ? 0 : umd_EGet(b, e);
+                    i = ((p[0] === UMD_TY_PAD) && (p[6] <= 0)) ? v : -1;
+                    f = umd_EvFn(b, p[1], i, umd_gnm[0]);
+                    (f !== 0) ? ( umd_Call(f, b[1], p[1], i, umd_gnm[0], v, 0); umd_PrNote(umd_cEnt); r = umd_PrRunning(); );
+                );
+                umd_pvT = t;
+            );
+            ((umd_pvEi >= umd_pvEn) && ((r === 0) || (t - umd_pvT > 10))) ? (
+                memset(umd_pvTE, 0, UMD_PRT); umd_PrState(2);
+                f = (rt > 0) ? rt[2] : 0;
+                umd_IsFn(f) ? (
+                    l = umd_RtList(0);
+                    umd_ev[0] = (umd_pvD && (l > 0)) ? l[0] : Undef; umd_ev[1] = 0;
+                    i = ((f[mSL_CC_Flags] & 1) || (f[mSL_CC_ParCnt] >= 1)) ? 1 : 0;
+                    e = mSL_run_fct(f, i, umd_ev);
+                    (e > 0) ? umd_PrNote(e) : ( mSL_errX = 0; umd_PrErr(b, 898, "onLoad could not be run"); );
+                );
+            );
+        ) :
+        (umd_pvSt === 2) ? ( ((umd_PrRunning() === 0) || (t - umd_pvT > 120)) ? umd_PrDone(b, "loaded"); ) :
+        (umd_pvSt === 3) ? (
+            (umd_pvBad || ((umd_PrRunning() > 0) && (t - umd_pvT > 10))) ? (
+                umd_PrErr(b, 912, (umd_pvBad === 2) ? "onSave : array(...) is expected ; nothing is written" : "onSave failed, or lasts too long ; nothing is written");
+                umd_PrEnd();
+            ) : (umd_PrRunning() === 0) ? umd_PrState(4);
+        ) :
+        (umd_pvSt === 4) ? (
+            (xpt_Ready() === 0) ? (
+                p = umd_PrPad(b);
+                (r = umd_PrText(b, p, umd_pvN)) ? ( umd_PrErr(b, r, "onSave : only numbers, strings and symbols (not End) can be saved ; nothing is written"); umd_PrEnd(); ) :
+                xpt_Ov ? ( umd_PrErr(b, 911, "its preset is too long ; nothing is written"); umd_PrEnd(); ) : (
+                    umd_PrName(b, p, umd_pvN, #umd_pvF); sprintf(#umd_pvH, "%s/%s", #xpt_Folder, #umd_pvF);
+                    xpt_Who = 'umd'; xpt_Flags = 0; xpt_Send(#umd_pvH);
+                    umd_PrState(5);
+                );
+            ) : (t - umd_pvT > 10) ? ( umd_PrErr(b, 911, "its preset can't be written : CMGS-auxiliary.eel is busy"); umd_PrEnd(); );
+        ) : (
+            ((r = xpt_PollFor('umd')) > 0) ? umd_PrDone(b, "saved") :
+            ((r < 0) || (t - umd_pvT > 10)) ? ( umd_PrErr(b, 911, sprintf(#umd_pvG, "the file %s can't be written", #umd_pvH)); umd_PrEnd(); );
+        );
+    );
+);
+// umod(`preset, module ...)
+function umd_OpPreset(b, argc, argv) local(p, c, n, r)
+(
+    r = 0; p = umd_PrPad(b); c = (argc >= 3) ? argv[2] : 0;
+    n = (argc >= 4) ? argv[3] : (p > 0) ? p[9] : 0;
+    (p === 0) ? umd_OpErr(0908, "umod(`preset, module ...) : the module has no presets (key presets of a pad)") :
+    (argc === 2) ? (r = p[9]) :
+    (c === umd_kBusy) ? (r = umd_PrBusy()) :
+    ((c === umd_kIdent) && (argc === 3)) ? (r = mSL_Str_Tmp(umd_PrIdent(b, p, #umd_pvI))) :
+    ((c === umd_kIdent) && mSL_isString(n)) ? ( umd_PrSetIdent(b, p, n); ui_GFXdoNow |= 4; ) :
+    (((c !== umd_kSave) && (c !== umd_kLoad)) || mSL_isString(n) || (n < 1) || (n > UMD_PRN) || (n !== floor(n))) ?
+        umd_OpErr(0909, "umod(`preset, module, `save|`load [, n]) : a number from 1 to 32 ; umod(`preset, module, `ident [, \"x\"]), umod(`preset, module, `busy)") :
+        (r = (c === umd_kSave) ? umd_PrSave(b, n) : umd_PrLoad(b, n));
+    r;
+);
+// umod(`onSave|`onLoad|`action|`changed|`preset, module ...)
+function umd_PrOp(cmd, k, b, argc, argv) local(r, f, rt, p)
+(
+    r = 0; f = (argc >= 3) ? argv[argc - 1] : 0;
+    (cmd === umd_kPreset) ? (r = umd_OpPreset(b, argc, argv)) :
+    (cmd === umd_kChanged) ? ( ((p = umd_PrPad(b)) > 0) ? ( p[10] = (argc >= 3) ? (f != 0) : 1; ui_GFXdoNow |= 4; ); ) :
+    ((argc !== ((cmd === umd_kAction) ? 4 : 3)) || ((f !== 0) && !umd_IsFn(f)) || ((cmd === umd_kAction) && !mSL_isString(argv[2]))) ?
+        umd_OpErr(0893, "umod(`onSave|`onLoad, module, function), umod(`action, module, \"A|B\", function) : a function (or 0) is expected") :
+    ((rt = umd_Rt(k, 1)) <= 0) ? umd_OpErr(0894, "umod : no memory") : (
+        (cmd === umd_kOnSave) ? (rt[1] = f) : (cmd === umd_kOnLoad) ? (rt[2] = f) : (
+            (rt[3] <= 0) ? (rt[3] = mSL_Str_Alloc("")); (rt[3] > 0) ? strcpy(rt[3], argv[2]); rt[4] = f;
+        );
+        (f !== 0) ? umd_AutoScript(k);
+    );
+    r;
+);

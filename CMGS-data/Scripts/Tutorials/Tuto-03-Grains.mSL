@@ -22,7 +22,10 @@
 //   - "Ensemble" : les trois bandes sur les mêmes canaux, 1 à N. Pour qu'elles ne se recollent pas, les canaux du médium et ceux de
 //     l'aigu changent de place entre eux, au hasard, toutes les 5 s (deux effets Scramble). "Séparées" : le grave sur les canaux 1 à N,
 //     le médium sur les N suivants, l'aigu sur les N d'après ; un grain sort alors de trois haut-parleurs. La piste doit avoir 3 x N
-//     canaux.
+//     canaux ;
+//   - "Action" : les présets. Save garde tous ces réglages, et les quatre sons, dans un fichier du dossier Data du projet
+//     (CMGS-INT-Grains-Preset-1.mSL), sous un numéro de 1 à 32 ; Load les reprend. Le titre du module montre le préset en cours, avec
+//     une étoile quand on a changé quelque chose depuis. Un clic droit sur le titre ouvre le même menu.
 //     (La réverbération, elle, se répand toujours sur tous les canaux utilisés.)
 //
 // Un son trop long n'est pas lu en entier : chacun prend au plus 20 % de la mémoire (maxmem, dans la fonction charger), pour
@@ -119,6 +122,7 @@ UserModule "Grains"  show  power Off own
     text   "Canaux par bande, et leur place :"
     pad    canaux   "1|2|4|8|16"
     pad    place    "Ensemble|Séparées"  beside
+    pad    act      "Action"  beside  presets
 End
 ));
 wait(0.5);    // Interstys installe le module
@@ -215,12 +219,18 @@ function raison(r) (
     "ce fichier n'a pas pu être lu";
 );
 
-// un son déposé sur la case i : il remplace celui de la ligne (son début, s'il est trop long), et la lecture commence
-function charger(i, p) local(r, q, s) (
-    q = stralloc(); strcpy(q, p);       // (une copie du chemin, à nous : on va peut-être attendre)
+// le fichier q lu dans la ligne i (son début, s'il est trop long) : 0, ou une erreur
+function lire(i, q) local(r) (
     r = settings(`Line, `grains, `:, lignes[i], `file, q, `maxmem, 20);
     // plus assez de mémoire pour l'ancien son et le nouveau ensemble : on retire l'ancien, et l'on recommence
     (r == 2610) ? ( vider(i); wait(1.5); r = settings(`Line, `grains, `:, lignes[i], `file, q, `maxmem, 20); );
+    r;
+);
+
+// un son déposé sur la case i : il remplace celui de la ligne, et la lecture commence
+function charger(i, p) local(r, q, s) (
+    q = stralloc(); strcpy(q, p);       // (une copie du chemin, à nous : on va peut-être attendre)
+    r = lire(i, q);
     (r == 0) ? (
         joue[i] = 1; umod(`power, M, 1); jouer(); conseil();
         s = call(`maxlen, `grains, lignes[i]);
@@ -287,6 +297,34 @@ umod(`on, M, `sons, -1, `right, function (ev) ( plein(ev[`cell]) ? menu(ev[`cell
 umod(`on, M, `canaux, function (ev) ( sorties(); ));
 umod(`on, M, `place, function (ev) ( sorties(); ));
 umod(`on, M, `power, function (ev) ( jouer(); ));
+
+// Les présets (le pad "act", avec presets) : Interstys garde les curseurs et les pads, puis les redonne et appelle leurs fonctions. Il
+// ne connaît pas les sons : ces deux fonctions s'en chargent. La première rend ce qu'il faut garder : un numéro de version, puis pour
+// chaque case le chemin de son fichier et son état (1 Play, + 2 Mute, + 4 Solo) ; la seconde reçoit la même chose, à la fin d'un Load.
+umod(`onSave, M, function () local(i, d) (
+    d = array(1, "", 0, "", 0, "", 0, "", 0); i = 0;
+    while (i < 4) (
+        d[1 + 2 * i] = call(`file, `grains, lignes[i]);
+        d[2 + 2 * i] = joue[i] + (call(`status, `grains, lecteurs[i]) & 6);
+        i += 1;
+    );
+    d;
+));
+umod(`onLoad, M, function (d) local(i, p, e, r, faute) (
+    faute = 0; i = 0;
+    while ((d != $undef) && (i < 4)) (
+        p = d[1 + 2 * i]; e = d[2 + 2 * i];
+        (strlen(p) == 0) ? ( plein(i) ? vider(i); ) :
+        (strcmp(p, call(`file, `grains, lignes[i])) != 0) ? (
+            r = lire(i, p);
+            (r != 0) ? ( vider(i); faute = r; aide(sprintf(0, "Son %d, erreur %04d : %s.", i + 1, r, raison(r))); );
+        );
+        joue[i] = e & 1; regler(i, `mute, e & 2); regler(i, `solo, e & 4);
+        i += 1;
+    );
+    jouer();
+    (faute == 0) ? conseil();
+));
 
 // Au premier dépôt, l'instance "grains" n'existe pas : on la crée. À la réouverture du projet, Interstys l'a retrouvée, avec ses
 // fichiers : on ne fait que lire ses réglages.

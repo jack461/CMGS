@@ -35,6 +35,12 @@ def expand(path):
                 if m:
                     suppress = bool(int(m.group(1)))
                     continue
+                # (2026-12-28) an include in one part only : part == 2 ? include("...")
+                m = re.match(r'(\w+)\s*(!=|==)\s*(-?\d+)\s*\?\s*(include\(.*)$', stmt)
+                if m:
+                    if not evalcond('%s %s %s' % (m.group(1), m.group(2), m.group(3))):
+                        continue
+                    stmt = m.group(4)
                 m = re.match(r'include\("([^"]+)"\)', stmt)
                 if m:
                     if not suppress:

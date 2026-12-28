@@ -153,6 +153,13 @@
                                             the object not made active
     The host keeps a slot of mm_usr_prot : umd_prot = its index (umd_list is written in it).
 
+    (2026-12-28, the user) The presets of a module : a pad with the key presets (its last cell : the menu Action) ; the values of
+    the module in files (UserModule "name" preset n "ident" name value ... onLoad ... End) : see mSL_UserPresets, included by
+    the part 2. In this pad : 9 the number of the preset, 10 1 : changed since (*), 14 the place of the identification (UMD_IDL
+    characters, 0 : the end), 15 + 8 ; kept when the module is defined again, saved with the project. In umd_wk, op 3 : the length and
+    the characters of the name of the module, of the identification, the number, then the pairs (name, its value : 0 number, 1
+    symbol, 2 length characters), 0, the count of the words of onLoad, these words.
+
     Errors 0882 ... 0890 (in the log, "ERR: 0882    Espaces settings (word n) : UserModule : ...", and the notes of "? n").
 */
 
@@ -271,6 +278,11 @@ UMD_MXGAP = 8; // (2026-12-16 : the matrices side by side, the space between the
 // configuration of the source found by umd_MxSrc
 umd_mxC = make_array(UMD_DMX * UMD_DMX); umd_mxCc = -1; umd_mxCk = 0; umd_mcf = 0;
 umd_kConfig = mSL_symbol("config");
+// (2026-12-28, the user) the presets (mSL_UserPresets)
+UMD_IDL = 24; umd_pvMenu = 0; umd_cEnt = 0; #umd_hostC = "GMS";
+umd_kPresets = mSL_symbol("presets"); umd_kPreset = mSL_symbol("preset"); umd_kOnSave = mSL_symbol("onSave");
+umd_kOnLoad = mSL_symbol("onLoad"); umd_kChanged = mSL_symbol("changed"); umd_kAction = mSL_symbol("action");
+umd_kBusy = mSL_symbol("busy"); umd_kSave = mSL_symbol("save"); umd_kLoad = mSL_symbol("load"); umd_kIdent = mSL_symbol("ident");
 strcpy(#umd_mf, "%.2f"); strcpy(#umd_mi, "");
 strcpy(#umd_dShow, "");
 strcpy(#umd_on, "");                            // (step 4) the name of a module, umod(..., "name" ...)
@@ -279,7 +291,8 @@ strcpy(#umd_on, "");                            // (step 4) the name of a module
 // at each interaction (a new thread each : mSL_run_fct), its script launched with it (script "file"). The runtime of the
 // module k : a dynamic block 'umdr' of UMD_RSZ words, in umd_list[0] (a block 'umdt' of UMD_IDMX + 1 words, its word k),
 // kept from the GC through umd_list ; not saved (its script gives it again) :
-//     0 the generic function (0 : none)   1 ... 3 0
+//     0 the generic function (0 : none)   1, 2 onSave, onLoad   3, 4 the items of the script in the menu Action (a string),
+//     their function (2026-12-28)   5 0
 //     UMD_RON : the functions of the elements, UMD_RNON x (the name of the element, its cell (-1 : any), the gesture (0 :
 //               any), the function)
 //     UMD_RVL : the own values of the elements (by their index), UMD_EMX x (a string : the text of a text, the line of a
@@ -287,7 +300,7 @@ strcpy(#umd_on, "");                            // (step 4) the name of a module
 //               1 a number given, 2 a line to apply ; 0)
 //     UMD_RPD : the events of the sliders and dials, UMD_EMX x (the value, the time of the last one sent, the gesture of
 //               the one pending, 0 : none) : one every UMD_EVDT s at most, the last value always sent (umd_EvFlush)
-UMD_RNON = 32; UMD_RON = 4; UMD_RVL = UMD_RON + 4 * UMD_RNON; UMD_RPD = UMD_RVL + 4 * UMD_EMX;
+UMD_RNON = 32; UMD_RON = 6; UMD_RVL = UMD_RON + 4 * UMD_RNON; UMD_RPD = UMD_RVL + 4 * UMD_EMX;
 UMD_RSZ = UMD_RPD + 3 * UMD_EMX;
 UMD_EVDT = 0.1;
 // the gestures : 8 for the right button, 1 Cmd, 2 Shift, 4 Alt (`left, `Alt_left, `Cmd_Shift_right ...) ; `key : a line
@@ -403,7 +416,7 @@ function umd_IsElKey(w)
     (w === umd_kCells) || (w === umd_kRoles) || (w === umd_kLines) || (w === umd_kLabel) || (w === umd_kFmt) ||
     (w === umd_kMin) || (w === umd_kMax) || (w === umd_kDefault) || (w === umd_kBind) || (w === umd_kConf) ||
     (w === umd_kInit) || (w === umd_kRows) || (w === umd_kCols) || (w === umd_kScale) || (w === umd_kLevels) || (w === umd_kBeside) ||
-    (w === umd_kGroups);
+    (w === umd_kGroups) || (w === umd_kPresets);
 );
 // a word of the module : a kind, a key, End
 function umd_IsKey(w)
@@ -503,7 +516,7 @@ function umd_Bind(p) local(w, o, n, s, i, k)
 );
 
 // a key of the element e (the word w, not read yet) : 1 if it is one (read), 0 otherwise
-function umd_ElKey(e, w) local(p, k, r, v, m, mm)
+function umd_ElKey(e, w) local(p, k, r, v, m, mm, i)
 (
     p = umd_el + e * UMD_ES; k = p[0]; r = 1;
     m = (1 << UMD_TY_SLIDER) | (1 << UMD_TY_DIAL) | (1 << UMD_TY_VALUE); // (label, fmt, min, max, default)
@@ -516,6 +529,17 @@ function umd_ElKey(e, w) local(p, k, r, v, m, mm)
         umd_Next();
         umd_KeyFor(w, k, 1 << UMD_TY_PAD) ? (
             ((e > 0) && ((p - UMD_ES)[0] === UMD_TY_PAD)) ? (p[7] = 1) : umd_Fail(0883, "beside : a pad is expected just before this one");
+        );
+    ) :
+    // (2026-12-28, the user) the menu Action of the presets : its last cell
+    (w === umd_kPresets) ? (
+        umd_Next();
+        umd_KeyFor(w, k, 1 << UMD_TY_PAD) ? (
+            i = 0; v = 0; loop(umd_ne, (umd_el[i * UMD_ES + 15] & 8) ? (v = 1); i += 1;);
+            v ? umd_Fail(0883, "presets : one pad of the module only") :
+            (umd_cn + UMD_IDL > UMD_CMX) ? umd_Fail(0886, "the texts of the module are too long") : (
+                p[15] |= 8; p[14] = umd_cn; memset(umd_ch + umd_cn, 0, UMD_IDL); umd_cn += UMD_IDL;
+            );
         );
     ) :
     // (2026-12-24, the user) the dials from this one on : in n groups side by side
@@ -621,6 +645,7 @@ function umd_ElEnd(e) local(p, k)
     ((e >= 0) && (umd_err === 0)) ? (
         p = umd_el + e * UMD_ES; k = p[0];
         ((k === UMD_TY_PAD) && (p[3] <= 0)) ? umd_Fail(0887, "pad : its cells are expected (\"A|B|C\", or cells \"A|B|C\")") :
+        ((p[15] & 8) && (p[4] > 0)) ? umd_Fail(0883, "presets : a pad without bind") :
         ((k === UMD_TY_PAD) && (umd_CellCnt(umd_ch, p[2], p[3]) > UMD_PADC)) ? (
             sprintf(#umd_m, "pad : %d cells at most", UMD_PADC);
             umd_Fail(0887, #umd_m);
@@ -657,17 +682,45 @@ function umd_Put(rm) local(s, c0, b, e, p)
             b[0] = 'umd1'; b[1] = 0; b[2] = s; b[3] = umd_ne;
             b[4] += c0; b[6] += c0; b[8] += c0; // (the offsets : from the block)
             memcpy(b + UMD_HS, umd_el, umd_ne * UMD_ES);
-            e = 0; loop(umd_ne, p = b + UMD_HS + e * UMD_ES; p[2] += c0; p[12] += c0; e += 1;);
+            e = 0; loop(umd_ne, p = b + UMD_HS + e * UMD_ES; p[2] += c0; p[12] += c0; (p[15] & 8) ? (p[14] += c0); e += 1;);
             (umd_cn > 0) ? memcpy(b + c0, umd_ch, umd_cn);
             umd_wn += 2 + s;
         );
     );
 );
 
-// A block UserModule (its word read) : read up to End, or the first word that is not its own
-function umd_Tb() local(w, go, e, k, rm)
+// (2026-12-28) a preset (its word read ; the name of the module in umd_ch) : UserModule "name" preset n ["ident"], the pairs
+// name value, onLoad and its words, up to End : staged, op 3 (see the header)
+function umd_Wk(x) ( (umd_wn >= UMD_WMX) ? umd_Fail(0886, "these settings are too long") : ( umd_wk[umd_wn] = x; umd_wn += 1; ); );
+function umd_WkS(s) local(i, n)
 (
-    umd_ne = 0; umd_cn = 0; rm = 0; e = -1;
+    n = min(UMD_TMX, strlen(s)); umd_Wk(n);
+    i = 0; loop(n, umd_Wk(str_getchar(s, i, 'cu')); i += 1;);
+);
+function umd_WkV(w) ( mSL_isString(w) ? ( umd_Wk(2); umd_WkS(w); ) : ( umd_Wk(umd_IsIdt(w) ? 1 : 0); umd_Wk(w); ); );
+function umd_PrTb() local(w, h, i, c, n)
+(
+    n = floor(umd_Num("preset", 1, 32));
+    h = umd_wn; umd_Wk(3); umd_Wk(0);
+    umd_Wk(umd_hd[5]); i = 0; loop(umd_hd[5], umd_Wk(umd_ch[umd_hd[4] + i]); i += 1;);
+    mSL_isString(umd_Peek()) ? umd_WkS(umd_Next()) : umd_Wk(0);
+    umd_Wk(n); c = -1; // (the place of the count of the words of onLoad)
+    while ((umd_err === 0) && ((w = umd_Next()) !== umd_kEnd) && (w !== umd_kEnd2)) (
+        (w === umd_kEof) ? umd_Fail(0907, "preset : End is expected") :
+        (c >= 0) ? ( (umd_IsIdt(w) || mSL_isString(w) || umd_IsNum(w)) ? ( umd_WkV(w); umd_wk[c] += 1; ) : umd_Fail(0907, "preset : onLoad : numbers, strings or symbols are expected"); ) :
+        (w === umd_kOnLoad) ? ( umd_Wk(0); c = umd_wn; umd_Wk(0); ) :
+        umd_IsIdt(w) ? (
+            umd_Wk(w); w = umd_Next();
+            (mSL_isString(w) || (umd_IsNum(w) && (w !== mSL_cstMinus))) ? umd_WkV(w) : umd_Fail(0907, "preset : a value (a number, a string) is expected after the name of an element");
+        ) : ( sprintf(#umd_m, "preset : the name of an element is expected, not %s", umd_Word(w)); umd_Fail(0907, #umd_m); );
+    );
+    (umd_err === 0) ? (umd_wk[h + 1] = umd_wn - h - 2) : (umd_wn = h);
+);
+
+// A block UserModule (its word read) : read up to End, or the first word that is not its own
+function umd_Tb() local(w, go, e, k, rm, pr)
+(
+    umd_ne = 0; umd_cn = 0; rm = 0; pr = 0; e = -1;
     memset(umd_hd, 0, UMD_HS); umd_hd[10] = 8;
     w = umd_Peek();
     (mSL_isString(w) || (umd_IsIdt(w) && !umd_IsKey(w))) ? (
@@ -685,6 +738,7 @@ function umd_Tb() local(w, go, e, k, rm)
         (w === umd_kScript) ? ( umd_Next(); umd_Text("script"); umd_hd[8] = umd_to; umd_hd[9] = umd_tl; ) :
         (w === umd_kColumns) ? ( umd_Next(); umd_hd[10] = floor(umd_Num("columns", 1, 16)); ) :
         (w === umd_kRemove) ? ( umd_Next(); rm = 1; ) :
+        ((w === umd_kPreset) && (e < 0)) ? ( umd_Next(); umd_PrTb(); pr = 1; go = 0; ) : // (2026-12-28)
         (w === umd_kPower) ? (
             umd_Next(); w = umd_Peek();
             ((w === umd_kPwOff) || (w === umd_kPwOff2)) ? ( umd_Next(); umd_hd[11] = 2; ) :
@@ -714,7 +768,7 @@ function umd_Tb() local(w, go, e, k, rm)
         k = 0; e = 0; loop(umd_ne, ((umd_el[e * UMD_ES] === UMD_TY_DIFF) && (umd_el[e * UMD_ES + 4] > 0)) ? (k = 1); e += 1;);
         !k ? umd_Fail(0872, "menu Configurations : the module needs a diffusion bound to a projector (diffusion ... bind Projector n)");
     );
-    (umd_err === 0) ? umd_Put(rm);
+    ((umd_err === 0) && !pr) ? umd_Put(rm);
     umd_err;
 );
 
@@ -1155,6 +1209,7 @@ function umd_Gest(right)
 // frees it after the thread) ; a function without parameter : nothing ; error 0898 in the log if it cannot run
 function umd_Call(f, k, a0, a1, a2, a3, a4) local(n, ev)
 (
+    umd_cEnt = 0; // (the thread started : mSL_UserPresets)
     umd_IsFn(f) ? (
         n = ((f[mSL_CC_Flags] & 1) || (f[mSL_CC_ParCnt] >= 1)) ? 1 : 0;
         ev = n ? mSL_Dyn_Alloc(12, mSL_MT_Data, mSL_StM_FlClear) : 0;
@@ -1167,7 +1222,7 @@ function umd_Call(f, k, a0, a1, a2, a3, a4) local(n, ev)
                 ev[6] = umd_ekGest; ev[7] = a2; ev[8] = umd_ekVal;  ev[9] = a3; ev[10] = umd_ekErr; ev[11] = a4;
             );
             umd_ev[0] = ev; umd_ev[1] = 0;
-            (mSL_run_fct(f, n, umd_ev) <= 0) ? (
+            ((umd_cEnt = mSL_run_fct(f, n, umd_ev)) <= 0) ? (
                 sprintf(#umd_dm, "ERR: 0898    User module : a function could not be run (no thread, or error %04d)", mSL_errX);
                 mSL_log(SysLogBox, #umd_dm);
                 mSL_ErrNote(0898, #umd_dm);
@@ -1215,8 +1270,36 @@ function umd_EvSym(b, sym, cell, gest, val, err) local(rt, f, i, c)
         mSL_log(SysLogBox, #umd_dm);
     );
 );
-// an interaction with the element e of the module b
-function umd_Event(b, e, cell, gest, val, err) ( umd_EvSym(b, (b + UMD_HS + e * UMD_ES)[1], cell, gest, val, err); );
+// (2026-12-28, the user) the presets : the pad of the module b that has the menu Action (0 : none) ; its identification into s ;
+// the title of the module, "Grains Preset 17 *"
+function umd_PrPad(b) local(e, p, r)
+(
+    r = 0; e = 0;
+    loop((b > 0) ? b[3] : 0, p = b + UMD_HS + e * UMD_ES; ((p[0] === UMD_TY_PAD) && (p[15] & 8)) ? (r = p); e += 1;);
+    r;
+);
+function umd_PrIdent(b, p, s) local(n, a)
+(
+    a = b + p[14]; n = 0; while ((n < UMD_IDL) && (a[n] > 0)) (n += 1;);
+    (n > 0) ? umd_Chars(b, p[14], n, s) : strcpy(s, "Preset");
+    s;
+);
+function umd_PrTitle(b, s) local(p)
+(
+    umd_Name(b, s); p = umd_PrPad(b);
+    ((p > 0) && (p[9] > 0)) ? ( strcat(s, " "); strcat(s, umd_PrIdent(b, p, #umd_pvI)); strcat(s, sprintf(#umd_pvG, " %d%s", p[9], p[10] ? " *" : "")); );
+    s;
+);
+// an interaction with the element e of the module b (a preset : changed since, but a right clic on a pad)
+function umd_Event(b, e, cell, gest, val, err) local(p, i, r)
+(
+    p = umd_PrPad(b);
+    ((p > 0) && !p[10]) ? (
+        r = 0; i = 8; loop(8, (umd_gnm[i] === gest) ? (r = 1); i += 1;);
+        (!r || ((b + UMD_HS + e * UMD_ES)[0] !== UMD_TY_PAD)) ? ( p[10] = 1; ui_GFXdoNow |= 4; );
+    );
+    umd_EvSym(b, (b + UMD_HS + e * UMD_ES)[1], cell, gest, val, err);
+);
 // (2026-12-23, the user) a file dropped on the window of the host at x, y (mouse_x, mouse_y) : 1, a sound file, noted for the
 // module drawn there (umd_Show) ; 0 : another file
 function umd_DropFile(s, x, y)
@@ -1476,7 +1559,7 @@ function umd_Install(src, s, k) local(b)
 // a definition staged (src, s words) : the module of the same name replaced (its id kept), or a new id
 // (step 4) its script launched when the module is new or when its script changed ; a module replaced : its own values
 // cleared (its functions kept : they name its elements)
-function umd_Define(src, s) local(k, ok, old, go, b)
+function umd_Define(src, s) local(k, ok, old, go, b, p, q)
 (
     umd_Chars(src, src[4], src[5], #umd_dn);
     k = umd_ListOk() ? umd_Find(src + src[4], src[5]) : -1;
@@ -1485,7 +1568,12 @@ function umd_Define(src, s) local(k, ok, old, go, b)
     go = (old <= 0) || !umd_SameScript(old, src);
     ok = (k > 0) ? umd_Install(src, s, k) : 0;
     ok ? (
-        (old > 0) ? umd_RtClear(k, 0);
+        (old > 0) ? (
+            umd_RtClear(k, 0);
+            // (2026-12-28) its preset kept
+            b = umd_list[k];
+            (((p = umd_PrPad(old)) > 0) && ((q = umd_PrPad(b)) > 0)) ? ( q[9] = p[9]; q[10] = p[10]; memcpy(b + q[14], old + p[14], UMD_IDL); );
+        );
         umd_noFn[k] = 0; // (2026-12-14)
         go ? umd_ScriptGo(k);
         sprintf(#umd_dm, "User module \"%s\" : %d element%s (module %d)", #umd_dn, src[3], (src[3] > 1) ? "s" : "", UMD_M0 + k);
@@ -1756,7 +1844,8 @@ function umd_Frame() local(p, op, s, chg, k, i, b, t)
         umd_rdy = 0; p = 0;
         while (p < umd_wn) (
             op = umd_wk[p]; s = umd_wk[p + 1];
-            (op === 1) ? umd_Define(umd_wk + p + 2, s) : (op === 2) ? umd_Remove(umd_wk + p + 2, s);
+            (op === 1) ? umd_Define(umd_wk + p + 2, s) : (op === 2) ? umd_Remove(umd_wk + p + 2, s) :
+            ((op === 3) && (umd_pvQn + 1 + s <= UMD_WMX)) ? ( umd_pvQ[umd_pvQn] = s; memcpy(umd_pvQ + umd_pvQn + 1, umd_wk + p + 2, s); umd_pvQn += 1 + s; ); // (2026-12-28, a preset : umd_PrFrame)
             p += 2 + s;
         );
         umd_wn = umd_wn0 = 0;
@@ -2038,6 +2127,8 @@ function umd_PadEl(b, p, pad) local(labs, colrs, o, n, s, cur, i, j, c, zz, q, k
         ui_jpad_lock(pad, i, 0);
         i += 1;
     );
+    // (2026-12-28) the menu Action of the presets : the last cell
+    (p[15] & 8) ? ui_jpad_role(pad, umd_pn - 1, ui_jpad_rl_action);
     // the roles of the user (roles "..."), over those
     (p[13] > 0) ? ui_jpad_roles_set(pad, 0, umd_Chars(b, p[12], p[13], #umd_t));
     zz = control_jpad(pad);
@@ -2057,6 +2148,7 @@ function umd_PadEl(b, p, pad) local(labs, colrs, o, n, s, cur, i, j, c, zz, q, k
     (zz > 0) ? (
         ui_GFXdoNow |= 4;
         i = pad[ui_jpad_last] - 1;
+        ((p[15] & 8) && (i === umd_pn - 1)) ? ( (zz & (ui_jpad_ev_lmc | ui_jpad_ev_rmc)) ? (umd_pvMenu = b[1]); ) :
         ((zz & (ui_jpad_ev_lmc | ui_jpad_ev_rmc)) && (i >= 0) && (i < umd_pn)) ? (
             umd_Touch(b);
             rb = (zz & ui_jpad_ev_rmc) !== 0;
@@ -2282,7 +2374,9 @@ function umd_Show(igb) local(k, b, ne, e, p, th, hneed, h, zzmi, np, nd, dpar, q
             // below) : its menu (menu Configurations)
             rc = zzmi && (b > 0) && (b[13] > 0) && ui_click(2) && !(mouse_cap & 8); umd_rcBusy = 0;
             zzmi ? ( ui_push(); ui_color(Col_Frame); ui_border(); ui_pop(); );
-            (b > 0) ? umd_Name(b, #umd_st) : sprintf(#umd_st, "User module %d (not defined)", k);
+            // (2026-12-28) a right clic on its title : the menu Action of its presets
+            ((b > 0) && zzmi && (umd_PrPad(b) > 0) && ui_click(2) && !(mouse_cap & 8) && (uix_mouse_y < ui_top() + ui_jd_ctgr)) ? ( umd_pvMenu = k; rc = 0; );
+            (b > 0) ? umd_PrTitle(b, #umd_st) : sprintf(#umd_st, "User module %d (not defined)", k);
             // (2026-12-13, the user) its button On/Off (power ; ui_jpow of ui-lib : 1 On, 2 Off)
             ui_jpow = ((b > 0) && (b[11] > 0)) ? b[12] : 0;
             control_group(#umd_st);
@@ -2743,6 +2837,8 @@ function umd_OpDots(b, e, p, argc, argv) local(m, c, i, v, bad)
     );
     0;
 );
+// (2026-12-28, the user) the presets (umd_PrFrame, umd_ThrEnd, umd_PrOp)
+<? umd_part == 2 ? include("CMGS-libs/mSL_UserPresets.jsfx-inc"); ?>
 // umod(...) : see above
 function umd_Op(argc, argv) local(cmd, k, b, e, p, r, rt, f, cell, gest, q, i, fi)
 (
@@ -2752,9 +2848,12 @@ function umd_Op(argc, argv) local(cmd, k, b, e, p, r, rt, f, cell, gest, q, i, f
     b = umd_Blk(k);
     ((cmd !== umd_kSet) && (cmd !== umd_kGet) && (cmd !== umd_kApply) && (cmd !== umd_kOn) && (cmd !== umd_kHandler) &&
         (cmd !== umd_kRun) && (cmd !== umd_kPower) && (cmd !== umd_kShow) && (cmd !== umd_kSize) && (cmd !== umd_kBind) &&
-        (cmd !== umd_kMenu) && (cmd !== umd_kDots)) ?
-        umd_OpErr(0891, "umod(`set|`get|`apply|`on|`handler|`run|`power|`show|`menu|`dots|`size|`bind, module ...) : a command is expected") :
+        (cmd !== umd_kMenu) && (cmd !== umd_kDots) && (cmd !== umd_kPreset) && (cmd !== umd_kOnSave) && (cmd !== umd_kOnLoad) &&
+        (cmd !== umd_kChanged) && (cmd !== umd_kAction)) ?
+        umd_OpErr(0891, "umod(`set|`get|`apply|`on|`handler|`run|`power|`show|`menu|`dots|`size|`bind|`preset|`onSave|`onLoad|`changed|`action, module ...) : a command is expected") :
     (b <= 0) ? umd_OpErr(0892, "umod(..., module ...) : no user module of this name, id or number") :
+    ((cmd === umd_kPreset) || (cmd === umd_kOnSave) || (cmd === umd_kOnLoad) || (cmd === umd_kChanged) || (cmd === umd_kAction)) ?
+        (r = umd_PrOp(cmd, k, b, argc, argv)) :
     (cmd === umd_kPower) ? (
         (b[11] <= 0) ? umd_OpErr(0900, "umod(`power, module [, on]) : the module has no button On/Off (power in its description)") :
         ((argc > 3) || ((argc === 3) && mSL_isString(argv[2]))) ? umd_OpErr(0900, "umod(`power, module [, on]) : on is a number (0 : Off)") : (
