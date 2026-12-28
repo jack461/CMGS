@@ -950,6 +950,11 @@ pas relu à l'ouverture : les valeurs du projet l'emportent.
 Le code : `mSL_UserPresets.jsfx-inc`, inclus par la partie 2 de `mSL_UserModules`. L'hôte appelle `umd_PrFrame()` après `umd_Frame()`, `umd_ThrEnd(fil, ok)`
 après `mcon_End` (la valeur rendue par `onSave`), et donne son code, `#umd_hostC`. Erreurs 0907 à 0913. Tests Ex-1074 (Interstys), Ex-3047 (Espaces).
 
+Identification ? (étape 3, 28 décembre 2026), la dernière entrée du menu Action : les identifications qui ont des présets, dans le projet et dans
+`REAPER/Data/CMGS-data/Presets` (notées « CMGS »). Pour chacune : la prendre (Use it), ou charger un de ses présets. La liste vient de `CMGS-auxiliary.eel` 1.13
+(commande 34 : les fichiers d'un dossier d'après le début de leur nom ; `umd_IdAsk`, `umd_IdRead`) ; 32 identifications au plus. Un préset se met dans
+le dossier commun en y copiant son fichier ; les sons du projet (`<ProjectDir>/…`) ne le suivent pas.
+
 L'aide a deux tampons de 8192 mots : celui où l'on écrit (`umd_hlB`), copié par `` `show `` dans celui que l'on affiche (`umd_hlS`). Une seule est affichée
 à la fois ; le module s'agrandit s'il le faut et si le panneau a la place. Le premier clic, n'importe où, l'enlève et ne fait rien d'autre (`umd_HlFrame`,
 avant le dessin des panneaux). Erreur 0913.
@@ -965,7 +970,7 @@ Les touches (`onKey`, `umd_KeyGo`) : `key` est le code de `gfx_getchar`, celui d
 
 La fonction tourne dans un processus : sa réponse arrive après l'image où la touche est tapée. La touche est donc prise tout de suite ; si la fonction
 rend 0, elle est tapée de nouveau à l'image suivante (`umd_KeyIn`, environ 30 ms plus tard), sans la fonction, pour les niveaux d'après : le module, le
-panneau, l'onglet, le plugin. Elle est perdue si la réponse vient après 1 s (`UMD_KYT`), si la souris a quitté le module, ou en cas d'erreur ; 16 touches
+panneau, l'onglet, le plugin. Elle est perdue si la réponse vient après 1 s (`UMD_KYDT`), si la souris a quitté le module, ou en cas d'erreur ; 16 touches
 en attente au plus.
 
 Les exemples : Grains 1.0, 2.0 et 3.0, et Morphing (Tuto-02) dans Espaces. Trois points à y voir. Un choix dans un menu ouvert par un clic droit ne met pas
