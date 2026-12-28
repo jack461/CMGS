@@ -944,7 +944,8 @@ après `mcon_End` (la valeur rendue par `onSave`), et donne son code, `#umd_host
 Les exemples : Grains 1.0, 2.0 et 3.0, et Morphing (Tuto-02) dans Espaces. Trois points à y voir. Un choix dans un menu ouvert par un clic droit ne met pas
 l'étoile : le script appelle `` umod(`changed, M) ``. Dans Morphing, un clic sur une case lance une action : pendant un Load, la fonction du pad ne
 fait rien (`` umod(`preset, M, `busy) ``), c'est `onLoad` qui lance la cible, une seule fois, quand tout est rendu. `onSave` y rend un bloc de `malloc`,
-de la taille voulue (le tirage de « Hasard »).
+de la taille voulue (le tirage de « Hasard »). `onRandom` : les trois Grains déplacent les curseurs d'au plus x % de leur course ; Morphing envoie x % des
+entrées de la cible sur une autre sortie, à puissance égale.
 
 ### Et dans le GamePlayer ?
 
