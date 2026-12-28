@@ -1,0 +1,117 @@
+// Tuto-05-Semis.mSL : un premier module utilisateur pour le Game Master.
+// Déposez ce fichier dans la fenêtre du Game Master (en haut, ou avec Alt) : il crée le module utilisateur "Semis" et l'ouvre dans l'onglet
+// courant. Il sème des clips du projet : à des instants irréguliers, il en choisit un au hasard dans une suite de numéros, et le joue.
+//   - "Départ" / "Arrêt" ; la touche "p", la souris sur le module, fait la même chose ; "Un" joue un seul clip ;
+//   - "Densité" : les clips par seconde, en moyenne ; "Hasard" : l'irrégularité des instants, en % ;
+//   - "Clip" : le premier numéro ; "Nombre" : combien de numéros, à partir de lui ; seuls les clips qui existent sont choisis ; s'il n'y en a
+//     aucun dans cette suite, "Clip" va tout seul au premier clip qui suit, dans le projet ;
+//   - "Volume" : en dB ; "Écart" : le hasard du volume, en dB, au-dessous de ce volume ;
+//   - "Vitesse" : la vitesse de lecture ; "Dispers." : son hasard, en demi-tons, de part et d'autre ; "Envers" : la part des clips lus
+//     à l'envers, en % ; "Durée" : la durée jouée, en secondes ;
+//   - "Action" : l'aide ("?" aussi), les présets (fichiers CMGS-GMS-Semis-Preset-1.mSL..., dans le dossier Data du projet), Random.
+//
+// Le Game Master n'a pas de réglage à relier aux éléments (bind) : tout passe par les fonctions du script, qui jouent avec play(...).
+// Pour changer ce que fait le module, changez la fonction "semer", ci-dessous.
+// Pour le retirer : settings(data( UserModule "Semis" remove End )), ou le menu Studio, Action, Delete a user module.
+
+settings(data(
+UserModule "Semis"  show
+    text   etat    "Arrêté."
+    pad    marche  "Départ|Arrêt|Un"
+    pad    act     "Action"  beside  presets
+    dial   dens    label "Densité"   fmt "%.2f /s"  min 0.05  max 30    default 1     scale log
+    dial   hasard  label "Hasard"    fmt "%.0f %%"  min 0     max 100   default 70
+    dial   clip    label "Clip"      fmt "%.0f"     min 0     max 9999  default 0
+    dial   nombre  label "Nombre"    fmt "%.0f"     min 1     max 1000  default 20    scale log
+    dial   volume  label "Volume"    fmt "%.1f dB"  min -48   max 12    default -6
+    dial   ecart   label "Écart"     fmt "%.1f dB"  min 0     max 40    default 6
+    dial   vitesse label "Vitesse"   fmt "%.2f"     min 0.1   max 8     default 1     scale log
+    dial   disp    label "Dispers."  fmt "%.1f dt"  min 0     max 24    default 0
+    dial   envers  label "Envers"    fmt "%.0f %%"  min 0     max 100   default 0
+    dial   duree   label "Durée"     fmt "%.2f s"   min 0.02  max 60    default 2     scale log
+End
+));
+wait(0.3);
+
+var M = "Semis";
+// Une variable ext est commune à tous les scripts du plugin : elle change à chaque départ, à chaque arrêt, et quand le fichier est déposé de
+// nouveau ; la boucle qui sème s'arrête dès que ce n'est plus son tour.
+ext semtour = (semtour == $undef) ? 1 : semtour + 1;
+
+function val(nom) ( umod(`get, M, nom); );
+// un hasard entre -1 et 1
+function autour() ( rand(2) - 1; );
+
+// Les clips du projet : le Game Master garde une table de 10000 mots, un par numéro ; 0 : pas de clip (ou pas encore vérifié).
+var infos = get(`JSFX, `clClInfos);
+function existe(c) ( gmem[infos + c] != 0; );
+// un numéro au hasard parmi les clips qui existent dans la suite choisie ; -1 : aucun clip dans le projet
+function choisir() local(c, n, i, k, r) (
+    c = floor(val(`clip) + 0.5); n = min(floor(val(`nombre) + 0.5), 10000 - c);
+    // (un seul parcours : le k-ième clip trouvé remplace le choix une fois sur k ; tous ont la même chance)
+    r = -1; k = 0; i = 0;
+    while (i < n) ( existe(c + i) ? ( k += 1; (rand(k) < 1) ? (r = c + i); ); i += 1; );
+    // aucun : le premier clip qui suit, en revenant à 0 après 9999
+    i = 0;
+    while ((r < 0) && (i < 10000)) ( existe((c + i) % 10000) ? ( r = (c + i) % 10000; umod(`set, M, `clip, r); ); i += 1; );
+    r;
+);
+function raison(e) (
+    (e == 511) ? "aucun FilePlayer libre" : (e == 518) ? "clip introuvable" :
+    (e == 519) ? "pas de configuration de haut-parleurs (table HPConf)" : sprintf(0, "erreur %04d", e);
+);
+
+function semer() local(c, v, r, e) (
+    c = choisir();
+    (c < 0) ? umod(`set, M, `etat, "Aucun clip dans ce projet (ou ils sont encore en cours de vérification).") : (
+        v = max(-48, val(`volume) - rand(val(`ecart)));
+        r = min(10, val(`vitesse) * exp(autour() * val(`disp) * log(2) / 12));
+        (rand(100) < val(`envers)) ? (r = -r);
+        e = play(`clip, c, `vol, v, `rate, r, `dur, val(`duree)); // (0, ou le code de l'erreur)
+        umod(`set, M, `etat, (e == 0) ? sprintf(0, "Clip %d, %.1f dB, vitesse %.2f", c, v, r) : sprintf(0, "Clip %d pas joué : %s", c, raison(e)));
+    );
+);
+
+function boucle() local(moi, h) (
+    moi = semtour;
+    while (moi == semtour) (
+        semer();
+        h = val(`hasard) / 100;
+        // (des durées exponentielles : des instants sans régularité ; mêlées à des durées égales, selon "Hasard")
+        wait(max(0.01, (1 - h - h * log(max(0.0001, rand(1)))) / val(`dens)));
+    );
+);
+function depart() ( semtour += 1; umod(`set, M, `marche, 0); thread(`run, thread(`new, boucle)); );
+function arret() ( semtour += 1; umod(`set, M, `marche, 1); umod(`set, M, `etat, "Arrêté."); );
+
+umod(`on, M, `marche, function (ev) (
+    (ev[`cell] == 0) ? depart() : (ev[`cell] == 1) ? arret() : ( arret(); semer(); );
+));
+
+function varier(nom, x, lo, hi) ( umod(`set, M, nom, max(lo, min(hi, val(nom) * exp(autour() * x / 50)))); );
+umod(`onRandom, M, function (x) (
+    varier(`dens, x, 0.05, 30); varier(`vitesse, x / 2, 0.1, 8); varier(`duree, x, 0.02, 60);
+    umod(`set, M, `hasard, max(0, min(100, val(`hasard) + autour() * x)));
+    umod(`set, M, `ecart, max(0, min(40, val(`ecart) + autour() * x / 5)));
+    umod(`set, M, `disp, max(0, min(24, val(`disp) + autour() * x / 5)));
+    umod(`set, M, `envers, max(0, min(100, val(`envers) + autour() * x)));
+));
+umod(`onHelp, M, function () (
+    umod(`help, M, `clear);
+    umod(`help, M, `title, "Semis : des clips au hasard");
+    umod(`help, M, "Départ, Arrêt : aussi la touche p, la souris sur le module. Un : un seul clip.",
+        "Densité : les clips par seconde. Hasard : l'irrégularité de leurs instants.",
+        "Clip, Nombre : les numéros où choisir, à partir de Clip ; seulement les clips qui existent.",
+        "Volume, Écart : jusqu'à Écart au-dessous de Volume.",
+        "Vitesse, Dispers. : autour de Vitesse, en demi-tons. Envers : la part des clips lus à l'envers.");
+    umod(`help, M, `show);
+));
+umod(`onKey, M, function (touche, ou, a, b, m) (
+    (touche == '?') ? ( umod(`help, M); 1; ) :
+    (touche == 'p') ? ( (val(`marche) == 0) ? arret() : depart(); 1; ) : 0;
+));
+
+// Les valeurs des potentiomètres sont enregistrées avec le projet, et gardées quand ce fichier est déposé de nouveau. Seule la marche
+// recommence : à l'arrêt.
+arret();
+print("Tuto-05 : le module \"Semis\" est prêt.");

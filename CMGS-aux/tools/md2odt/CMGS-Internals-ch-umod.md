@@ -998,23 +998,6 @@ fait rien (`` umod(`preset, M, `busy) ``), c'est `onLoad` qui lance la cible, un
 de la taille voulue (le tirage de « Hasard »). `onRandom` : les trois Grains déplacent les curseurs d'au plus x % de leur course ; Morphing envoie x % des
 entrées de la cible sur une autre sortie, à puissance égale.
 
-### Et dans le GamePlayer ?
-
-C'est faisable avec les mêmes fichiers. Rien n'est écrit. Ce qu'il faut :
-
-1. **Les tables des modules** : `dcbNamesCnt` vaut 200, et `blockDispInverts` a la même taille. Les modules utilisateur ont les
-   numéros 257 à 511 : ces deux tables sont à agrandir, comme dans Interstys.
-2. **Les settings** : `umd_Extract` avant `Set_Table_App`, comme pour les parties GUI et Layout.
-3. **Le jeton.** C'est la vraie différence. Dans le GamePlayer, `@block` et `@gfx` partagent les structures de mSL. `umd_Frame`, et tout
-   geste qui lance une fonction, doivent tenir le jeton (`mSL_tok_take`, `mSL_tok_give`). L'affichage peut s'en passer, à
-   condition de noter l'événement et de le lancer ensuite, dans `umd_Frame`.
-4. **Le dépôt** : la boucle existe et tient déjà le jeton ; il suffit d'y appeler `umd_DropFile`.
-5. **L'enregistrement** : un record de plus dans `@serialize`, qui tient aussi le jeton.
-6. **Les modules `gui`** existants restent : leurs numéros sont différents.
-
-L'intérêt musical viendrait des lectures : `call(...)` pour l'état d'un clip et d'un groupe, et des modules qui jouent avec `play`. Les
-points 1 à 6 d'abord, puis un tutoriel sur le même modèle que celui d'Interstys.
-
 ### Dans ScriptMaster (2026-12-28)
 
 ScriptMaster a les modules utilisateurs, avec leurs présets, l'aide et les touches. Ses onglets sont ceux de `mSL_Panes`, comme dans Espaces ;
@@ -1025,10 +1008,31 @@ Les présets s'appellent `CMGS-SCM-...`.
 
 Tutoriel : `Tuto-04-Pulsation.mSL`. Test : Ex-4002.
 
+### Dans le Game Master (2026-12-28)
+
+Le Game Master a les modules utilisateurs, avec leurs présets (`CMGS-GMS-...`), l'aide et les touches. Il n'a pas les panneaux de `mSL_Panes` :
+comme Interstys, il inclut les deux parties de `mSL_UserModules_Host`. Il n'a pas d'objets à relier (`bind`) : les modules agissent par les
+fonctions de leur script, avec `play(...)` par exemple.
+
+1. **Les tables des modules** : `dcbNamesCnt` vaut 320, `blockDispInverts` a 512 mots. Le sous-menu « User » est en tête des modules du menu
+   Studio ; un article du menu et un numéro de module ne sont donc plus le même nombre (`blockDispIdts`, `blockDispInverts`). Les anciens
+   modules, faits par `gui(...)`, gardent leurs numéros.
+2. **Les settings** : `Set_Table` retire d'abord les blocs `UserModule` (`umd_Extract`). L'évaluateur est inclus après les modules
+   utilisateurs.
+3. **Le jeton.** `@block` et `@gfx` partagent les structures de mSL : `umd_Frame` et `umd_PrFrame` sont appelés avec le jeton, juste après
+   `rmt_Poll`. L'affichage des modules et `@serialize` l'ont déjà. Un menu ouvert garde le jeton, comme les autres menus du Game Master.
+4. **Le dépôt** d'un fichier son : `umd_DropFile`, puis `doneDroppedFile` quand le module l'a pris.
+5. **L'enregistrement** : `umd1`, puis `umv1`, les derniers records.
+6. **La mémoire** : il restait 13 000 mots de mémoire statique, les modules utilisateurs en demandent 250 000 : `options:maxmem` passe de 40 à
+   44 MW. Un tableau refusé a l'adresse 0, et ce qu'on y écrit abîme la mémoire basse : le journal le dit maintenant à la fin de `@init`
+   (erreur 0104). Une instance déjà ouverte garde son ancienne taille : fermer, puis rouvrir le projet.
+
+Tutoriel : `Tuto-05-Semis.mSL`, qui sème des clips au hasard. Test : Ex-2001.
+
 ### Les valeurs des éléments, enregistrées avec le projet (2026-12-28)
 
 Les valeurs propres des éléments sans `bind` (pads, curseurs, potentiomètres, valeurs, matrices du module) sont enregistrées avec le projet, dans
-Interstys, Espaces et ScriptMaster : le record `umv1` (`umd_ValSave`, `umd_ValLoad`), 20 000 mots au plus ; un projet plus ancien n'en a pas. Les textes, et les
+Interstys, Espaces, ScriptMaster et le Game Master : le record `umv1` (`umd_ValSave`, `umd_ValLoad`), 20 000 mots au plus ; un projet plus ancien n'en a pas. Les textes, et les
 noms donnés aux cases par le script, n'y sont pas : le script les redonne.
 
 À l'ouverture, `umd_ValApply` rend ces valeurs aux modules avant que leurs scripts soient lancés. Le script définit alors son module de nouveau :
