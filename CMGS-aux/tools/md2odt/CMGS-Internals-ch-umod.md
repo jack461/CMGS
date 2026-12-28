@@ -905,7 +905,7 @@ dans le projet, puis dans `REAPER/Data/CMGS-data/Presets` ; il n'est écrit que 
 
 ```
 settings(data(
-UserModule "Grains"  preset 3 "Preset"
+UserModule "Grains 1"  preset 3 "Preset"
     taille 150
     place 1
     onLoad  1 "<ProjectDir>/Media/pluie.wav" 1
@@ -938,6 +938,8 @@ projecteurs, demandés en même temps, se remplaceraient ; et une diffusion qui 
 | `` umod(`help, M, `back, 0xRRGGBB [, a]) `` | la couleur du fond, son opacité (0.9) |
 | `` umod(`help, M, `show) ``, `` `hide `` | l'affiche sur le module, l'enlève |
 | `` umod(`onKey, M, function (key, où, a, b, mods) (…)) `` | les touches tapées, la souris sur le module (voir plus bas) ; rend 0 : touche refusée |
+| `` umod(`instance, M, `a [, `b…]) `` | les instances d'Interstys que le module pilote (4 au plus ; 0 : aucune ; erreur 0916) : le module Patch affiche le nom du module et l'ouvre ; à redonner par le script, non sauvé |
+| `` umod(`instance, M) `` | la première, ou 0 |
 | `` umod(`preset, M) `` | le numéro du préset en cours (0 : aucun) |
 | `` umod(`preset, M, `save [, n]) ``, `` `load `` | sauve (sans demander confirmation), charge ; l'opération continue après l'appel |
 | `` umod(`preset, M, `busy) `` | 1 tant qu'elle n'est pas finie |
@@ -959,15 +961,15 @@ Une variable dans un `data` (28 décembre 2026) : `£ nom` est remplacé par la 
 chaîne ou un symbole, avant l'analyse de `settings` : dans tous les blocs, dans toutes les applications (`mSL_DataExt`, appelée par l'évaluateur). La
 valeur est lue à chaque exécution. Erreur 0914. Les variables `ext` sont communes à tous les scripts d'un plugin : un nom propre à chaque module.
 
-Des ressources pour un module (Interstys ; les bus, seul type pour le moment) : `` get(`resource, "Grains", `bus, k) `` réserve, au nom de son
+Des ressources pour un module (Interstys ; les bus, seul type pour le moment) : `` get(`resource, "Grains 1", `bus, k) `` réserve, au nom de son
 propriétaire, son bus de rang `k` (1, 2… ; 1 par défaut) : un bus dont rien ne se sert, depuis le 64 en descendant ; ensuite, toujours le même.
 
 | L'appel | Ce qu'il fait |
 |---|---|
-| `` get(`resource, "Grains", `bus, k) `` | le bus de rang `k` ; `$undef` : aucun bus libre |
-| `` get(`resource, "Grains", `bus, k, n) `` | le bus `n`, s'il n'est à personne (pour un projet plus ancien) ; 0 : un bus libre |
-| `` get(`resource, "Grains", `bus, k, `free) `` | le rend ; son numéro, ou 0 |
-| `` get(`resource, "Grains", `free) `` | rend toutes ses ressources ; leur nombre |
+| `` get(`resource, "Grains 1", `bus, k) `` | le bus de rang `k` ; `$undef` : aucun bus libre |
+| `` get(`resource, "Grains 1", `bus, k, n) `` | le bus `n`, s'il n'est à personne (pour un projet plus ancien) ; 0 : un bus libre |
+| `` get(`resource, "Grains 1", `bus, k, `free) `` | le rend ; son numéro, ou 0 |
+| `` get(`resource, "Grains 1", `free) `` | rend toutes ses ressources ; leur nombre |
 
 Les réservations sont enregistrées avec le projet (bloc `rsv1` : le type, le numéro, le rang, le propriétaire ; un type inconnu est ignoré). Erreur 0915.
 Exemples : les trois Grains. Test Ex-1075.
