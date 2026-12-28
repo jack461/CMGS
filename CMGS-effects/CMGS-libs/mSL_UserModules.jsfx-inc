@@ -304,6 +304,14 @@ strcpy(#umd_on, "");                            // (step 4) the name of a module
 UMD_RNON = 32; UMD_RINS = 8; UMD_RINN = 4; UMD_RON = UMD_RINS + UMD_RINN; UMD_RVL = UMD_RON + 4 * UMD_RNON; UMD_RPD = UMD_RVL + 4 * UMD_EMX;
 UMD_RSZ = UMD_RPD + 3 * UMD_EMX;
 UMD_EVDT = 0.1;
+// (2026-12-28, the user) the own values of the elements without bind (pads, sliders, dials, values, matrices of the module) saved with
+// the project : the record 'umv1' after 'umd1' (umd_ValSave, umd_ValLoad), umd_VLN words of items [the module k, the element e, its
+// kind, n, n words] : a number (n = 1), a matrix (rows + 256 cols, its cells) ; the values of the save (umd_vlS), those loaded (umd_vlL), given to
+// the modules by umd_Frame (umd_ValApply). A module defined again keeps them too, by the names of its elements (umd_ValKeep)
+UMD_VLZ = 20000;
+umd_vlS = make_array(UMD_VLZ); umd_vlSn = 0; umd_vlOut = 0;
+umd_vlL = make_array(UMD_VLZ); umd_vlLn = 0; umd_vlRdy = 0;
+umd_vlH = make_array(4);
 // the gestures : 8 for the right button, 1 Cmd, 2 Shift, 4 Alt (`left, `Alt_left, `Cmd_Shift_right ...) ; `key : a line
 // typed or pasted
 umd_gnm = make_array(16);
@@ -1550,6 +1558,49 @@ function umd_ShowK(k) local(m, r, i, t, tb, n, f, bp, bc, p, d, j, c)
     r;
 );
 
+// the element e of the module b has a value of its own (without bind) : 1 a number, 2 a matrix ; 0 : none (its words in umd_vlQ)
+function umd_ValOwn(b, e) local(p, q)
+(
+    p = b + UMD_HS + e * UMD_ES; umd_vlQ = q = umd_Own(b, e, 0);
+    ((q <= 0) || (p[6] > 0) || (p[4] > 0)) ? 0 :
+    ((p[0] === UMD_TY_PAD) || (p[0] === UMD_TY_SLIDER) || (p[0] === UMD_TY_DIAL) || (p[0] === UMD_TY_VALUE)) ? ((q[2] & 1) ? 1 : 0) :
+    ((p[0] === UMD_TY_MATRIX) && (q[2] === 0) && (q[1] > 0) && (q[3] > 2) && mSL_bl_check(q[3]) && (q[3][-1] >= (q[1] % 256) * floor(q[1] / 256))) ? 2 : 0;
+);
+// (2026-12-28, the user) the module b replaces old (the same id : the same runtime, not cleared yet) : the own values kept, by the name of
+// the element, of the same kind, unless the script gave it another default ; a slider, a dial : within its range ; read
+// first (umd_vkT), given back once the runtime is cleared (umd_ValBack)
+umd_vkT = make_array(4 * UMD_EMX); umd_vkN = 0;
+function umd_ValKeep(old, b) local(e, t, p, r, f, i)
+(
+    umd_vkN = e = 0;
+    loop(old[3],
+        p = old + UMD_HS + e * UMD_ES;
+        ((t = umd_ValOwn(old, e)) && ((f = umd_ElFind(b, p[1])) >= 0)) ? (
+            r = b + UMD_HS + f * UMD_ES;
+            ((r[0] === p[0]) && (r[6] <= 0) && (r[4] <= 0) && ((t === 2) || (((r[15] & 4) === (p[15] & 4)) && (!(r[15] & 4) || (r[11] === p[11]))))) ? (
+                i = umd_vkT + 4 * umd_vkN; i[0] = f; i[1] = t; i[2] = umd_vlQ[1]; i[3] = umd_vlQ[3]; umd_vkN += 1;
+            );
+        );
+        e += 1;
+    );
+);
+function umd_ValBack(b) local(i, f, p, q)
+(
+    i = 0;
+    loop(umd_vkN,
+        f = umd_vkT + 4 * i; p = b + UMD_HS + f[0] * UMD_ES;
+        ((q = umd_Own(b, f[0], 1)) > 0) ? (
+            (f[1] === 2) ? ( q[1] = f[2]; q[2] = 0; q[3] = f[3]; ) : (
+                q[1] = f[2]; q[2] |= 1;
+                (((p[0] === UMD_TY_SLIDER) || (p[0] === UMD_TY_DIAL))) ? ( umd_OwnRange(p); q[1] = max(umd_lo, min(umd_hi, q[1])); );
+                ((p[0] === UMD_TY_PAD) && (q[1] >= umd_CellCnt(b, p[2], p[3]))) ? (q[1] = -1);
+            );
+        );
+        i += 1;
+    );
+    umd_vkN = 0;
+);
+
 // the module src (s words) installed under the id k : a new block ; 1, or 0 (no memory)
 function umd_Install(src, s, k) local(b)
 (
@@ -1570,7 +1621,9 @@ function umd_Define(src, s) local(k, ok, old, go, b, p, q)
     ok = (k > 0) ? umd_Install(src, s, k) : 0;
     ok ? (
         (old > 0) ? (
+            umd_ValKeep(old, umd_list[k]);
             umd_RtClear(k, 0);
+            umd_ValBack(umd_list[k]); // (2026-12-28 : its own values kept)
             // (2026-12-28) its preset kept
             b = umd_list[k];
             (((p = umd_PrPad(old)) > 0) && ((q = umd_PrPad(b)) > 0)) ? ( q[9] = p[9]; q[10] = p[10]; memcpy(b + q[14], old + p[14], UMD_IDL); );
@@ -1641,6 +1694,27 @@ function umd_LoadApply() local(p, k, s, n)
         mSL_log(SysLogBox, #umd_dm);
     );
     umd_stgN = 0; umd_lost = 0;
+);
+
+// (2026-12-28) the own values read with the project (umd_vlL), given to the modules just installed (before their scripts are run)
+function umd_ValApply() local(i, k, e, n, b, p, q, m)
+(
+    i = 0;
+    while (i + 4 < umd_vlLn) (
+        k = umd_vlL[i]; e = umd_vlL[i + 1]; n = max(1, umd_vlL[i + 3]|0);
+        ((i + 4 + n <= umd_vlLn) && ((b = umd_Blk(k)) > 0) && (e >= 0) && (e < b[3])) ? (
+            p = b + UMD_HS + e * UMD_ES;
+            ((p[0] === umd_vlL[i + 2]) && (p[6] <= 0) && (p[4] <= 0) && ((q = umd_Own(b, e, 1)) > 0)) ? (
+                (p[0] !== UMD_TY_MATRIX) ? ( (n === 1) ? ( q[1] = umd_vlL[i + 4]; q[2] |= 1; ); ) :
+                ((n > 1) && (n - 1 === (umd_vlL[i + 4] % 256) * floor(umd_vlL[i + 4] / 256))) ? (
+                    m = mSL_Dyn_Alloc(n - 1, 'umdm', mSL_StM_FlClear);
+                    (m > 0) ? ( memcpy(m, umd_vlL + i + 5, n - 1); q[1] = umd_vlL[i + 4]; q[2] = 0; q[3] = m; );
+                );
+            );
+        );
+        i += 4 + n;
+    );
+    umd_vlLn = 0;
 );
 
 // the sub-menu "User" of the Studio menu (mSL_Panes : pns_USet, pns_UCnt), rebuilt
@@ -1841,6 +1915,7 @@ function umd_Frame() local(p, op, s, chg, k, i, b, t)
     umd_LnPoll();
     k = 1; loop(UMD_IDMX, umd_aQ[k] ? ( umd_aQ[k] = 0; umd_SetScript(k, umd_aS[k]); chg = 1; ); k += 1;);
     umd_ldRdy ? ( umd_ldRdy = 0; umd_LoadApply(); chg = 1; );
+    umd_vlRdy ? ( umd_vlRdy = 0; umd_ValApply(); ui_GFXdoNow |= 4; ); // (2026-12-28)
     umd_rdy ? (
         umd_rdy = 0; p = 0;
         while (p < umd_wn) (
@@ -2706,6 +2781,53 @@ function umd_Serialize() local(n, k, s, b)
             k += 1;
         );
     );
+);
+
+
+// (2026-12-28, the user) the own values of the elements, saved with the project (see UMD_VLZ) : the record 'umv1' (umd_ValSave) ; its
+// load, once its 4 words are read (umd_ValLoad(the count of its words)) ; a host whose records come in any order : umd_vlLn = 0 first,
+// umd_vlRdy = 1 at the end ; a host whose records are read in sequence : umd_ValSerialize, the last one
+function umd_ValSave() local(k, b, e, t, q, n, i)
+(
+    i = 0; umd_vlOut = 0;
+    k = 1; loop(UMD_IDMX,
+        ((b = umd_Blk(k)) > 0) ? (
+            e = 0; loop(b[3],
+                (t = umd_ValOwn(b, e)) ? (
+                    q = umd_vlQ; n = (t === 2) ? 1 + (q[1] % 256) * floor(q[1] / 256) : 1;
+                    (i + 4 + n <= UMD_VLZ) ? (
+                        umd_vlS[i] = k; umd_vlS[i + 1] = e; umd_vlS[i + 2] = (b + UMD_HS + e * UMD_ES)[0]; umd_vlS[i + 3] = n; umd_vlS[i + 4] = q[1];
+                        (t === 2) ? memcpy(umd_vlS + i + 5, q[3], n - 1);
+                        i += 4 + n;
+                    ) : (umd_vlOut += 1); // (no room : matrices very large)
+                );
+                e += 1;
+            );
+        );
+        k += 1;
+    );
+    umd_vlSn = i;
+    umd_vlH[0] = 'umv1'; umd_vlH[1] = i; umd_vlH[2] = 1; umd_vlH[3] = 0;
+    save_mem(0, umd_vlH, 4);
+    (i > 0) ? save_mem(0, umd_vlS, i);
+);
+function umd_ValLoad(n) local(c)
+(
+    n = max(0, min(10^7, n|0)); c = min(n, UMD_VLZ);
+    (c > 0) ? load_mem(0, umd_vlL, c);
+    umd_vlLn = c; n -= c;
+    while (n > 0) ( c = min(n, 4); load_mem(0, umd_vlH, c); n -= c; );
+);
+function umd_ValSerialize()
+(
+    (file_avail(0) >= 0) ? (
+        umd_vlLn = 0;
+        (file_avail(0) > 0) ? (
+            memset(umd_vlH, 0, 4); load_mem(0, umd_vlH, 4);
+            (umd_vlH[0] === 'umv1') ? umd_ValLoad(umd_vlH[1]);
+        );
+        umd_vlRdy = 1;
+    ) : umd_ValSave();
 );
 
 

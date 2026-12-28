@@ -156,6 +156,7 @@ function mSL_define_extensions()
     mSL_define_opcode("print", 133); // define print as a synonyp for "GM_Log"
     mSL_define_opcode("prod", 134); // define "prod"
     mSL_define_opcode("GM_Addr", 135); // etc.
+    mSL_define_opcode("umod", 144); // (2026-12-28) the user modules : umod(`set|`get|`on ..., module ...) (mSL_UserModules)
 );
 
 
@@ -892,7 +893,7 @@ mm_limit_g[0] = 'END_'; mm_limit_g[1] = 'COMP';
 
 // (2026-11-19) the objects kept by the garbage collector (gc_mark_active marks mm_usr_prot ; the Script Master had none,
 // mm_usr_prot was 0 ; between mm_lowblocks and mm_highblocks) : the context of the mSL Console (its incremental mode)
-mm_usr_prot_siz = 8; mm_usr_prot_ptr = 0;
+mm_usr_prot_siz = 16; mm_usr_prot_ptr = 0;
 mm_usr_prot = make_array(mm_usr_prot_siz);
 memset(mm_usr_prot, 0, mm_usr_prot_siz);
 mcon_prot = mm_usr_prot_ptr; mm_usr_prot[mcon_prot] = mm_usr_prot[mcon_prot + 1] = mm_usr_prot[mcon_prot + 2] = mm_usr_prot[mcon_prot + 3] = 0; mm_usr_prot_ptr += 4; // (2026-11-25 : 4 entries, see mSL_Console)
@@ -900,6 +901,7 @@ mcon_prot = mm_usr_prot_ptr; mm_usr_prot[mcon_prot] = mm_usr_prot[mcon_prot + 1]
 // Espaces) : a function or a block held only by an "ext" variable (ext fib = fibo ; Ex-0003, Ex-0004) was freed
 mm_usr_prot[mm_usr_prot_ptr] = A_mSL_EXTab; mm_usr_prot_ptr += 1;
 mm_usr_prot[mm_usr_prot_ptr] = A_mSL_PTTab; mm_usr_prot_ptr += 1;
+umd_prot = mm_usr_prot_ptr; mm_usr_prot[umd_prot] = 0; mm_usr_prot_ptr += 1; // (2026-12-28 : umd_list, the user modules, see mSL_UserModules)
 
 mm_highblocks = make_array(2); // no block with memory references beyond that
 
@@ -1343,6 +1345,16 @@ local (fhd, ent, thrd, s, con, mSL_baseAVars, mSL_baseOVars, mSL_basePVars, mSL_
         ent = 0;
     );
 
+    // (2026-12-28) the user modules : the file of the thread started, the result of the compilation (as in Interstys)
+    ((con !== 1) && (umd_tfE > 0)) ? (
+        (ent > 0) ? (
+            umd_tfI = (umd_tfI + 1) % UMD_TFN; umd_tfE[umd_tfI] = ent; umd_tfP[umd_tfI] = SchedPid[ent];
+            (umd_tfS[umd_tfI] === 0) ? (umd_tfS[umd_tfI] = mSL_Str_Perm());
+            strcpy(umd_tfS[umd_tfI], fname);
+        );
+        umd_lnF = fname; umd_lnOk = (ent > 0); umd_lnN += 1;
+    );
+
     mSL_load_end = gfxStartTime;
     (FlagsTbVals[Flgs_Scripts] & 1) ? (
         sprintf(#gfxu, "Fread(%d) Err:%d Dur:%.2f ms", ent, mSL_errX,
@@ -1580,17 +1592,7 @@ local (res, k, kw, ent)
 );
 */
 
-// Insert here the mSL interpreter
-// (2026-11-21) The mSL "settings" : a block that starts with the word GUI goes to the rubric GUI (mSL_GUI), the others to
-// the settings of the application (Set_Table_App)
-function Set_Table(tbl)
-(
-    // (2026-11-22 : no settings of the application yet : a block that starts with GUI is all for the rubric GUI, its errors
-    // shown ; 2026-11-25 : a block that starts with Layout, the rubric Layout, mSL_Layout)
-    lay_IsLayout(tbl) ? lay_Settings(tbl) : jg_IsGUI(tbl) ? jg_Settings(tbl) : Set_Table_App(tbl);
-);
-
-<? include("CMGS-libs/mSL_Evaluator.jsfx-inc"); ?>
+// (2026-12-28 : the mSL interpreter is included after the user modules, below : it binds mSL_144 to umod)
 
 
 //====== TABS AND PANES (mSL_Panes.jsfx-inc) ======
@@ -1658,6 +1660,7 @@ function pns_Host_Modules(itdsp)
     blockScripts = (itdsp += 1);
     blockDispNames[blockScripts] = "Settings"; // ("Scripts" until 2026-12-05, see mSL_Settings)
     pns_ClrTxt = "&/<Clear All (the scripts killed)"; // (2026-12-12, see pns_ClrReq in @gfx)
+    pns_UDel = 1; // (2026-12-28) the item "Delete a user module" (Action ; mSL_UserModules, umd_DelMenu)
     itdsp;
 );
 
@@ -1691,6 +1694,33 @@ function scr_HostAct(w, i) ( 0; );
 function scr_HostText(kind) ( 0; );
 <? scr_part = 1; include("CMGS-libs/mSL_Settings.jsfx-inc"); ?>
 <? scr_part = 2; include("CMGS-libs/mSL_Settings.jsfx-inc"); ?>
+
+// (2026-12-28, the user) The user modules (mSL_UserModules, as in Espaces and Interstys : UserModule "name" ... End in the settings,
+// umod(...)), their presets (CMGS-SCM-...). The ScriptMaster has no setting to bind : its modules act through the functions of their script
+<? umd_part = 1; include("CMGS-libs/mSL_UserModules.jsfx-inc"); ?>
+strcpy(#umd_host, "ScriptMaster"); strcpy(#umd_hostC, "SCM");
+sm_chcnt = 0; // (the channels of the track : num_ch, @block)
+function umd_HostChOk() ( sm_chcnt > 0; );
+function umd_HostDiffIO() ( umd_dni = umd_dno = max(1, min(UMD_DMX, sm_chcnt)); );
+<? umh_part = 2; include("CMGS-libs/mSL_UserModules_Host.jsfx-inc"); ?>
+<? include("CMGS-libs/mSL_ui_Matrix.jsfx-inc"); ?>
+<? umd_part = 2; include("CMGS-libs/mSL_UserModules.jsfx-inc"); ?>
+
+// (2026-11-21) The mSL "settings" : a block that starts with the word GUI goes to the rubric GUI (mSL_GUI), Layout to the
+// rubric Layout (mSL_Layout, 2026-11-25), the others to the settings of the application (Set_Table_App)
+// (2026-12-28 : the blocks UserModule are taken out of the settings first, umd_Extract, as in Interstys)
+function Set_Table(tbl) local(t, r)
+(
+    t = umd_Extract(tbl);
+    r = (umd_err !== 0) ? umd_err : (t <= 0) ? 0 :
+        lay_IsLayout(t) ? lay_Settings(t) : jg_IsGUI(t) ? jg_Settings(t) : Set_Table_App(t);
+    umd_Stage(r === 0); // (installed by umd_Frame, @gfx ; an error anywhere : not installed)
+    ((t > 0) && (t !== tbl)) ? mSL_Dyn_Free(t);
+    r;
+);
+
+// Insert here the mSL interpreter
+<? include("CMGS-libs/mSL_Evaluator.jsfx-inc"); ?>
 
 // Default configuration : no module shown (2026-11-25, the user ; until then the first tab : 2 panes, status and log,
 // memory) : the panes of pns_Init (1 pane per tab, empty) ; a blank instance gets its layout from its profile, if any
@@ -1747,6 +1777,7 @@ GMW2("Init MAIN");
 
 @block
 
+sm_chcnt = num_ch; // (2026-12-28 : umd_HostChOk)
 gm_time_keep(); // shared gmem time fields, if nobody keeps them (see mSL_clip_lib)
 tPrecise = time_precise() + gmem[timeDelta];
 tUnix = time();
@@ -2045,8 +2076,11 @@ jg_Serialize();
 ui_jmh_serialize();
 // The module "Settings" ("Scripts" 2026-11-25, see mSL_Settings) : the Profile, the name of the exports (older projects end before it)
 scr_Serialize();
-// The folder of the project (2026-11-30, see rmt_PrjSerialize in mSL_Remote ; the last record : older projects end before it)
+// The folder of the project (2026-11-30, see rmt_PrjSerialize in mSL_Remote ; older projects end before it)
 rmt_PrjSerialize();
+// The user modules (2026-12-28, see mSL_UserModules ; older projects end before it), the values of their elements (the last record)
+umd_Serialize();
+umd_ValSerialize();
 
 
 @gfx 900 900
@@ -2121,6 +2155,8 @@ function do_Plugin_Keys()
 // sound of its own) ; Remove all modules
 pns_ClrReq ? ( pns_ClrReq = 0; mSL_kill_all_thread(); mSL_log(SysLogBox, "Clear All : mSL threads killed"); ui_GFXdoNow |= 4; );
 pns_RmAllPoll();
+// (2026-12-28) the user modules : those of the settings and of the project installed, their events, their scripts, their presets
+umd_Frame(); umd_PrFrame();
 // (2026-11-25) The module "Settings" : a blank instance (its profile), the prompt of the name closed, an export written
 scr_Frame();
 // (2026-11-25) The requests of CMGS-auxiliary.eel (the automatic tests, see mSL_Remote)
@@ -2147,6 +2183,10 @@ while (g__efi) (
             mcon_DropCheck(g__efs); // (dropped on the mSL Console : it becomes its context, see mSL_Console)
             doMslCompile(g__efs); // add to compile list
         );
+    ) :
+    // (2026-12-28) a sound file : for the element of a user module under the mouse (the gesture `drop)
+    umd_DropFile(g__efs, mouse_x, mouse_y) ? (
+        0;
     ) : (
         sprintf(#s, "::unknown file type : \"%s\"", g__efs);
         mSL_log(SysLogBox, #s);
@@ -2466,7 +2506,7 @@ while (SchedActive &&
                 (mSL_CodeStop === mSL_RC_Stop) ? (
                     // finished, free the thread
                     //
-                    mcon_End(SchX, 1); // (a line of the mSL Console : its value, mSL_ExitValue)
+                    mcon_End(SchX, 1); umd_ThrEnd(SchX, 1); // (a line of the mSL Console : its value, mSL_ExitValue)
                     freeSchedThread(SchX);
                     // SchedStatus[SchX] &= SchThrNotUsed;
                     // SchedInsertTail(SchedInactPts, SchX, SchETypeThrd);
@@ -2492,7 +2532,7 @@ while (SchedActive &&
                 (
                     //AAAAAAAA_Errx = mSL_errX;
                     thread_error(mSL_active_Thread, mSL_errX, mSL_CodeStop);
-                    mcon_End(SchX, 0); // (a line of the mSL Console : no value)
+                    mcon_End(SchX, 0); umd_ThrEnd(SchX, 0); // (a line of the mSL Console : no value)
                     // SchedStatus[SchX] &= SchThrNotUsed;
                     // SchedInsertTail(SchedInactPts, SchX, SchETypeThrd);
                     // sprintf(#uuu, "End of evaluation [%d]  CR: %d  Err: %d", SchX, mSL_CodeStop, mSL_errX);
@@ -2890,6 +2930,9 @@ function show_Module(igb)
     ) :
     (igb === blockScripts) ? (
         scr_Show(blockScripts); // (the module "Settings", ex "Scripts" 2026-11-25)
+    ) :
+    pns_IsUser(igb) ? (
+        umd_Show(igb); // (the user modules, 2026-12-28, mSL_UserModules)
     );
 );
 

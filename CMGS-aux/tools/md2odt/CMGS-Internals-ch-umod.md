@@ -900,7 +900,7 @@ sont des paramètres que l'algorithme n'emploie pas : ils sont gardés avec le p
 
 Un module dont un pad porte la clé `presets` a des présets : la dernière case de ce pad devient le menu Action (Save, Save N°, Reload, Load N°,
 Set identification), qu'un clic droit sur le titre du module ouvre aussi. Un préset est un fichier du dossier Data du projet,
-`CMGS-INT-Grains-Preset-3.mSL` : l'application (INT, ESP), le module, l'identification (« Preset » par défaut), le numéro (1 à 32). Il est cherché
+`CMGS-INT-Grains_1-Preset-3.mSL` : l'application (INT, ESP, SCM), le module, l'identification (« Preset » par défaut), le numéro (1 à 32). Il est cherché
 dans le projet, puis dans `REAPER/Data/CMGS-data/Presets` ; il n'est écrit que dans le projet, par `CMGS-auxiliary.eel`.
 
 ```
@@ -1014,3 +1014,26 @@ C'est faisable avec les mêmes fichiers. Rien n'est écrit. Ce qu'il faut :
 
 L'intérêt musical viendrait des lectures : `call(...)` pour l'état d'un clip et d'un groupe, et des modules qui jouent avec `play`. Les
 points 1 à 6 d'abord, puis un tutoriel sur le même modèle que celui d'Interstys.
+
+### Dans ScriptMaster (2026-12-28)
+
+ScriptMaster a les modules utilisateurs, avec leurs présets, l'aide et les touches. Ses onglets sont ceux de `mSL_Panes`, comme dans Espaces ;
+il n'a pas d'objets à relier (`bind`), comme Interstys : il inclut `mSL_UserModules_Host` (partie 2 seulement), et ses modules agissent par les
+fonctions de leur script. `Set_Table` retire d'abord les blocs `UserModule` (`umd_Extract`), puis donne le reste à Layout, à GUI ou à
+`Set_Table_App`. L'évaluateur est inclus après les modules utilisateurs, dont il appelle `mSL_144`. Le record `umd1`, puis `umv1`, sont les derniers de `@serialize`.
+Les présets s'appellent `CMGS-SCM-...`.
+
+Tutoriel : `Tuto-04-Pulsation.mSL`. Test : Ex-4002.
+
+### Les valeurs des éléments, enregistrées avec le projet (2026-12-28)
+
+Les valeurs propres des éléments sans `bind` (pads, curseurs, potentiomètres, valeurs, matrices du module) sont enregistrées avec le projet, dans
+Interstys, Espaces et ScriptMaster : le record `umv1` (`umd_ValSave`, `umd_ValLoad`), 20 000 mots au plus ; un projet plus ancien n'en a pas. Les textes, et les
+noms donnés aux cases par le script, n'y sont pas : le script les redonne.
+
+À l'ouverture, `umd_ValApply` rend ces valeurs aux modules avant que leurs scripts soient lancés. Le script définit alors son module de nouveau :
+`umd_ValKeep` garde les valeurs, par le nom et le genre de l'élément, ramenées dans la nouvelle plage. C'est vrai aussi quand le fichier est déposé
+de nouveau. Une exception : un élément dont le script a changé le `default` prend ce nouveau défaut. Pour tout remettre aux défauts : retirer le
+module, puis le déposer.
+
+Un script lit donc l'état où il en était par `` umod(`get, ...) `` ; ce qu'il écrit au démarrage par `` umod(`set, ...) `` l'emporte.
