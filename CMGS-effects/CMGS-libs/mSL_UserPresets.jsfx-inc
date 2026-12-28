@@ -31,13 +31,29 @@
         umod(`action, module, "A|B", f)     items of the script, before those of the menu Action ; f(ev) : ev[`val] 1 ...
         umod(`onRandom, module, f)          (2026-12-28, the user) f(x) : random variations of the settings, small (x 5) to very large
                                             (x 95) : the menu Action, Random, 5 ... 95 % (inactive without this function) ; the * is put
-        umod(`random, module, x)            the same from a script (x : 0 to 100) ; 1, 0 : no function
+        umod(`onHelp, module, f)            (2026-12-28, the user) f() : the first item of the menu Action, Help (inactive without it) ; it
+                                            writes a help, then shows it :
+        umod(`help, module, `clear)         a new help, out of the screen
+        umod(`help, module, `back, 0xRRGGBB [, a])   the color of its background, its opacity (0.9)
+        umod(`help, module, `color, 0xRRGGBB)        the color of the texts that follow
+        umod(`help, module, `title, "x")    a title
+        umod(`help, module, "x", "y" ...)   lines ("" : half a line of space) ; too long for the module : cut between words
+        umod(`help, module, `show)          shown over the module ; a clic, anywhere, hides it (this clic does nothing else)
+        umod(`help, module, `hide) ; umod(`help, module)   f called, as by the menu : 1, 0 : no function
+        umod(`onKey, module, f)             (2026-12-28, the user) f(key, where, a, b, mods) : a key typed, the mouse over the module ; it
+                                            returns 0 if it has no use of it (the key then goes to CMGS, as usual), else 1, at once.
+                                            key : 'x', 'left', 'f1' ... (the codes of gfx_getchar : Cmd + letter 1 ... 26, Alt + 256)
+                                            where : `cell, a the cell of a pad (from 0) or of a matrix (1000 x row + column, from 1),
+                                            b the name of the element ; `slider, `dial : a its value, b its name ; `window : elsewhere,
+                                            a, b the mouse in the module (0 ... 1, from the left, from the top)
+                                            mods : 1 Cmd + 2 Shift + 4 Alt + 8 Ctrl (umd_KeyGo, in mSL_UserModules)
+        umod(`random, module, x)            the same as the menu from a script (x : 0 to 100) ; 1, 0 : no function
         umod(`preset, module)               the number of its preset (0 : none)
         umod(`preset, module, `save, n)     saved (a file that exists is replaced), umod(`preset, module, `load, n) loaded : both go on
                                             after the call ; umod(`preset, module, `busy) 1 until then ; n : its own number by
                                             default
         umod(`preset, module, `ident [, "x"])   its identification
-    Errors 0907 ... 0912.
+    Errors 0907 ... 0913.
 
     Included by mSL_UserModules part 2, before umd_Op (it needs mSL_Export, mSL_Remote names #rmt_PrjDir, #rmt_ResDir, and the
     functions scr_* of mSL_Settings). The host calls umd_PrFrame() after umd_Frame(), and, in its dispatcher, umd_ThrEnd(entry, ok)
@@ -60,6 +76,8 @@ umd_pvW = 0; umd_pvWk = 0; umd_pvWn = 0;        // a file launched : the time (0
 umd_pvAsk = 0;                      // the prompt of the identification, open for this module
 umd_pvX = make_array(UMD_PRN + 1);  // the files that exist (1 : in the project, 2 : in the library)
 #umd_pvPrm = ""; #umd_pvTtl = "";
+umd_kClear = mSL_symbol("clear"); umd_kBack = mSL_symbol("back"); umd_kColor = mSL_symbol("color"); umd_kTitle = mSL_symbol("title");
+umd_kHide = mSL_symbol("hide");
 
 // s with only letters, digits, _ (in place ; a character of several bytes : one _)
 function umd_PrClean(s) local(i, c, n)
@@ -127,6 +145,7 @@ function umd_PrRunning() local(i, n)
 // (host) the end of a thread (ok 0 : an error) ; the value of onSave kept (umd_list[0][0] : kept from the garbage collector)
 function umd_ThrEnd(ent, ok) local(i, l)
 (
+    umd_KeyEnd(ent, ok, mSL_ExitValue);
     (umd_pvSt !== 0) ? (
         i = 0;
         loop(UMD_PRT,
@@ -368,6 +387,55 @@ function umd_PrRandom(b, x) local(rt, f, p, r)
     );
     r;
 );
+// ---- the help
+function umd_PrHelp(b) local(rt, f, r)
+(
+    r = 0; rt = umd_Rt(b[1], 0); f = (rt > 0) ? rt[6] : 0;
+    umd_IsFn(f) ? (
+        umd_ev[0] = umd_ev[1] = 0;
+        (mSL_run_fct(f, 0, umd_ev) > 0) ? (r = 1) : ( mSL_errX = 0; umd_PrErr(b, 898, "onHelp could not be run"); );
+    );
+    r;
+);
+function umd_HlIsCol(c) ( !mSL_isString(c) && (c >= 0) && (c <= 0xFFFFFF) && (c === floor(c)); );
+function umd_OpHelp(b, argc, argv) local(c, k, i, bad, r)
+(
+    r = 0; bad = 0; k = b[1]; c = (argc >= 3) ? argv[2] : 0;
+    (argc === 2) ? (r = umd_PrHelp(b)) :
+    mSL_isString(c) ? (
+        i = 2; r = 1;
+        loop(argc - 2, mSL_isString(argv[i]) ? ( (umd_HlAdd(k, (umd_hlBk === k) ? umd_hlTx : 0xEBEBEB, argv[i]) === 0) ? (r = 0); ) : (bad = 1); i += 1;);
+    ) :
+    ((c === umd_kClear) && (argc === 3)) ? umd_HlClear(k) :
+    ((c === umd_kTitle) && (argc === 4) && mSL_isString(argv[3])) ? (r = umd_HlAdd(k, -1, argv[3])) :
+    ((c === umd_kColor) && (argc === 4) && umd_HlIsCol(argv[3])) ? ( (umd_hlBk !== k) ? umd_HlClear(k); umd_hlTx = argv[3]; ) :
+    ((c === umd_kBack) && ((argc === 4) || ((argc === 5) && !mSL_isString(argv[4]))) && umd_HlIsCol(argv[3])) ? (
+        (umd_hlBk !== k) ? umd_HlClear(k);
+        umd_hlBc = argv[3]; (argc === 5) ? (umd_hlBa = max(0.2, min(1, argv[4])));
+    ) :
+    ((c === umd_kShow) && (argc === 3)) ? (
+        ((umd_hlBk === k) && (umd_hlBn > 0)) ? (
+            memcpy(umd_hlS, umd_hlB, umd_hlBn); umd_hlSn = umd_hlBn; umd_hlSc = umd_hlBc; umd_hlSa = umd_hlBa;
+            umd_hlK = k; umd_hlU = 0; r = 1; ui_GFXdoNow |= 4;
+        );
+    ) :
+    ((c === umd_kHide) && (argc === 3)) ? ( (umd_hlK === k) ? ( umd_hlK = 0; r = 1; ui_GFXdoNow |= 4; ); ) : (bad = 1);
+    bad ? umd_OpErr(0913, "umod(`help, module [, `clear|`show|`hide]), (..., `title, \"x\"), (..., \"x\", \"y\" ...), (..., `color|`back, 0xRRGGBB)");
+    r;
+);
+// (each run of @gfx, before the panes) a press of a button, anywhere, hides the help, and does nothing else
+function umd_HlFrame() local(c)
+(
+    (umd_hlK > 0) ? (
+        c = uix_mouse_cap() & 3;
+        (umd_Blk(umd_hlK) <= 0) ? (umd_hlK = 0) :
+        (c === 0) ? (umd_hlU = 1) :
+        umd_hlU ? (
+            umd_hlK = 0; uix_click_block(); uix_mouseblock_until = time_precise() + 0.1; uix_mghost |= c;
+            ui_GFXdoNow |= 4;
+        );
+    );
+);
 // the numbers into the menu #umd_pvU (all, or those that exist ; cur checked) ; their count
 function umd_PrNums(all, cur) local(i, c)
 (
@@ -398,7 +466,7 @@ function umd_PrMenu(b) local(p, rt, i, n, u, c, m, a)
     (p > 0) ? (
         i = 1; loop(UMD_PRN, umd_pvX[i] = umd_PrFind(b, p, i, #umd_pvP); i += 1;);
         n = p[9]; rt = umd_Rt(b[1], 0); u = 0;
-        umd_PrTitle(b, #umd_pvU); strcpy(#umd_pvU, sprintf(#umd_pvG, "#%s|", #umd_pvU));
+        umd_PrTitle(b, #umd_pvU); strcpy(#umd_pvU, sprintf(#umd_pvG, "#%s|%sHelp|", #umd_pvU, ((rt > 0) && umd_IsFn(rt[6])) ? "" : "#"));
         ((rt > 0) && (rt[3] > 0) && umd_IsFn(rt[4])) ? ( u = umd_MnCount(rt[3]); strcat(#umd_pvU, "|"); strcat(#umd_pvU, rt[3]); strcat(#umd_pvU, "|"); );
         strcat(#umd_pvU, (n > 0) ? sprintf(#umd_pvG, "|Save (%d)", n) : "|Save...");
         strcat(#umd_pvU, "|>Save N°|"); umd_PrNums(1, n);
@@ -410,8 +478,9 @@ function umd_PrMenu(b) local(p, rt, i, n, u, c, m, a)
         a = ((rt > 0) && umd_IsFn(rt[5])) ? 7 : 1; // (its items)
         strcat(#umd_pvU, (a === 7) ? "||>Random|5%|10%|20%|50%|80%|90%|<95%" : "||#Random");
         strcat(#umd_pvU, sprintf(#umd_pvG, "||Set identification... (%s)", umd_PrIdent(b, p, #umd_pvI)));
-        m = umd_PrShowMenu() - 1 - u; // (the title, the items of the script)
+        m = umd_PrShowMenu() - 2 - u; // (the title, Help, the items of the script)
         // 1 Save ; 2 ... 33 Save N° ; 34 its note ; 35 Reload ; 36 ... 35 + c Load N° ; 36 + c its note ; 37 + c ... Random (a items) ; then Set identification
+        (m === -u) ? umd_PrHelp(b) :
         ((m <= 0) && (m > -u)) ? umd_Call(rt[4], b[1], umd_kAction, -1, umd_Gest(0), m + u, 0) :
         (m === 1) ? (
             (n > 0) ? umd_PrSaveAsk(b, p, n) : (
@@ -434,7 +503,7 @@ function umd_PrMenu(b) local(p, rt, i, n, u, c, m, a)
 // ---- at each run of @gfx, after umd_Frame
 function umd_PrFrame() local(b, p, t, rt, f, e, v, i, r, l)
 (
-    t = time_precise();
+    t = time_precise(); umd_HlFrame(); umd_KeyPoll(t);
     umd_pvMenu ? ( b = umd_Blk(umd_pvMenu); umd_pvMenu = 0; (b > 0) ? umd_PrMenu(b); );
     ((umd_pvAsk > 0) && !(ui_screen() == "control.prompt")) ? (
         b = umd_Blk(umd_pvAsk); umd_pvAsk = 0;
@@ -520,14 +589,15 @@ function umd_PrOp(cmd, k, b, argc, argv) local(r, f, rt, p)
     r = 0; f = (argc >= 3) ? argv[argc - 1] : 0;
     (cmd === umd_kPreset) ? (r = umd_OpPreset(b, argc, argv)) :
     (cmd === umd_kChanged) ? ( ((p = umd_PrPad(b)) > 0) ? ( p[10] = (argc >= 3) ? (f != 0) : 1; ui_GFXdoNow |= 4; ); ) :
+    (cmd === umd_kHelp) ? (r = umd_OpHelp(b, argc, argv)) :
     (cmd === umd_kRandom) ? (
         ((argc !== 3) || mSL_isString(f) || (f < 0) || (f > 100)) ? umd_OpErr(0909, "umod(`random, module, x) : a number from 0 to 100 is expected") :
             (r = umd_PrRandom(b, f));
     ) :
     ((argc !== ((cmd === umd_kAction) ? 4 : 3)) || ((f !== 0) && !umd_IsFn(f)) || ((cmd === umd_kAction) && !mSL_isString(argv[2]))) ?
-        umd_OpErr(0893, "umod(`onSave|`onLoad|`onRandom, module, function), umod(`action, module, \"A|B\", function) : a function (or 0) is expected") :
+        umd_OpErr(0893, "umod(`onSave|`onLoad|`onRandom|`onHelp|`onKey, module, function), umod(`action, module, \"A|B\", function) : a function (or 0) is expected") :
     ((rt = umd_Rt(k, 1)) <= 0) ? umd_OpErr(0894, "umod : no memory") : (
-        (cmd === umd_kOnSave) ? (rt[1] = f) : (cmd === umd_kOnLoad) ? (rt[2] = f) : (cmd === umd_kOnRnd) ? (rt[5] = f) : (
+        (cmd === umd_kOnSave) ? (rt[1] = f) : (cmd === umd_kOnLoad) ? (rt[2] = f) : (cmd === umd_kOnRnd) ? (rt[5] = f) : (cmd === umd_kOnHelp) ? (rt[6] = f) : (cmd === umd_kOnKey) ? (rt[7] = f) : (
             (rt[3] <= 0) ? (rt[3] = mSL_Str_Alloc("")); (rt[3] > 0) ? strcpy(rt[3], argv[2]); rt[4] = f;
         );
         (f !== 0) ? umd_AutoScript(k);

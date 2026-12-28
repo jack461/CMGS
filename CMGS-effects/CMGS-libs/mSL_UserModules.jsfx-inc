@@ -281,7 +281,7 @@ umd_kConfig = mSL_symbol("config");
 // (2026-12-28, the user) the presets (mSL_UserPresets)
 UMD_IDL = 24; umd_pvMenu = 0; umd_cEnt = 0; #umd_hostC = "GMS";
 umd_kPresets = mSL_symbol("presets"); umd_kPreset = mSL_symbol("preset"); umd_kOnSave = mSL_symbol("onSave");
-umd_kOnLoad = mSL_symbol("onLoad"); umd_kChanged = mSL_symbol("changed"); umd_kAction = mSL_symbol("action"); umd_kOnRnd = mSL_symbol("onRandom"); umd_kRandom = mSL_symbol("random");
+umd_kOnLoad = mSL_symbol("onLoad"); umd_kChanged = mSL_symbol("changed"); umd_kAction = mSL_symbol("action"); umd_kOnRnd = mSL_symbol("onRandom"); umd_kRandom = mSL_symbol("random"); umd_kOnHelp = mSL_symbol("onHelp"); umd_kHelp = mSL_symbol("help"); umd_kOnKey = mSL_symbol("onKey");
 umd_kBusy = mSL_symbol("busy"); umd_kSave = mSL_symbol("save"); umd_kLoad = mSL_symbol("load"); umd_kIdent = mSL_symbol("ident");
 strcpy(#umd_mf, "%.2f"); strcpy(#umd_mi, "");
 strcpy(#umd_dShow, "");
@@ -292,7 +292,7 @@ strcpy(#umd_on, "");                            // (step 4) the name of a module
 // module k : a dynamic block 'umdr' of UMD_RSZ words, in umd_list[0] (a block 'umdt' of UMD_IDMX + 1 words, its word k),
 // kept from the GC through umd_list ; not saved (its script gives it again) :
 //     0 the generic function (0 : none)   1, 2 onSave, onLoad   3, 4 the items of the script in the menu Action (a string),
-//     their function   5 onRandom (2026-12-28, the user)
+//     their function   5 onRandom   6 onHelp   7 onKey (2026-12-28, the user)
 //     UMD_RON : the functions of the elements, UMD_RNON x (the name of the element, its cell (-1 : any), the gesture (0 :
 //               any), the function)
 //     UMD_RVL : the own values of the elements (by their index), UMD_EMX x (a string : the text of a text, the line of a
@@ -300,7 +300,7 @@ strcpy(#umd_on, "");                            // (step 4) the name of a module
 //               1 a number given, 2 a line to apply ; 0)
 //     UMD_RPD : the events of the sliders and dials, UMD_EMX x (the value, the time of the last one sent, the gesture of
 //               the one pending, 0 : none) : one every UMD_EVDT s at most, the last value always sent (umd_EvFlush)
-UMD_RNON = 32; UMD_RON = 6; UMD_RVL = UMD_RON + 4 * UMD_RNON; UMD_RPD = UMD_RVL + 4 * UMD_EMX;
+UMD_RNON = 32; UMD_RON = 8; UMD_RVL = UMD_RON + 4 * UMD_RNON; UMD_RPD = UMD_RVL + 4 * UMD_EMX;
 UMD_RSZ = UMD_RPD + 3 * UMD_EMX;
 UMD_EVDT = 0.1;
 // the gestures : 8 for the right button, 1 Cmd, 2 Shift, 4 Alt (`left, `Alt_left, `Cmd_Shift_right ...) ; `key : a line
@@ -2096,6 +2096,83 @@ function umd_CutText(s, w) local(n, c)
         );
     );
 );
+// (2026-12-28, the user) The keys of a module, given to its script : umod(`onKey, module, f) (mSL_UserPresets). A key typed, the
+// mouse over the module, is taken, and f(key, where, a, b, mods) called in a thread ; f returns 0 : it has no use of it. The key is
+// then typed again for the levels that follow (umd_KeyIn, at one of the next frames : the keys of the module itself, the pane, the
+// tab, the plugin), without f, if the mouse is still over the module and less than UMD_KYT s have passed.
+// The place : umd_kwW `cell (umd_kwA the cell, umd_kwB the name of its element), `slider, `dial (its value, its name), or `window
+UMD_KYN = 16; UMD_KYT = 1;
+umd_kyS = make_array(UMD_KYN);      // 0 free, 1 f is running, 2 the key is to be typed again
+umd_kyE = make_array(UMD_KYN); umd_kyP = make_array(UMD_KYN);   // its thread (the entry, the process)
+umd_kyC = make_array(UMD_KYN); umd_kyM = make_array(UMD_KYN);   // the key, the modifiers
+umd_kyK = make_array(UMD_KYN); umd_kyT = make_array(UMD_KYN);   // the module, the time
+umd_kyPass = 0;                     // 1 : the key of this frame was refused by f
+umd_kwW = umd_kwA = umd_kwB = 0;
+umd_kWindow = mSL_symbol("window");
+function umd_KeyAt(w, a, p) ( umd_kwW = w; umd_kwA = a; umd_kwB = p[1]; );
+// (the pad p just drawn) its cell under the mouse
+function umd_KeyPad(p) local(x, y)
+(
+    ((GM_key_peek() > 0) && ui_hover() && (ui_jpad_lst_wi > 0) && (ui_jpad_lst_he > 0)) ? (
+        x = floor((uix_mouse_x - ui_jpad_lst_left) / ui_jpad_lst_wi); y = floor((uix_mouse_y - ui_jpad_lst_top) / ui_jpad_lst_he);
+        ((x >= 0) && (x < umd_pnc) && (y >= 0) && (y * umd_pnc + x < umd_pn)) ? umd_KeyAt(umd_ekCell, y * umd_pnc + x, p);
+    );
+);
+// the module b, the mouse over it, before its elements : a key refused is typed again (the oldest)
+function umd_KeyIn(b) local(i, r)
+(
+    umd_kwW = umd_kyPass = 0;
+    ((GM_kch === 0) && (GM_ktext <= 0) && !(ui_screen() == "control.prompt") && !(ui_screen() == "control.replace")) ? (
+        r = -1; i = 0;
+        loop(UMD_KYN, ((umd_kyS[i] === 2) && (umd_kyK[i] === b[1]) && ((r < 0) || (umd_kyT[i] < umd_kyT[r]))) ? (r = i); i += 1;);
+        (r >= 0) ? ( GM_kch = uix_latestchar = umd_kyC[r]; GM_kmods = umd_kyM[r]; umd_kyS[r] = 0; umd_kyPass = 1; );
+    );
+);
+// after its elements : the key of the frame given to f ; x, y : the mouse in the module (0 ... 1)
+function umd_KeyGo(b, x, y) local(rt, f, i, r, n, m)
+(
+    rt = umd_Rt(b[1], 0); f = (rt > 0) ? rt[7] : 0;
+    (!umd_kyPass && (GM_key_peek() > 0) && umd_IsFn(f)) ? (
+        r = -1; i = 0; loop(UMD_KYN, (umd_kyS[i] === 0) ? (r = i); i += 1;);
+        (umd_kwW === 0) ? ( umd_kwW = umd_kWindow; umd_kwA = x; umd_kwB = y; );
+        m = GM_key_mods();
+        umd_ev[0] = GM_key_peek(); umd_ev[1] = umd_kwW; umd_ev[2] = umd_kwA; umd_ev[3] = umd_kwB;
+        umd_ev[4] = ((m & 4) ? 1 : 0) + ((m & 8) ? 2 : 0) + ((m & 16) ? 4 : 0) + ((m & 32) ? 8 : 0);
+        GM_key_take(umd_ev[0]);
+        // (no place : a function too slow for the keys held, the key is lost)
+        (r >= 0) ? (
+            umd_kyC[r] = umd_ev[0]; umd_kyM[r] = m; umd_kyK[r] = b[1]; umd_kyT[r] = time_precise();
+            n = (f[mSL_CC_Flags] & 1) ? 5 : min(5, f[mSL_CC_ParCnt]);
+            umd_kyE[r] = mSL_run_fct(f, n, umd_ev);
+            (umd_kyE[r] > 0) ? ( umd_kyP[r] = SchedPid[umd_kyE[r]]; umd_kyS[r] = 1; ) : (
+                sprintf(#umd_dm, "ERR: 0898    User module : onKey could not be run (no thread, or error %04d)", mSL_errX);
+                mSL_log(SysLogBox, #umd_dm); mSL_ErrNote(0898, #umd_dm); mSL_errX = 0;
+            );
+        );
+        ui_GFXdoNow |= 4;
+    );
+);
+// the end of a thread (umd_ThrEnd) : v its value ; 0 : the key refused (an error : lost)
+function umd_KeyEnd(ent, ok, v) local(i)
+(
+    i = 0;
+    loop(UMD_KYN,
+        ((umd_kyS[i] === 1) && (umd_kyE[i] === ent) && (umd_kyP[i] === SchedPid[ent])) ? (
+            umd_kyS[i] = (ok && (v === 0)) ? 2 : 0; ui_GFXdoNow |= 4;
+        );
+        i += 1;
+    );
+);
+// at each run of @gfx : the keys too old forgotten
+function umd_KeyPoll(t) local(i)
+(
+    i = 0;
+    loop(UMD_KYN,
+        (umd_kyS[i] !== 0) ? ( (t - umd_kyT[i] > UMD_KYT) ? (umd_kyS[i] = 0) : (umd_kyS[i] === 2) ? (ui_GFXdoNow |= 4); );
+        i += 1;
+    );
+);
+
 function umd_PadEl(b, p, pad) local(labs, colrs, o, n, s, cur, i, j, c, zz, q, k, e, rb, v, hl, dt)
 (
     e = umd_ElIdx(b, p);
@@ -2132,6 +2209,7 @@ function umd_PadEl(b, p, pad) local(labs, colrs, o, n, s, cur, i, j, c, zz, q, k
     // the roles of the user (roles "..."), over those
     (p[13] > 0) ? ui_jpad_roles_set(pad, 0, umd_Chars(b, p[12], p[13], #umd_t));
     zz = control_jpad(pad);
+    umd_KeyPad(p);
     // (2026-12-20) the dots of the cells given by the host (the sounds of the Scène : umd_hcC at the left, their colors ; umd_hcS at
     // the right, their states, in a ring umd_hcG)
     hl ? ( i = 0; loop(umd_pn, umd_HostCell(o, n, s, i); (umd_hcC >= 0) ? ui_jpad_dotl(i, umd_hcC); (umd_hcG >= 0) ? ui_jpad_ring(i, umd_hcG); (umd_hcS >= 0) ? ui_jpad_dotc(i, umd_hcS); i += 1;); );
@@ -2177,6 +2255,7 @@ function umd_SliderEl(b, p) local(e, v, r)
     ui_split_top(ui_jd_slidh + 2);
         umd_CtlRange(p) ? (
             v = umd_EGet(b, e);
+            ui_hover() ? umd_KeyAt(umd_kSlider, v, p);
             r = uix_slider_ctl0(umd_CtlLab(b, p), v, umd_lo, umd_hi, umd_slope, umd_def, umd_rnd);
             (r & 8) ? umd_EUser(b, e, umd_def, 1) : (r != 0) ? umd_EUser(b, e, max(umd_lo, min(umd_hi, uix_jsl_val)), 0);
         );
@@ -2201,6 +2280,7 @@ function umd_DialsEl(b, e, nd, igb, h) local(p, j, nc, cw, x0, y0, v, r, g, gw, 
                     ui_set_rect(x0 + (g ? floor(j / umd_dgK) * gw + UMD_DGGAP / 2 : 0) + (i % nc) * cw, y0 + floor(i / nc) * uix_jdl_ch, cw, uix_jdl_ch);
                     uix_jdl_m = igb; uix_jdl_man = 1; uix_jdl_mk = e + j;
                     v = umd_EGet(b, e + j);
+                    ui_hover() ? umd_KeyAt(umd_kDial, v, p);
                     r = ui_jdial_ctl(umd_CtlLab(b, p), v, umd_lo, umd_hi, umd_slope, umd_def, umd_rnd);
                     uix_jdl_man = 0;
                     (r & 8) ? umd_EUser(b, e + j, umd_def, 1) : (r & 1) ? umd_EUser(b, e + j, max(umd_lo, min(umd_hi, uix_jsl_val)), 0);
@@ -2261,6 +2341,7 @@ function umd_DiffEl(igb, b, e, p) local(key, cs, nb, ev)
             // (step 4) an event : the cell 1000 x input + output (from 1), the weight now
             umd_Event(b, e, 1000 * (mxw_ci + 1) + mxw_cj + 1, umd_Gest(0), umd_mxS[mxw_ci * UMD_DMX + mxw_cj], (umd_dBad !== 0) ? 890 : 0);
         );
+        ((GM_key_peek() > 0) && mxw_HeatAt(cs, nb, umd_dni, umd_dno)) ? umd_KeyAt(umd_ekCell, 1000 * (mxw_hi + 1) + mxw_hj + 1, p);
         mxw_Matrix(cs, nb, umd_mxS, umd_dni, umd_dno);
       ui_pop();
     );
@@ -2284,7 +2365,7 @@ function umd_MxEl(igb, b, e, p) local(cs, nb, lo, hi, db, i, k, tx)
         ui_pad(2, tx ? 4 : 1, 2, tx ? 2 : 0);
         cs = umd_MxFit(ui_width(), ui_height()); nb = mxw_fnb;
         ui_pad(max(0, floor((ui_width() - (umd_mc + nb) * cs) / 2)), 0, 0, 0);
-        mxw_HeatAt(cs, nb, umd_mr, umd_mc);
+        mxw_HeatAt(cs, nb, umd_mr, umd_mc) ? umd_KeyAt(umd_ekCell, 1000 * (mxw_hi + 1) + mxw_hj + 1, p);
         mxw_HeatHit(cs, nb, umd_mr, umd_mc) ?
             umd_Event(b, e, 1000 * (mxw_ci + 1) + mxw_cj + 1, umd_Gest(0), umd_MxAt(mxw_ci, mxw_cj), 0);
         mxw_Heat(cs, nb, umd_ms, umd_mst, umd_mr, umd_mc, lo, hi, db, #umd_mf);
@@ -2320,9 +2401,79 @@ function umd_MxEl(igb, b, e, p) local(cs, nb, lo, hi, db, i, k, tx)
     (k >= 0) ? ( umd_mxvK[k] = b[1]; umd_mxvE[k] = e; umd_mxvS[k] = umd_MxSum(); umd_mxvF[k] = umd_fst; umd_mxFs = umd_fst; );
 );
 
+// (2026-12-28, the user) The help of a module (umod(`help ...), mSL_UserPresets) : written out of the screen in umd_hlB, for the
+// module umd_hlBk ; `show : copied into umd_hlS, shown over the module umd_hlK (0 : none) until a clic, anywhere (umd_PrFrame).
+// A line : its color (-1 : a title), the count of its characters, them ; the background : its color, its opacity
+UMD_HLZ = 8192;
+umd_hlB = make_array(UMD_HLZ); umd_hlBn = 0; umd_hlBk = 0; umd_hlTx = 0; umd_hlBc = 0; umd_hlBa = 0;
+umd_hlS = make_array(UMD_HLZ); umd_hlSn = 0; umd_hlK = 0; umd_hlSc = 0; umd_hlSa = 0;
+umd_hlU = 0;                        // 1 : the buttons seen released since it is shown (the next press hides it)
+umd_hlX = 0; umd_hlY = 0; umd_hlMx = 0; umd_hlD = 0; // the pen, its lowest place, 1 : drawn (0 : only measured)
+function umd_HlClear(k) ( umd_hlBk = k; umd_hlBn = 0; umd_hlTx = 0xEBEBEB; umd_hlBc = 0; umd_hlBa = 0.9; );
+function umd_HlAdd(k, c, s) local(n, q, i)
+(
+    (umd_hlBk !== k) ? umd_HlClear(k);
+    n = strlen(s);
+    (umd_hlBn + n + 2 > UMD_HLZ) ? 0 : (
+        q = umd_hlB + umd_hlBn; q[0] = c; q[1] = n; q += 2; i = 0;
+        loop(n, q[i] = str_getchar(s, i, 'cu'); i += 1;);
+        umd_hlBn += n + 2; 1;
+    );
+);
+function umd_HlOut(s)
+(
+    umd_hlD ? (
+        (umd_hlY + gfx_texth <= umd_hlMx) ? ( gfx_x = umd_hlX; gfx_y = umd_hlY; gfx_drawstr(s); ) :
+        (umd_hlD === 1) ? ( umd_hlD = 2; gfx_x = umd_hlX; gfx_y = umd_hlMx - floor(gfx_texth * 0.6); gfx_drawstr("..."); ); // (no room : the rest cut)
+    );
+    umd_hlY += gfx_texth + 1;
+);
+// the lines, in w pixels, from umd_hlX, umd_hlY ; cut between words, the next parts indented (as sx_HLine, Espaces-Space3D)
+function umd_HlLines(w) local(q, z, c, n, i, j, k, go, ind, tw, th)
+(
+    q = umd_hlS; z = q + umd_hlSn;
+    while (q < z) (
+        c = q[0]; n = q[1]; q += 2;
+        strcpy(#umd_hlL, ""); i = 0; loop(n, strcat(#umd_hlL, " "); str_setchar(#umd_hlL, i, q[i], 'cu'); i += 1;); q += n;
+        (c < 0) ? ( umd_hlY += 3; c = 0xFFD966; );
+        umd_hlD ? gfx_set(((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255, 1);
+        (n === 0) ? (umd_hlY += floor(gfx_texth / 2)) : (
+            i = 0; ind = 0; while ((i < n) && (str_getchar(#umd_hlL, i, 'cu') === ' ')) (i += 1);
+            j = i; i = 0;               // (the spaces at the start : kept)
+            while (i < n) (
+                k = -1; j = max(j, i) + 1; go = 1;
+                while (go && (j <= n)) (
+                    ((j === n) || (str_getchar(#umd_hlL, j, 'cu') === ' ')) ? (
+                        strcpy(#umd_hlP, ind ? "    " : ""); strcpy_substr(#umd_hlQ, #umd_hlL, i, j - i); strcat(#umd_hlP, #umd_hlQ);
+                        gfx_measurestr(#umd_hlP, tw, th);
+                        ((tw <= w) || (k < 0)) ? (k = j) : (go = 0);
+                    );
+                    j += 1;
+                );
+                (k <= i) ? (k = n);
+                strcpy(#umd_hlP, ind ? "    " : ""); strcpy_substr(#umd_hlQ, #umd_hlL, i, k - i); strcat(#umd_hlP, #umd_hlQ);
+                umd_HlOut(#umd_hlP);
+                i = k; while ((i < n) && (str_getchar(#umd_hlL, i, 'cu') === ' ')) (i += 1);
+                j = i; ind = 1;
+            );
+        );
+    );
+);
+// the height (pixels) of the help in a box of w pixels ; the help drawn in the box
+function umd_HlH(w) ( uix_setgfxfont(); umd_hlD = 0; umd_hlY = 0; umd_HlLines(w - 16); umd_hlY + 10; );
+function umd_HlDraw(x, y, w, h)
+(
+    uix_setgfxfont();
+    gfx_set(((umd_hlSc >> 16) & 255) / 255, ((umd_hlSc >> 8) & 255) / 255, (umd_hlSc & 255) / 255, umd_hlSa); gfx_rect(x, y, w, h);
+    gfx_set(1, 0.85, 0.4, 0.6); gfx_line(x, y, x + w - 1, y); gfx_line(x, y + h - 1, x + w - 1, y + h - 1);
+    umd_hlD = 1; umd_hlX = x + 8; umd_hlY = y + 4; umd_hlMx = y + h - 3;
+    umd_HlLines(w - 16);
+    umd_hlD = 0;
+);
+
 // The module igb (UMD_M0 + its id) in a pane (the host's show_Module) : its elements from top to bottom (step 2 : live
 // through bind ; the diffusion : its description, until step 3)
-function umd_Show(igb) local(k, b, ne, e, p, th, hneed, h, zzmi, np, nd, dpar, q, hv, dd, rc, nr, n2, wn, j, hmin, nm, hbig, npl, e0)
+function umd_Show(igb) local(k, b, ne, e, p, th, hneed, h, zzmi, np, nd, dpar, q, hv, dd, rc, nr, n2, wn, j, hmin, nm, hbig, npl, e0, hx, hy, hw, hh, kx, ky)
 (
     k = igb - UMD_M0; b = umd_Blk(k);
     ne = (b > 0) ? b[3] : 0;
@@ -2366,9 +2517,13 @@ function umd_Show(igb) local(k, b, ne, e, p, th, hneed, h, zzmi, np, nd, dpar, q
         (min(hv, ui_height()) < hneed) ? (umd_mxF = max(0, min(1, (min(hv, ui_height()) - hmin) / max(1, hneed - hmin))));
         hneed = (hv < hneed) ? hv : hneed + umd_dExtra * nd + umd_plX * npl;
     );
+    // (2026-12-28) its help shown : the module high enough for it
+    hw = 0;
+    ((b > 0) && (umd_hlK === k)) ? ( hw = 1; hneed = max(hneed, ui_jd_ctgr + 8 + ceil(umd_HlH((ui_width() - 8) * ui_retina()) / ui_retina())); );
     (ui_height() >= min(hneed, ui_jd_ctgr + 8 + th)) ? (
         ui_split_top(min(hneed, ui_height()));
             zzmi = ui_hover();
+            ((b > 0) && zzmi) ? ( kx = ui_mouse_x() / max(1, ui_width()); ky = ui_mouse_y() / max(1, ui_height()); umd_KeyIn(b); ); // (2026-12-28)
             keepBlockInfos(igb);
             // (2026-12-15) a right clic in the module (its title, its diffusions ; not its pads, sliders, dials : they take it,
             // below) : its menu (menu Configurations)
@@ -2383,6 +2538,7 @@ function umd_Show(igb) local(k, b, ne, e, p, th, hneed, h, zzmi, np, nd, dpar, q
             (ui_jpow_hit && (b > 0) && (b[11] > 0)) ? ( umd_PwSet(b, b[12] === 2, umd_Gest(0)); ui_GFXdoNow |= 4; );
             ui_pad(0, ui_cg_pad_top, 0, ui_cg_pad_bottom);
             ui_pad(4, 2, 4, 2);
+            hw ? ( hx = ui_left_retina(); hy = ui_top_retina(); hw = ui_width_retina(); hh = ui_height_retina(); );
             ui_pcolor(ui_jcolor_text);
             ui_align(0, 0.5);
             (b <= 0) ? (
@@ -2486,12 +2642,15 @@ function umd_Show(igb) local(k, b, ne, e, p, th, hneed, h, zzmi, np, nd, dpar, q
                 umd_dpE ? umd_DropTo(b, e0, p);
                 e += 1;
             );
+            // (2026-12-28) its script first : the keys that it refuses come back at one of the next frames
+            ((b > 0) && zzmi) ? umd_KeyGo(b, kx, ky);
             // (step 3) Cmd+V over the module : the text of the clipboard replaces the line of its first diffusion
             ((dpar >= 0) && zzmi && (mxw_foc === 0) && (mxw_pst === 0) && GM_key_take(22)) ?
                 mxw_PasteAsk(umd_WKey(igb - UMD_M0, dpar), 1);
             // (2026-12-20) the keys of a module with a plan
             ((npl > 0) && zzmi) ? umd_HostKeys();
             (rc && !umd_rcBusy) ? ( umd_CfMenu(b); ui_GFXdoNow |= 4; );
+            hw ? umd_HlDraw(hx, hy, hw, hh);
         ui_pop();
     );
 );
@@ -2849,10 +3008,10 @@ function umd_Op(argc, argv) local(cmd, k, b, e, p, r, rt, f, cell, gest, q, i, f
     ((cmd !== umd_kSet) && (cmd !== umd_kGet) && (cmd !== umd_kApply) && (cmd !== umd_kOn) && (cmd !== umd_kHandler) &&
         (cmd !== umd_kRun) && (cmd !== umd_kPower) && (cmd !== umd_kShow) && (cmd !== umd_kSize) && (cmd !== umd_kBind) &&
         (cmd !== umd_kMenu) && (cmd !== umd_kDots) && (cmd !== umd_kPreset) && (cmd !== umd_kOnSave) && (cmd !== umd_kOnLoad) &&
-        (cmd !== umd_kChanged) && (cmd !== umd_kAction) && (cmd !== umd_kOnRnd) && (cmd !== umd_kRandom)) ?
-        umd_OpErr(0891, "umod(`set|`get|`apply|`on|`handler|`run|`power|`show|`menu|`dots|`size|`bind|`preset|`onSave|`onLoad|`changed|`action|`onRandom|`random, module ...) : a command is expected") :
+        (cmd !== umd_kChanged) && (cmd !== umd_kAction) && (cmd !== umd_kOnRnd) && (cmd !== umd_kRandom) && (cmd !== umd_kOnHelp) && (cmd !== umd_kHelp) && (cmd !== umd_kOnKey)) ?
+        umd_OpErr(0891, "umod(`set|`get|`apply|`on|`handler|`run|`power|`show|`menu|`dots|`size|`bind|`preset|`onSave|`onLoad|`changed|`action|`onRandom|`random|`onHelp|`help|`onKey, module ...) : a command is expected") :
     (b <= 0) ? umd_OpErr(0892, "umod(..., module ...) : no user module of this name, id or number") :
-    ((cmd === umd_kPreset) || (cmd === umd_kOnSave) || (cmd === umd_kOnLoad) || (cmd === umd_kChanged) || (cmd === umd_kAction) || (cmd === umd_kOnRnd) || (cmd === umd_kRandom)) ?
+    ((cmd === umd_kPreset) || (cmd === umd_kOnSave) || (cmd === umd_kOnLoad) || (cmd === umd_kChanged) || (cmd === umd_kAction) || (cmd === umd_kOnRnd) || (cmd === umd_kRandom) || (cmd === umd_kOnHelp) || (cmd === umd_kHelp) || (cmd === umd_kOnKey)) ?
         (r = umd_PrOp(cmd, k, b, argc, argv)) :
     (cmd === umd_kPower) ? (
         (b[11] <= 0) ? umd_OpErr(0900, "umod(`power, module [, on]) : the module has no button On/Off (power in its description)") :

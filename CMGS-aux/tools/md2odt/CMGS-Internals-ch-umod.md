@@ -929,6 +929,15 @@ projecteurs, demandés en même temps, se remplaceraient ; et une diffusion qui 
 | `` umod(`action, M, "A|B", f) `` | des entrées du script en tête du menu Action ; `` ev[`val] `` : 1, 2… |
 | `` umod(`onRandom, M, function (x) (…)) `` | menu Action, Random, 5 à 95 % : des variations au hasard des réglages, faibles si `x` est petit ; sans cette fonction, l'entrée est inactive ; l'étoile est mise |
 | `` umod(`random, M, x) `` | la même chose depuis un script (`x` de 0 à 100) ; rend 1, ou 0 sans fonction |
+| `` umod(`onHelp, M, function () (…)) `` | menu Action, Help (en tête ; inactive sans cette fonction) : la fonction écrit une aide et l'affiche |
+| `` umod(`help, M) `` | la même chose depuis un script ; rend 1, ou 0 sans fonction |
+| `` umod(`help, M, `clear) `` | une aide nouvelle, hors de l'écran |
+| `` umod(`help, M, `title, "x") `` | un titre |
+| `` umod(`help, M, "x", "y"…) `` | des lignes (`""` : une demi-ligne vide) ; trop longues, elles sont coupées entre deux mots |
+| `` umod(`help, M, `color, 0xRRGGBB) `` | la couleur des textes qui suivent |
+| `` umod(`help, M, `back, 0xRRGGBB [, a]) `` | la couleur du fond, son opacité (0.9) |
+| `` umod(`help, M, `show) ``, `` `hide `` | l'affiche sur le module, l'enlève |
+| `` umod(`onKey, M, function (key, où, a, b, mods) (…)) `` | les touches tapées, la souris sur le module (voir plus bas) ; rend 0 : touche refusée |
 | `` umod(`preset, M) `` | le numéro du préset en cours (0 : aucun) |
 | `` umod(`preset, M, `save [, n]) ``, `` `load `` | sauve (sans demander confirmation), charge ; l'opération continue après l'appel |
 | `` umod(`preset, M, `busy) `` | 1 tant qu'elle n'est pas finie |
@@ -939,7 +948,25 @@ relatif (`<ProjectDir>/`). Le numéro, l'identification et l'étoile sont dans l
 pas relu à l'ouverture : les valeurs du projet l'emportent.
 
 Le code : `mSL_UserPresets.jsfx-inc`, inclus par la partie 2 de `mSL_UserModules`. L'hôte appelle `umd_PrFrame()` après `umd_Frame()`, `umd_ThrEnd(fil, ok)`
-après `mcon_End` (la valeur rendue par `onSave`), et donne son code, `#umd_hostC`. Erreurs 0907 à 0912. Tests Ex-1074 (Interstys), Ex-3047 (Espaces).
+après `mcon_End` (la valeur rendue par `onSave`), et donne son code, `#umd_hostC`. Erreurs 0907 à 0913. Tests Ex-1074 (Interstys), Ex-3047 (Espaces).
+
+L'aide a deux tampons de 8192 mots : celui où l'on écrit (`umd_hlB`), copié par `` `show `` dans celui que l'on affiche (`umd_hlS`). Une seule est affichée
+à la fois ; le module s'agrandit s'il le faut et si le panneau a la place. Le premier clic, n'importe où, l'enlève et ne fait rien d'autre (`umd_HlFrame`,
+avant le dessin des panneaux). Erreur 0913.
+
+Les touches (`onKey`, `umd_KeyGo`) : `key` est le code de `gfx_getchar`, celui de `'x'`, `'left'`, `'f1'` en mSL (Cmd et une lettre : 1 à 26 ; Alt :
+256 de plus) ; `mods` : 1 Cmd, 2 Shift, 4 Alt, 8 Ctrl. L'endroit :
+
+| `où` | `a` | `b` |
+|---|---|---|
+| `` `cell `` | la case du pad (depuis 0) ; matrice, diffusion : 1000 x ligne + colonne (depuis 1) | le nom de l'élément |
+| `` `slider ``, `` `dial `` | sa valeur | son nom |
+| `` `window `` | x de la souris dans le module (0 à 1, depuis la gauche) | y (0 à 1, depuis le haut) |
+
+La fonction tourne dans un processus : sa réponse arrive après l'image où la touche est tapée. La touche est donc prise tout de suite ; si la fonction
+rend 0, elle est tapée de nouveau à l'image suivante (`umd_KeyIn`, environ 30 ms plus tard), sans la fonction, pour les niveaux d'après : le module, le
+panneau, l'onglet, le plugin. Elle est perdue si la réponse vient après 1 s (`UMD_KYT`), si la souris a quitté le module, ou en cas d'erreur ; 16 touches
+en attente au plus.
 
 Les exemples : Grains 1.0, 2.0 et 3.0, et Morphing (Tuto-02) dans Espaces. Trois points à y voir. Un choix dans un menu ouvert par un clic droit ne met pas
 l'étoile : le script appelle `` umod(`changed, M) ``. Dans Morphing, un clic sur une case lance une action : pendant un Load, la fonction du pad ne
