@@ -31,6 +31,10 @@
 //   - la matrice "Poids actuels" : les gains en cours du projecteur 1 ; pendant un passage, on voit les cases s'allumer
 //     et s'éteindre progressivement ; la souris au-dessus d'une case : sa valeur, sous la matrice ;
 //   - la matrice "Cible" : la matrice vers laquelle va le projecteur, ou la configuration que l'on vient de choisir au menu.
+//   - "Action" : les présets du module. Save garde la cible en cours (avec le décalage de "Tourner", le tirage de "Hasard"), la taille, la
+//     configuration choisie et le Temps, dans un fichier du dossier Data du projet (CMGS-ESP-Morphing-Preset-1.mSL), sous un numéro de 1
+//     à 32 ; Load les reprend, et le projecteur 1 part vers cette cible (si le module est On). Le titre montre le préset en cours, avec
+//     une étoile quand on a changé quelque chose depuis. Un clic droit sur le titre ouvre le même menu.
 //   Les deux matrices se suivent dans la description : elles sont côte à côte (des éléments matrix qui se suivent forment
 //   une rangée).
 // Les cases sont carrées, aussi grandes que la place le permet (jusqu'à pouvoir écrire leurs valeurs), et toujours visibles :
@@ -51,6 +55,7 @@ settings(data(
 UserModule "Morphing"  show  power Off own
     text   aide   "Allumez le module (le bouton avant son titre) : il se connecte au projecteur 1."
     pad    cible  cells "Diagonale|Croisé|Tous|Tourner|Hasard|Silence|Taille|Cible:Proj"
+    pad    act    "Action"  beside  presets
     slider temps  bind Projector 1 morph  label "Temps (s)"
     value  etat   "Projecteur 1"  bind Projector 1 status
     matrix poids  "Poids actuels du projecteur 1"  rows 2 cols 2
@@ -67,6 +72,7 @@ var T = malloc(128 * 128);              // la cible écrite par le script (N x N
 var mt = stralloc();                    // le texte des menus
 var tour = 0;                           // le décalage de "Tourner"
 var choix = 0;                          // la configuration de la case "Cible" (0 : Proj)
+var tirage = malloc(128);                // les sorties tirées par "Hasard", une par entrée
 var lit = -1;                           // la case allumée : la cible en cours (-1 : aucune)
 var noms = array("diagonale", "croisée", "tous", "tournante", "au hasard", "silence");
 
@@ -95,9 +101,10 @@ function montrer() (
     ((lit >= 0) && (lit < CT)) ? umod(`bind, M, `vise, T, N, N) : montrerChoix();
 );
 
-// la cible k (0 ... 5) écrite dans T (N x N), donnée au projecteur ; inc : "Tourner" avance d'un pas
+// la cible k (0 ... 5) écrite dans T (N x N), donnée au projecteur ; inc 1 : "Tourner" avance d'un pas ;
+// inc -1 (un préset) : "Hasard" garde son tirage
 function viser(k, inc) local(i, j, t) (
-    ((k == 3) && inc) ? (tour += 1);
+    ((k == 3) && (inc == 1)) ? (tour += 1);
     i = 0;
     while (i < N) (
         j = 0;
@@ -106,7 +113,7 @@ function viser(k, inc) local(i, j, t) (
         (k == 1) ? ( T[i * N + (N - 1 - i)] = 1; ) :
         (k == 2) ? ( j = 0; while (j < N) ( T[i * N + j] = 1 / sqrt(N); j += 1; ); ) :
         (k == 3) ? ( T[i * N + ((i + tour) % N)] = 1; ) :
-        (k == 4) ? ( T[i * N + irand(N)] = 1; ) : 0;
+        (k == 4) ? ( (inc >= 0) ? (tirage[i] = irand(N)); T[i * N + tirage[i]] = 1; ) : 0;
         i += 1;
     );
     t = umod(`get, M, `temps);                         // (le Morph du projecteur)
@@ -135,6 +142,7 @@ function menuCible() local(r) (
         "#Cible du morphing|Proj : la configuration du projecteur 1", `config, choix);
     ((r == -2) || (r > 0)) ? (
         choix = (r > 0) ? r : 0;
+        umod(`changed, M);                              // (un clic droit ne met pas l'étoile du préset : on le dit nous-mêmes)
         (lit == CC) ? (lit = -1);                       // (la case éteinte : la cible en cours n'est plus celle-là)
         cases();
         montrerChoix();                                 // (le choix se voit aussitôt, avant d'être lancé)
@@ -167,6 +175,7 @@ function menuTaille() local(k, b, m) (
         b += 16;
     );
     m = umod(`menu, M, mt);
+    (m >= 2) ? umod(`changed, M);
     (m == 2) ? ( auto = 1; taille(pistes); ) :
     (m > 2) ? ( auto = 0; taille(m - 1); );
 );
@@ -188,7 +197,9 @@ function eteindre() (
 );
 
 // le pad : un clic sur une case (droit : 1)
+// (pendant un Load, Espaces rend la case allumée et appelle cette fonction : c'est onLoad, plus bas, qui lance la cible)
 function clic(c, droit) (
+    umod(`preset, M, `busy) ? umod(`set, M, `cible, lit) :
     (umod(`power, M) == 0) ? (
         umod(`set, M, `cible, -1);
         aide("Le module est à l'arrêt : allumez-le (le bouton avant son titre).");
@@ -214,6 +225,37 @@ function piste(n) (
     (auto && (pistes != N)) ? taille(pistes);
 );
 umod(`on, M, `channels, function (ev) ( piste(ev[`val]); ));
+
+// les présets : ce qu'Espaces ne connaît pas (il garde lui-même la case allumée et le Temps). Un numéro de version, la taille (automatique
+// ou non, N), la configuration choisie, le décalage de "Tourner", la cible en cours, puis le tirage de "Hasard" si c'est elle
+umod(`onSave, M, function () local(d, i) (
+    d = malloc(6 + ((lit == 4) ? N : 0));
+    d[0] = 1; d[1] = auto; d[2] = N; d[3] = choix; d[4] = tour; d[5] = lit;
+    i = 6;
+    while (i < size(d)) ( d[i] = tirage[i - 6]; i += 1; );
+    d;
+));
+umod(`onLoad, M, function (d) local(k, i, inc) (
+    (d == $undef) ? cases() : (
+        auto = d[1]; N = auto ? pistes : d[2]; choix = d[3]; tour = d[4]; k = d[5];
+        inc = 0;
+        ((k == 4) && (N == d[2])) ? (                   // (une autre taille de piste : un nouveau tirage)
+            i = 0; inc = -1;
+            while (i < N) ( tirage[i] = d[6 + i]; i += 1; );
+        );
+        umod(`size, M, `poids, N, N);
+        (umod(`power, M) == 0) ? (
+            lit = -1; umod(`size, M, `vise, N, N); cases();
+            aide("Préset repris, sans sa cible : le module est à l'arrêt. Allumez-le, puis Reload (menu Action).");
+        ) :
+        (k == CC) ? viserCible() :
+        (k >= 0) ? viser(k, inc) : (
+            (call(`target, P) != 0) ? call(`target, P, 0);
+            lit = -1; cases(); montrer();
+            aide("Préset repris : il n'a pas de cible, le projecteur 1 est rendu.");
+        );
+    );
+));
 
 // l'état du module (son bouton est gardé avec le projet, l'état du projecteur aussi : il n'est pas changé ici)
 (umod(`power, M) != 0) ? allumer() : eteindre();

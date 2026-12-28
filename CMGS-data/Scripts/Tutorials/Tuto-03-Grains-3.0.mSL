@@ -27,7 +27,10 @@
 //   - "Link" : le lien entre la vitesse de lecture du fichier et "Vitesse" : 0, le fichier est toujours lu à la vitesse 1 ; 1, il est lu à
 //     la vitesse des grains (les deux transpositions s'ajoutent : à la vitesse 2, deux octaves plus haut) ; 0.5, la moitié du chemin ;
 //   - "Q" : la résonance aux trois coupures : 0.707, neutre ; 10, 20 dB de plus à ces fréquences (attention au niveau) ;
-//   - à droite des potentiomètres, "Réverb durée" et, dessous, "Mix" : comme dans Grains 2.0.
+//   - à droite des potentiomètres, "Réverb durée" et, dessous, "Mix" : comme dans Grains 2.0 ;
+//   - "Action" : les présets, comme dans Grains 1.0 et 2.0 (CMGS-INT-Grains_3-Preset-1.mSL, dans le dossier Data du projet) : tous ces
+//     réglages, et le fichier. Le contenu des quatre lignes n'est pas gardé : un préset "Gelé" qui apporte un autre son se remet en
+//     écriture, sinon on n'entendrait que l'ancien.
 //
 // Fixés dans l'algorithme : la boucle lue dans le fichier dure 10 s, et avance de 0.2 s par seconde ; le canal droit y est lu 1 s avant
 // le gauche (desync) ; chaque tour d'écriture efface le précédent.
@@ -101,6 +104,7 @@ UserModule "Grains 3"  show  power Off own
     text   aide     "Déposez un fichier son stéréo sur la case Son."
     pad    son      "Son"
     pad    gel      "Écriture|Gelé"  beside
+    pad    act      "Action"  beside  presets
     dial   taille   groups 1  label "Taille"   min 10   max 2000  default 200   scale log  fmt "%.0f ms"
     dial   attaque  label "Attack (%)"         min 0    max 100   default 50    fmt "%.0f"
     dial   dens     label "Densité"            min 0.4  max 150   default 40    scale log  fmt "%.1f /s"
@@ -215,11 +219,18 @@ function raison(r) (
 // le son retiré : un nom de fichier vide rend sa mémoire
 function vider() ( settings(`Line, `grains3, `:, `son, `file, ""); jouer(); montrer(); );
 
-function charger(p) local(r, q, s) (
-    q = stralloc(); strcpy(q, p);       // (une copie du chemin, à nous : on va peut-être attendre)
+// le fichier q lu dans la ligne "son" (son début, s'il est trop long) : 0, ou une erreur
+function prendre(q) local(r) (
     r = settings(`Line, `grains3, `:, `son, `file, q, `maxmem, 40);
     // plus assez de mémoire pour l'ancien son et le nouveau ensemble : on retire l'ancien, et l'on recommence
     (r == 2610) ? ( vider(); wait(1.5); r = settings(`Line, `grains3, `:, `son, `file, q, `maxmem, 40); );
+    r;
+);
+
+// un son déposé sur la case : il remplace l'ancien, et tout se met en route
+function charger(p) local(r, q, s) (
+    q = stralloc(); strcpy(q, p);       // (une copie du chemin, à nous : on va peut-être attendre)
+    r = prendre(q);
     (r == 0) ? (
         settings(`Set, `grains3, `gel, 0);
         umod(`power, M, 1); lire(); jouer(); montrer();
@@ -240,10 +251,27 @@ umod(`handler, M, function (ev) local(e) (
 umod(`on, M, `son, -1, `drop, function (ev) ( charger(ev[`val]); ));
 umod(`on, M, `son, -1, `left, function (ev) ( montrer(); ));
 umod(`on, M, `son, -1, `right, function (ev) (
-    (plein() && (umod(`menu, M, "Retirer le son") == 1)) ? vider() : montrer();
+    (plein() && (umod(`menu, M, "Retirer le son") == 1)) ? ( vider(); umod(`changed, M); ) : montrer();
 ));
 umod(`on, M, `gel, function (ev) ( settings(`Set, `grains3, `gel, (ev[`cell] == 1) ? 1 : 0); jouer(); montrer(); ));
 umod(`on, M, `power, function (ev) ( jouer(); montrer(); ));
+
+// Les présets (le pad "act", avec presets) : Interstys garde les potentiomètres et le pad "gel" ; ces deux fonctions, le fichier. La
+// première rend un numéro de version et son chemin ; la seconde les reçoit à la fin d'un Load, quand toutes les valeurs sont données : elle
+// refait donc les calculs une dernière fois.
+umod(`onSave, M, function () ( array(1, call(`file, `grains3, `son)); ));
+umod(`onLoad, M, function (d) local(r) (
+    r = 0;
+    (d != $undef) ? (
+        (strlen(d[1]) == 0) ? ( plein() ? vider(); ) :
+        (strcmp(d[1], call(`file, `grains3, `son)) != 0) ? (
+            r = prendre(d[1]);
+            (r != 0) ? vider() : settings(`Set, `grains3, `gel, 0);     // (un autre son : les lignes sont à remplir)
+        );
+    );
+    filtrer(); lire(); calculer(); jouer(); montrer();
+    (r != 0) ? aide(sprintf(0, "Le son du préset, erreur %04d : %s.", r, raison(r)));
+));
 
 // Au premier dépôt, l'instance "grains3" n'existe pas : on la crée. À la réouverture du projet, Interstys l'a retrouvée, avec son
 // fichier : on ne fait que lire ses réglages.

@@ -917,12 +917,18 @@ C'est un script : le déposer dans la fenêtre le charge aussi. Les pads (la cas
 gardés sans aucun script. Au chargement, toutes les valeurs sont d'abord données, puis les fonctions des éléments sont appelées comme si on les avait
 bougés (geste `` `left ``, quatre fils à la fois) ; quand toutes ont fini, `onLoad` est appelée. Un élément inconnu est ignoré, une ligne du log le dit.
 
+Les éléments liés (`bind`) à un réglage de l'hôte sont rendus un par un, les diffusions d'abord (`umd_PrBound`, état 6) : on attend que l'hôte ait
+pris une valeur (0.25 s au plus) avant de donner la suivante. Espaces n'a en effet qu'une place par type de demande : les Morph de deux
+projecteurs, demandés en même temps, se remplaceraient ; et une diffusion qui prend un projecteur met son Morph à 1.
+
 | Appel | Rôle |
 |----------------|-----------|
 | `` umod(`onSave, M, function () (array(1, …))) `` | rend ce que le script ajoute au préset : nombres, chaînes, symboles, à plat ; commencer par un numéro de version |
 | `` umod(`onLoad, M, function (d) (…)) `` | appelée en dernier ; `d` : ces mots, ou `$undef` ; elle peut attendre (`wait`) |
 | `` umod(`changed, M [, v]) `` | met l'étoile du titre (`v` 0 : l'enlève) ; les gestes de l'utilisateur la mettent déjà, sauf un clic droit sur un pad |
 | `` umod(`action, M, "A|B", f) `` | des entrées du script en tête du menu Action ; `` ev[`val] `` : 1, 2… |
+| `` umod(`onRandom, M, function (x) (…)) `` | menu Action, Random, 5 à 95 % : des variations au hasard des réglages, faibles si `x` est petit ; sans cette fonction, l'entrée est inactive ; l'étoile est mise |
+| `` umod(`random, M, x) `` | la même chose depuis un script (`x` de 0 à 100) ; rend 1, ou 0 sans fonction |
 | `` umod(`preset, M) `` | le numéro du préset en cours (0 : aucun) |
 | `` umod(`preset, M, `save [, n]) ``, `` `load `` | sauve (sans demander confirmation), charge ; l'opération continue après l'appel |
 | `` umod(`preset, M, `busy) `` | 1 tant qu'elle n'est pas finie |
@@ -933,7 +939,12 @@ relatif (`<ProjectDir>/`). Le numéro, l'identification et l'étoile sont dans l
 pas relu à l'ouverture : les valeurs du projet l'emportent.
 
 Le code : `mSL_UserPresets.jsfx-inc`, inclus par la partie 2 de `mSL_UserModules`. L'hôte appelle `umd_PrFrame()` après `umd_Frame()`, `umd_ThrEnd(fil, ok)`
-après `mcon_End` (la valeur rendue par `onSave`), et donne son code, `#umd_hostC`. Erreurs 0907 à 0912. Test Ex-1074 ; premier exemple : Grains 1.0.
+après `mcon_End` (la valeur rendue par `onSave`), et donne son code, `#umd_hostC`. Erreurs 0907 à 0912. Tests Ex-1074 (Interstys), Ex-3047 (Espaces).
+
+Les exemples : Grains 1.0, 2.0 et 3.0, et Morphing (Tuto-02) dans Espaces. Trois points à y voir. Un choix dans un menu ouvert par un clic droit ne met pas
+l'étoile : le script appelle `` umod(`changed, M) ``. Dans Morphing, un clic sur une case lance une action : pendant un Load, la fonction du pad ne
+fait rien (`` umod(`preset, M, `busy) ``), c'est `onLoad` qui lance la cible, une seule fois, quand tout est rendu. `onSave` y rend un bloc de `malloc`,
+de la taille voulue (le tirage de « Hasard »).
 
 ### Et dans le GamePlayer ?
 

@@ -21,13 +21,17 @@
     * when something was changed by the user since. The identification, the number and the * are saved with the project (in the
     pad : its words 9 the number, 10 the *, 14 the place of the identification, UMD_IDL characters) ; the preset is not loaded
     again with the project.
-    A loading : all the values are given, then the functions of their elements are called as if they had been moved (gesture `left,
+    A loading : all the values are given (those bound to a setting of the host one by one, the diffusions first : Espaces has one
+    place for the requests of a kind, and a diffusion that takes a projector puts its Morph to 1), then the functions of their elements are called as if they had been moved (gesture `left,
     4 threads at a time), then, all of them ended, the function `onLoad.
 
         umod(`onSave, module, f)            f() : returns the words to save with the preset, array(...) ; 0 : none
         umod(`onLoad, module, f)            f(d) : called at the end of a loading ; d these words, $undef if none
         umod(`changed, module [, v])        the * put (v 0 : taken out)
         umod(`action, module, "A|B", f)     items of the script, before those of the menu Action ; f(ev) : ev[`val] 1 ...
+        umod(`onRandom, module, f)          (2026-12-28, the user) f(x) : random variations of the settings, small (x 5) to very large
+                                            (x 95) : the menu Action, Random, 5 ... 95 % (inactive without this function) ; the * is put
+        umod(`random, module, x)            the same from a script (x : 0 to 100) ; 1, 0 : no function
         umod(`preset, module)               the number of its preset (0 : none)
         umod(`preset, module, `save, n)     saved (a file that exists is replaced), umod(`preset, module, `load, n) loaded : both go on
                                             after the call ; umod(`preset, module, `busy) 1 until then ; n : its own number by
@@ -43,11 +47,14 @@
 UMD_PRN = 32;                       // the presets of an identification
 UMD_PRT = 4;                        // the functions run at the same time by a loading
 umd_pvQ = make_array(UMD_WMX); umd_pvQn = 0;    // the presets read, waiting : the size, then the words (as in umd_wk, op 3)
-umd_pvSt = 0;                       // 0 nothing ; loading : 1 the functions of the elements, 2 onLoad ; saving : 3 onSave, 4 to
+umd_pvSt = 0;                       // 0 nothing ; loading : 6 the settings of the host (bind), 1 the functions of the elements, 2 onLoad ; saving : 3 onSave, 4 to
                                     // be written, 5 the file awaited
 umd_pvK = 0; umd_pvN = 0; umd_pvT = 0;          // the module, the number, the time of the start of the state
 umd_pvE = make_array(UMD_EMX); umd_pvEn = 0; umd_pvEi = 0;  // the elements whose function is to be called
 umd_pvTE = make_array(UMD_PRT); umd_pvTP = make_array(UMD_PRT);  // the threads running (the entry, the process)
+// the elements bound, their values ; their count, the next one, the pass (0 the diffusions, 1 the others) ; the one awaited, its value
+umd_pvB = make_array(UMD_EMX); umd_pvBv = make_array(UMD_EMX);
+umd_pvBn = 0; umd_pvBi = 0; umd_pvBp = 0; umd_pvBw = 0; umd_pvBx = 0;
 umd_pvD = 0; umd_pvBad = 0;         // 1 : the words of onLoad, of onSave are in umd_list[0][0] ; an error of onSave
 umd_pvW = 0; umd_pvWk = 0; umd_pvWn = 0;        // a file launched : the time (0 : none), its module, its number
 umd_pvAsk = 0;                      // the prompt of the identification, open for this module
@@ -136,6 +143,26 @@ function umd_ThrEnd(ent, ok) local(i, l)
     );
 );
 function umd_PrState(s) ( umd_pvSt = s; umd_pvT = time_precise(); );
+// (state 6) the next setting of the host given to the module b, when the one before was taken by the host, or after 0.25 s ; t : now
+function umd_PrBound(b, t) local(e, p, w)
+(
+    (umd_pvBw !== 0) ? (
+        e = umd_ElFind(b, umd_pvBw); p = b + UMD_HS + e * UMD_ES;
+        ((e < 0) || (t - umd_pvT > 0.25) || ((p[0] !== UMD_TY_DIFF) && (umd_EGet(b, e) === umd_pvBx))) ? (umd_pvBw = 0);
+    );
+    while ((umd_pvBw === 0) && (umd_pvBp < 2)) (
+        (umd_pvBi >= umd_pvBn) ? ( umd_pvBp += 1; umd_pvBi = 0; ) : (
+            w = umd_pvB[umd_pvBi]; umd_pvBx = umd_pvBv[umd_pvBi]; umd_pvBi += 1;
+            e = umd_ElFind(b, w); p = b + UMD_HS + e * UMD_ES;
+            ((e >= 0) && (((p[0] === UMD_TY_DIFF) ? 0 : 1) === umd_pvBp)) ? (
+                (p[0] === UMD_TY_DIFF) ? umd_OpApply(b, e, p) :
+                (p[0] === UMD_TY_PAD) ? umd_ESetV(b, e, umd_pvBx) : umd_OpSet(b, e, p, umd_pvBx);
+                umd_pvBw = w; umd_pvT = t;
+            );
+        );
+    );
+    (umd_pvBw === 0) ? umd_PrState(1);
+);
 function umd_PrEnd() local(l)
 (
     umd_PrState(0); umd_pvD = 0; memset(umd_pvTE, 0, UMD_PRT); l = umd_RtList(0); (l > 0) ? (l[0] = 0);
@@ -261,7 +288,7 @@ function umd_PrTake() local(sz, q, z, k, b, p, pp, n, w, t, v, e, l, d, c, miss)
     ) : (
         strcpy(#umd_pvJ, #umd_pvI);
         ((umd_pvW > 0) && (umd_pvWk === k)) ? (n = umd_pvWn); // (the file launched : the number of its name)
-        umd_pvK = k; umd_pvN = n; umd_pvEn = umd_pvEi = 0; umd_pvD = 0; memset(umd_pvTE, 0, UMD_PRT);
+        umd_pvK = k; umd_pvN = n; umd_pvEn = umd_pvEi = 0; umd_pvBn = umd_pvBi = umd_pvBp = umd_pvBw = 0; umd_pvD = 0; memset(umd_pvTE, 0, UMD_PRT);
         umd_PrSetIdent(b, pp, #umd_pvJ); pp[9] = n;
         miss = 0;
         while ((q < z) && (q[0] !== 0)) (
@@ -269,11 +296,14 @@ function umd_PrTake() local(sz, q, z, k, b, p, pp, n, w, t, v, e, l, d, c, miss)
             (t === 2) ? ( q += umd_PrStrAt(q, #umd_pvG); ) : ( v = q[0]; q += 1; );
             e = umd_ElFind(b, w); p = b + UMD_HS + e * UMD_ES;
             ((e < 0) || !umd_PrSaved(p) || ((p[0] === UMD_TY_DIFF) !== (t === 2)) || (t === 1)) ? (miss += 1) : (
-                (p[0] === UMD_TY_DIFF) ? ( umd_OpSet(b, e, p, mSL_Str_Tmp(#umd_pvG)); umd_OpApply(b, e, p); ) :
+                (p[0] === UMD_TY_DIFF) ? ( umd_OpSet(b, e, p, mSL_Str_Tmp(#umd_pvG)); v = 0; ) : // (applied by umd_PrBound)
                 (p[0] === UMD_TY_PAD) ? (
                     umd_PadGeo(b, p, b[10]);
-                    ((p[6] > 0) || ((v >= 0) && (v < umd_pn))) ? umd_ESetV(b, e, v) : (miss += 1; e = -1;);
-                ) : umd_OpSet(b, e, p, v);
+                    ((p[6] > 0) || ((v >= 0) && (v < umd_pn))) ? ( (p[6] <= 0) ? umd_ESetV(b, e, v); ) : (miss += 1; e = -1;);
+                ) : (p[6] <= 0) ? umd_OpSet(b, e, p, v);
+                ((e >= 0) && ((p[0] === UMD_TY_DIFF) || (p[6] > 0)) && (umd_pvBn < UMD_EMX)) ? (
+                    umd_pvB[umd_pvBn] = w; umd_pvBv[umd_pvBn] = v; umd_pvBn += 1;
+                );
                 (e >= 0) ? ( umd_pvE[umd_pvEn] = w; umd_pvEn = min(UMD_EMX - 1, umd_pvEn + 1); );
             );
         );
@@ -300,7 +330,7 @@ function umd_PrTake() local(sz, q, z, k, b, p, pp, n, w, t, v, e, l, d, c, miss)
             sprintf(#umd_pvL, "User module \"%s\", preset %d : %d value%s not used (another version of the module ?)", #umd_pvM, n, miss, (miss > 1) ? "s" : "");
             mSL_log(SysLogBox, #umd_pvL);
         );
-        umd_PrState(1);
+        umd_PrState(6);
     );
     umd_pvW = 0;
     umd_pvQn -= sz + 1; memcpy(umd_pvQ, umd_pvQ + sz + 1, umd_pvQn);
@@ -324,6 +354,19 @@ function umd_PrSay(b) local(p)
     umd_PrIdent(b, p, #umd_pvPrm);
     sprintf(#umd_pvTtl, "%s : the identification of its presets (letters, digits, _)", umd_Name(b, #umd_dn));
     ui_screen_open("control.prompt"); ui_screen_arg(0, #umd_pvPrm); ui_screen_arg(1, #umd_pvTtl);
+);
+// the function onRandom of the module b called with x (%) : 1, 0 (none, or it could not be run)
+function umd_PrRandom(b, x) local(rt, f, p, r)
+(
+    r = 0; rt = umd_Rt(b[1], 0); f = (rt > 0) ? rt[5] : 0;
+    umd_IsFn(f) ? (
+        umd_ev[0] = x; umd_ev[1] = 0;
+        (mSL_run_fct(f, ((f[mSL_CC_Flags] & 1) || (f[mSL_CC_ParCnt] >= 1)) ? 1 : 0, umd_ev) > 0) ? (
+            r = 1; p = umd_PrPad(b); (p > 0) ? (p[10] = 1);
+        ) : ( mSL_errX = 0; umd_PrErr(b, 898, "onRandom could not be run"); );
+        ui_GFXdoNow |= 4;
+    );
+    r;
 );
 // the numbers into the menu #umd_pvU (all, or those that exist ; cur checked) ; their count
 function umd_PrNums(all, cur) local(i, c)
@@ -349,7 +392,7 @@ function umd_PrSaveAsk(b, p, n)
         (umd_PrShowMenu() === 2) ? umd_PrSave(b, n);
     );
 );
-function umd_PrMenu(b) local(p, rt, i, n, u, c, m)
+function umd_PrMenu(b) local(p, rt, i, n, u, c, m, a)
 (
     p = umd_PrPad(b);
     (p > 0) ? (
@@ -364,9 +407,11 @@ function umd_PrMenu(b) local(p, rt, i, n, u, c, m)
         strcat(#umd_pvU, ((n > 0) && umd_pvX[n]) ? sprintf(#umd_pvG, "||Reload (%d)", n) : "||#Reload");
         strcat(#umd_pvU, "|>Load N°|"); c = umd_PrNums(0, n);
         strcat(#umd_pvU, (c > 0) ? "|<#(in the project, or CMGS)" : "<#(none)");
+        a = ((rt > 0) && umd_IsFn(rt[5])) ? 7 : 1; // (its items)
+        strcat(#umd_pvU, (a === 7) ? "||>Random|5%|10%|20%|50%|80%|90%|<95%" : "||#Random");
         strcat(#umd_pvU, sprintf(#umd_pvG, "||Set identification... (%s)", umd_PrIdent(b, p, #umd_pvI)));
         m = umd_PrShowMenu() - 1 - u; // (the title, the items of the script)
-        // 1 Save ; 2 ... 33 Save N° ; 34 its note ; 35 Reload ; 36 ... 35 + c Load N° ; 36 + c its note ; 37 + c Set identification
+        // 1 Save ; 2 ... 33 Save N° ; 34 its note ; 35 Reload ; 36 ... 35 + c Load N° ; 36 + c its note ; 37 + c ... Random (a items) ; then Set identification
         ((m <= 0) && (m > -u)) ? umd_Call(rt[4], b[1], umd_kAction, -1, umd_Gest(0), m + u, 0) :
         (m === 1) ? (
             (n > 0) ? umd_PrSaveAsk(b, p, n) : (
@@ -377,7 +422,11 @@ function umd_PrMenu(b) local(p, rt, i, n, u, c, m)
         ((m >= 2) && (m <= UMD_PRN + 1)) ? umd_PrSaveAsk(b, p, m - 1) :
         (m === UMD_PRN + 3) ? umd_PrLoad(b, n) :
         ((m >= UMD_PRN + 4) && (m <= UMD_PRN + 3 + c)) ? umd_PrLoad(b, umd_PrNth(m - UMD_PRN - 3)) :
-        (m === UMD_PRN + 5 + c) ? umd_PrSay(b);
+        ((a === 7) && (m >= UMD_PRN + 5 + c) && (m <= UMD_PRN + 11 + c)) ? (
+            i = m - UMD_PRN - 5 - c;
+            umd_PrRandom(b, (i === 0) ? 5 : (i === 1) ? 10 : (i === 2) ? 20 : (i === 3) ? 50 : (i === 4) ? 80 : (i === 5) ? 90 : 95);
+        ) :
+        (m === UMD_PRN + 5 + c + a) ? umd_PrSay(b);
         ui_GFXdoNow |= 4;
     );
 );
@@ -401,6 +450,7 @@ function umd_PrFrame() local(b, p, t, rt, f, e, v, i, r, l)
     (umd_pvSt !== 0) ? (
         b = umd_Blk(umd_pvK); rt = umd_Rt(umd_pvK, 0);
         (umd_PrPad(b) === 0) ? umd_PrEnd() : // (the module removed)
+        (umd_pvSt === 6) ? umd_PrBound(b, t) :
         (umd_pvSt === 1) ? (
             r = umd_PrRunning();
             while ((umd_pvEi < umd_pvEn) && (r < UMD_PRT)) (
@@ -464,16 +514,20 @@ function umd_OpPreset(b, argc, argv) local(p, c, n, r)
         (r = (c === umd_kSave) ? umd_PrSave(b, n) : umd_PrLoad(b, n));
     r;
 );
-// umod(`onSave|`onLoad|`action|`changed|`preset, module ...)
+// umod(`onSave|`onLoad|`onRandom|`action|`changed|`random|`preset, module ...)
 function umd_PrOp(cmd, k, b, argc, argv) local(r, f, rt, p)
 (
     r = 0; f = (argc >= 3) ? argv[argc - 1] : 0;
     (cmd === umd_kPreset) ? (r = umd_OpPreset(b, argc, argv)) :
     (cmd === umd_kChanged) ? ( ((p = umd_PrPad(b)) > 0) ? ( p[10] = (argc >= 3) ? (f != 0) : 1; ui_GFXdoNow |= 4; ); ) :
+    (cmd === umd_kRandom) ? (
+        ((argc !== 3) || mSL_isString(f) || (f < 0) || (f > 100)) ? umd_OpErr(0909, "umod(`random, module, x) : a number from 0 to 100 is expected") :
+            (r = umd_PrRandom(b, f));
+    ) :
     ((argc !== ((cmd === umd_kAction) ? 4 : 3)) || ((f !== 0) && !umd_IsFn(f)) || ((cmd === umd_kAction) && !mSL_isString(argv[2]))) ?
-        umd_OpErr(0893, "umod(`onSave|`onLoad, module, function), umod(`action, module, \"A|B\", function) : a function (or 0) is expected") :
+        umd_OpErr(0893, "umod(`onSave|`onLoad|`onRandom, module, function), umod(`action, module, \"A|B\", function) : a function (or 0) is expected") :
     ((rt = umd_Rt(k, 1)) <= 0) ? umd_OpErr(0894, "umod : no memory") : (
-        (cmd === umd_kOnSave) ? (rt[1] = f) : (cmd === umd_kOnLoad) ? (rt[2] = f) : (
+        (cmd === umd_kOnSave) ? (rt[1] = f) : (cmd === umd_kOnLoad) ? (rt[2] = f) : (cmd === umd_kOnRnd) ? (rt[5] = f) : (
             (rt[3] <= 0) ? (rt[3] = mSL_Str_Alloc("")); (rt[3] > 0) ? strcpy(rt[3], argv[2]); rt[4] = f;
         );
         (f !== 0) ? umd_AutoScript(k);
