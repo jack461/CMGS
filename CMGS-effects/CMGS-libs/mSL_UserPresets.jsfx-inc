@@ -22,7 +22,7 @@
     A module has presets when one of its pads has the key presets : the last cell of this pad is the menu Action (Save, Save N°,
     Reload, Load N°, Set identification) ; a right clic on the title of the module opens it too. The title : "Grains 1 : Preset 3 *",
     * when something was changed by the user since. The identification, the number and the * are saved with the project (in the
-    pad : its words 9 the number, 10 the *, 14 the place of the identification, UMD_IDL characters) ; the preset is not loaded
+    pad : its words 5 the memory chosen (%, below ; this pad has no bind), 9 the number, 10 the *, 14 the place of the identification, UMD_IDL characters) ; the preset is not loaded
     again with the project.
     A loading : all the values are given (those bound to a setting of the host one by one, the diffusions first : Espaces has one
     place for the requests of a kind, and a diffusion that takes a projector puts its Morph to 1), then the functions of their elements are called as if they had been moved (gesture `left,
@@ -51,6 +51,13 @@
                                             a, b the mouse in the module (0 ... 1, from the left, from the top)
                                             mods : 1 Cmd + 2 Shift + 4 Alt + 8 Ctrl (umd_KeyGo, in mSL_UserModules)
         umod(`random, module, x)            the same as the menu from a script (x : 0 to 100) ; 1, 0 : no function
+        umod(`onMemory, module, f)          (2026-12-28, the user) f(x, total, dyn, free) : the memory that the module may use, x % of the dynamic
+                                            memory (2 ... 50 ; 0 : what the script takes by default) : the menu Action, Memory use (inactive
+                                            without this function) ; total : the memory of the plugin, dyn : its dynamic memory, free : what is
+                                            left of it now (words) ; it is up to f to load its sounds again, shorter or longer. The choice
+                                            is kept with the project, not in the presets
+        umod(`memory, module, x)            the same as the menu from a script (x : 0 to 100) ; 1, 0 : no function
+        umod(`memory, module)               array(x, total, dyn, free), now
         umod(`preset, module)               the number of its preset (0 : none)
         umod(`preset, module, `save, n)     saved (a file that exists is replaced), umod(`preset, module, `load, n) loaded : both go on
                                             after the call ; umod(`preset, module, `busy) 1 until then ; n : its own number by
@@ -393,6 +400,24 @@ function umd_PrRandom(b, x) local(rt, f, p, r)
     );
     r;
 );
+// ---- the memory (2026-12-28, the user) : q (4 words) : the part of the module b (%, 0 : its default), the memory of the plugin, its dynamic
+// memory, what is free of it
+function umd_PrMem(b, q) local(p) ( p = umd_PrPad(b); q[0] = (p > 0) ? p[5] : 0; q[1] = __memtop(); q[2] = C_memrSize; q[3] = mSL_available_memory(); );
+// the part x (%) chosen, the function onMemory called : 1, 0 (none, or it could not be run)
+function umd_PrMemory(b, x) local(rt, f, p, r)
+(
+    r = 0; rt = umd_Rt(b[1], 0); f = (rt > 0) ? rt[8] : 0;
+    umd_IsFn(f) ? (
+        p = umd_PrPad(b); (p > 0) ? (p[5] = x);
+        umd_PrMem(b, umd_ev); umd_ev[0] = x;
+        (mSL_run_fct(f, (f[mSL_CC_Flags] & 1) ? 4 : min(4, f[mSL_CC_ParCnt]), umd_ev) > 0) ? (r = 1) :
+            ( mSL_errX = 0; umd_PrErr(b, 898, "onMemory could not be run"); );
+        ui_GFXdoNow |= 4;
+    );
+    r;
+);
+// the parts of the menu : i 0 ... 8 (0 : the default of the script)
+function umd_PrMemPc(i) ( (i <= 0) ? 0 : (i === 1) ? 2 : (i === 2) ? 3 : (i === 3) ? 5 : (i === 4) ? 10 : (i === 5) ? 15 : (i === 6) ? 20 : (i === 7) ? 30 : 50; );
 // ---- the help
 function umd_PrHelp(b) local(rt, f, r)
 (
@@ -577,7 +602,7 @@ function umd_IdPoll(t) local(b, r)
         (t - umd_idT > 5) ? ( umd_idK = 0; (b > 0) ? umd_PrErr(b, 911, "its presets can't be listed : no answer of CMGS-auxiliary.eel"); );
     );
 );
-function umd_PrMenu(b) local(p, rt, i, n, u, c, m, a)
+function umd_PrMenu(b) local(p, rt, i, n, u, c, m, a, w)
 (
     p = umd_PrPad(b);
     (p > 0) ? (
@@ -594,10 +619,21 @@ function umd_PrMenu(b) local(p, rt, i, n, u, c, m, a)
         strcat(#umd_pvU, (c > 0) ? "|<#(in the project, or CMGS)" : "<#(none)");
         a = ((rt > 0) && umd_IsFn(rt[5])) ? 7 : 1; // (its items)
         strcat(#umd_pvU, (a === 7) ? "||>Random|5%|10%|20%|50%|80%|90%|<95%" : "||#Random");
+        // (2026-12-28, the user) the memory : the default of the script, 8 parts, a note (what is free)
+        w = ((rt > 0) && umd_IsFn(rt[8])) ? 10 : 1;
+        (w === 10) ? (
+            strcat(#umd_pvU, "|>Memory use");
+            i = 0; loop(9,
+                strcat(#umd_pvU, (p[5] === umd_PrMemPc(i)) ? "|!" : "|");
+                strcat(#umd_pvU, (i === 0) ? "Default" : sprintf(#umd_pvG, "%d%%", umd_PrMemPc(i)));
+                i += 1;
+            );
+            strcat(#umd_pvU, sprintf(#umd_pvG, "|<#(free now : %.0f%%)", 100 * mSL_available_memory() / max(1, C_memrSize)));
+        ) : strcat(#umd_pvU, "|#Memory use");
         strcat(#umd_pvU, sprintf(#umd_pvG, "||Set identification... (%s)", umd_PrIdent(b, p, #umd_pvI)));
         strcat(#umd_pvU, umd_IdReady() ? "|Identification ?" : "|#Identification ?");
         m = umd_PrShowMenu() - 2 - u; // (the title, Help, the items of the script)
-        // 1 Save ; 2 ... 33 Save N° ; 34 its note ; 35 Reload ; 36 ... 35 + c Load N° ; 36 + c its note ; 37 + c ... Random (a items) ; then Set identification, Identification ?
+        // 1 Save ; 2 ... 33 Save N° ; 34 its note ; 35 Reload ; 36 ... 35 + c Load N° ; 36 + c its note ; 37 + c ... Random (a items), Memory use (w items) ; then Set identification, Identification ?
         (m === -u) ? umd_PrHelp(b) :
         ((m <= 0) && (m > -u)) ? umd_Call(rt[4], b[1], umd_kAction, -1, umd_Gest(0), m + u, 0) :
         (m === 1) ? (
@@ -613,8 +649,9 @@ function umd_PrMenu(b) local(p, rt, i, n, u, c, m, a)
             i = m - UMD_PRN - 5 - c;
             umd_PrRandom(b, (i === 0) ? 5 : (i === 1) ? 10 : (i === 2) ? 20 : (i === 3) ? 50 : (i === 4) ? 80 : (i === 5) ? 90 : 95);
         ) :
-        (m === UMD_PRN + 5 + c + a) ? umd_PrSay(b) :
-        (m === UMD_PRN + 6 + c + a) ? umd_IdAsk(b);
+        ((w === 10) && (m >= UMD_PRN + 5 + c + a) && (m <= UMD_PRN + 13 + c + a)) ? umd_PrMemory(b, umd_PrMemPc(m - UMD_PRN - 5 - c - a)) :
+        (m === UMD_PRN + 5 + c + a + w) ? umd_PrSay(b) :
+        (m === UMD_PRN + 6 + c + a + w) ? umd_IdAsk(b);
         ui_GFXdoNow |= 4;
     );
 );
@@ -713,10 +750,18 @@ function umd_PrOp(cmd, k, b, argc, argv) local(r, f, rt, p)
         ((argc !== 3) || mSL_isString(f) || (f < 0) || (f > 100)) ? umd_OpErr(0909, "umod(`random, module, x) : a number from 0 to 100 is expected") :
             (r = umd_PrRandom(b, f));
     ) :
+    // (2026-12-28, the user) `memory : asked, or chosen as by the menu
+    (cmd === umd_kMemory) ? (
+        (argc === 2) ? (
+            ((r = mSL_Dyn_Alloc(4, 'data', mSL_StM_FlClear)) <= 0) ? ( r = 0; umd_OpErr(0894, "umod : no memory"); ) : umd_PrMem(b, r);
+        ) :
+        ((argc !== 3) || mSL_isString(f) || (f < 0) || (f > 100)) ? umd_OpErr(0909, "umod(`memory, module [, x]) : a number from 0 to 100 is expected") :
+            (r = umd_PrMemory(b, f));
+    ) :
     ((argc !== ((cmd === umd_kAction) ? 4 : 3)) || ((f !== 0) && !umd_IsFn(f)) || ((cmd === umd_kAction) && !mSL_isString(argv[2]))) ?
-        umd_OpErr(0893, "umod(`onSave|`onLoad|`onRandom|`onHelp|`onKey, module, function), umod(`action, module, \"A|B\", function) : a function (or 0) is expected") :
+        umd_OpErr(0893, "umod(`onSave|`onLoad|`onRandom|`onHelp|`onKey|`onMemory, module, function), umod(`action, module, \"A|B\", function) : a function (or 0) is expected") :
     ((rt = umd_Rt(k, 1)) <= 0) ? umd_OpErr(0894, "umod : no memory") : (
-        (cmd === umd_kOnSave) ? (rt[1] = f) : (cmd === umd_kOnLoad) ? (rt[2] = f) : (cmd === umd_kOnRnd) ? (rt[5] = f) : (cmd === umd_kOnHelp) ? (rt[6] = f) : (cmd === umd_kOnKey) ? (rt[7] = f) : (
+        (cmd === umd_kOnSave) ? (rt[1] = f) : (cmd === umd_kOnLoad) ? (rt[2] = f) : (cmd === umd_kOnRnd) ? (rt[5] = f) : (cmd === umd_kOnHelp) ? (rt[6] = f) : (cmd === umd_kOnKey) ? (rt[7] = f) : (cmd === umd_kOnMem) ? (rt[8] = f) : (
             (rt[3] <= 0) ? (rt[3] = mSL_Str_Alloc("")); (rt[3] > 0) ? strcpy(rt[3], argv[2]); rt[4] = f;
         );
         (f !== 0) ? umd_AutoScript(k);

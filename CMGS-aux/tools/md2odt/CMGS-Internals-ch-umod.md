@@ -929,6 +929,9 @@ projecteurs, demandés en même temps, se remplaceraient ; et une diffusion qui 
 | `` umod(`action, M, "A|B", f) `` | des entrées du script en tête du menu Action ; `` ev[`val] `` : 1, 2… |
 | `` umod(`onRandom, M, function (x) (…)) `` | menu Action, Random, 5 à 95 % : des variations au hasard des réglages, faibles si `x` est petit ; sans cette fonction, l'entrée est inactive ; l'étoile est mise |
 | `` umod(`random, M, x) `` | la même chose depuis un script (`x` de 0 à 100) ; rend 1, ou 0 sans fonction |
+| `` umod(`onMemory, M, function (x, total, dyn, libre) (…)) `` | menu Action, Memory use (voir plus bas) ; sans cette fonction, l'entrée est inactive |
+| `` umod(`memory, M) `` | `array(x, total, dyn, libre)`, maintenant |
+| `` umod(`memory, M, x) `` | le choix `x` (0 à 100), comme dans le menu ; rend 1, ou 0 sans fonction |
 | `` umod(`onHelp, M, function () (…)) `` | menu Action, Help (en tête ; inactive sans cette fonction) : la fonction écrit une aide et l'affiche |
 | `` umod(`help, M) `` | la même chose depuis un script ; rend 1, ou 0 sans fonction |
 | `` umod(`help, M, `clear) `` | une aide nouvelle, hors de l'écran |
@@ -973,6 +976,14 @@ propriétaire, son bus de rang `k` (1, 2… ; 1 par défaut) : un bus dont rien 
 
 Les réservations sont enregistrées avec le projet (bloc `rsv1` : le type, le numéro, le rang, le propriétaire ; un type inconnu est ignoré). Erreur 0915.
 Exemples : les trois Grains. Test Ex-1075.
+
+La mémoire (`onMemory`, 28 décembre 2026) : menu Action, Memory use : Default, 2, 3, 5, 10, 15, 20, 30, 50 % ; le choix en cours est coché, la dernière
+ligne dit ce qui est libre. Le plugin ne limite rien lui-même : il garde le choix et appelle la fonction, à qui il revient de relire ses sons, plus courts
+ou plus longs. `x` est le choix, en % de la mémoire dynamique (0 : Default, ce que le script prend de lui-même) ; `total`, la mémoire du plugin ; `dyn`, sa
+mémoire dynamique ; `libre`, ce qui en reste ; tous trois en mots. Le choix est dans le pad (mot 5), donc sauvé avec le projet et gardé quand le module est
+défini de nouveau ; il n'est pas dans les présets. Le script le relit par `` umod(`memory, M) `` à chaque chargement d'un son. Dans Interstys, il devient
+le `maxmem` d'un bloc Line (0.1 au moins). Les trois Grains : dans 1.0 et 2.0, chacun des quatre sons a le quart du choix (20 % sans choix) ; dans 3.0, le
+son a le choix moins les quatre lignes, 1 % au moins (40 % sans choix). Erreurs 0893, 0898, 0909. Test Ex-1077.
 
 L'aide a deux tampons de 8192 mots : celui où l'on écrit (`umd_hlB`), copié par `` `show `` dans celui que l'on affiche (`umd_hlS`). Une seule est affichée
 à la fois ; le module s'agrandit s'il le faut et si le panneau a la place. Le premier clic, n'importe où, l'enlève et ne fait rien d'autre (`umd_HlFrame`,

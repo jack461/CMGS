@@ -38,8 +38,9 @@
 //     Help, en tête de ce menu : une aide, affichée sur le module jusqu'au prochain clic ;
 //     (La réverbération, elle, se répand toujours sur tous les canaux utilisés.)
 //
-// Un son trop long n'est pas lu en entier : chacun prend au plus 20 % de la mémoire (maxmem, dans la fonction charger), pour
-// laisser de la place aux autres. Cela fait plusieurs minutes d'un son stéréo, une demi-minute environ d'un son de 16 canaux.
+// Un son trop long n'est pas lu en entier : chacun prend au plus 20 % de la mémoire (maxmem, dans la fonction lire), pour
+// laisser de la place aux autres. Pour avoir plusieurs modules à la fois : menu Action, Memory use, la part de la mémoire pour les quatre
+// sons ensemble (10 % : 2.5 % chacun). Les sons sont relus aussitôt, plus courts ou plus longs ; le choix est gardé avec le projet. Cela fait plusieurs minutes d'un son stéréo, une demi-minute environ d'un son de 16 canaux.
 //
 // Comment cela marche, en trois parties :
 //   1. un algorithme d'Interstys (Algorithm ... End) décrit le son : quatre lignes (les fichiers), quatre lecteurs en mode Grains,
@@ -254,11 +255,14 @@ function raison(r) (
     "ce fichier n'a pas pu être lu";
 );
 
+// la part de la mémoire pour un son, en % : le quart du choix du menu Action, Memory use ; sans choix (0), 20
+function portion() local(d) ( d = umod(`memory, M); (d[0] > 0) ? d[0] / 4 : 20; );
+
 // le fichier q lu dans la ligne i (son début, s'il est trop long) : 0, ou une erreur
 function lire(i, q) local(r) (
-    r = settings(`Line, `grains2, `:, lignes[i], `file, q, `maxmem, 20);
+    r = settings(`Line, `grains2, `:, lignes[i], `file, q, `maxmem, portion());
     // plus assez de mémoire pour l'ancien son et le nouveau ensemble : on retire l'ancien, et l'on recommence
-    (r == 2610) ? ( vider(i); wait(1.5); r = settings(`Line, `grains2, `:, lignes[i], `file, q, `maxmem, 20); );
+    (r == 2610) ? ( vider(i); wait(1.5); r = settings(`Line, `grains2, `:, lignes[i], `file, q, `maxmem, portion()); );
     r;
 );
 
@@ -362,6 +366,27 @@ umod(`onLoad, M, function (d) local(i, p, e, r, faute) (
     (faute == 0) ? conseil();
 ));
 
+// Le menu Action, Memory use : Interstys appelle cette fonction avec le choix x (en % de la mémoire dynamique ; 0 : Default), puis, en mots, la
+// mémoire du plugin, sa mémoire dynamique, et ce qui en est libre. Le choix est déjà gardé : "portion" le lit. Il reste à relire les sons.
+umod(`onMemory, M, function (x, total, dyn, libre) local(i, q, e, r, s, m) (
+    q = stralloc(); i = m = 0; r = 0;
+    while (i < 4) (
+        plein(i) ? (
+            strcpy(q, call(`file, `grains2, lignes[i]));
+            e = joue[i] + (call(`status, `grains2, lecteurs[i]) & 6);
+            s = lire(i, q);
+            (s != 0) ? ( vider(i); r = s; ) : (
+                joue[i] = e & 1; regler(i, `mute, e & 2); regler(i, `solo, e & 4);
+                (call(`maxlen, `grains2, lignes[i]) > 0) ? (m += 1);
+            );
+        );
+        i += 1;
+    );
+    strfree(q); jouer();
+    (r != 0) ? aide(sprintf(0, "Erreur %04d : %s.", r, raison(r))) :
+        aide(sprintf(0, "Mémoire : %g %% au plus pour chaque son ; sons raccourcis : %d.", portion(), m));
+));
+
 // Le menu Action, Random : Interstys appelle cette fonction avec le pourcentage choisi, x (5 à 95). Chaque curseur se déplace au hasard, à
 // gauche ou à droite, d'au plus x % de sa course ; au bout de la course, il rebondit. Une ligne par curseur : son nom, son minimum, son
 // maximum, et 1 si son échelle est logarithmique (les mêmes que dans UserModule). (data : une liste de constantes, sans virgules.)
@@ -399,7 +424,8 @@ umod(`onHelp, M, function () (
         "Ensemble : les bandes sur les mêmes canaux ; Séparées : les unes après les autres (3 fois plus de canaux)");
     umod(`help, M, `title, "Le menu Action");
     umod(`help, M, "Save, Reload, Load : les présets, dans le dossier Data du projet ; l'étoile du titre : quelque chose a changé depuis",
-        "Random : les réglages changés au hasard, sauf le Niveau et les Gains ; peu à 5 %, tout à 95 %");
+        "Random : les réglages changés au hasard, sauf le Niveau et les Gains ; peu à 5 %, tout à 95 %",
+        "Memory use : la part de la mémoire pour ce module ; à réduire pour en avoir plusieurs à la fois");
     umod(`help, M, `show);
 ));
 
