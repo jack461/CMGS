@@ -3801,6 +3801,56 @@ local (f, pp, pq, pv, fspect)
     pv = paramValues[xop]; // previous value
 );
 
+// (2026-12-28, the user) The resources reserved by the scripts, for an owner (a name : the one of its user module) :
+//     n = get(`resource, "owner", `bus, k)       its bus number k (1, 2 ... ; 1 by default) : a bus (1 ... NB_BUS) that nothing uses,
+//                                                the same one each time, also when the project is opened again ; $undef : no bus left
+//     get(`resource, "owner", `bus, k, n)        the bus n, if it has none yet for this k and no one else has it (0 : any free bus)
+//     get(`resource, "owner", `bus, k, `free)    given back : its number, 0 if there was none
+//     get(`resource, "owner", `free)             all its resources given back : their count
+// The buses are found from the last one down. Saved in a record 'rsv1' : [count], then for each one its_RsvS words : the type (1 : a
+// bus ; another one, of a later version : ignored), the number (0 ...), k, the owner
+its_RsvL = 33; its_Rsv = make_array(NB_BUS * its_RsvL); // for each bus : k (0 : not reserved), its owner (32 characters)
+its_RsvS = 2 + its_RsvL;
+its_kwRsrc = mSL_symbol("resource"); its_kwBus = mSL_symbol("bus"); its_kwFree = mSL_symbol("free");
+function its_Rsv_Is(n, s) local(i, r)
+(
+    n = its_Rsv + n * its_RsvL; r = (n[0] !== 0);
+    i = 0; loop(its_RsvL - 1, (n[1 + i] !== ((i < strlen(s)) ? str_getchar(s, i, 'cu') : 0)) ? (r = 0); i += 1;);
+    r;
+);
+function its_Rsv_Set(n, s, k) local(i)
+(
+    n = its_Rsv + n * its_RsvL; n[0] = k;
+    i = 0; loop(its_RsvL - 1, n[1 + i] = (k && (i < strlen(s))) ? str_getchar(s, i, 'cu') : 0; i += 1;);
+);
+function its_Rsv_IsInt(v, lo, hi) ( !mSL_isString(v) && (v >= lo) && (v <= hi) && (v === floor(v)); );
+function its_Rsv_Get(argc, argv) local(s, t, k, v, n, i)
+(
+    s = argv[1]; t = argv[2]; k = (argc >= 4) ? argv[3] : 1; v = (argc >= 5) ? argv[4] : 0;
+    ((argc < 3) || !mSL_isString(s) || (strlen(s) <= 0) || (strlen(s) >= its_RsvL) ||
+        ((t === its_kwFree) ? (argc > 3) :
+            ((t !== its_kwBus) || (argc > 5) || !its_Rsv_IsInt(k, 1, 9999) || ((v !== its_kwFree) && !its_Rsv_IsInt(v, 0, NB_BUS))))) ? (
+        mSL_errX = 0915;
+        mSL_ErrNote(0915, "get(`resource, \"owner\", `bus [, k [, n or `free]]), get(`resource, \"owner\", `free) : a name of 1 to 32 characters, k from 1, a bus n from 0 to 64");
+        Undef;
+    ) :
+    (t === its_kwFree) ? (
+        n = i = 0; loop(NB_BUS, its_Rsv_Is(i, s) ? ( its_Rsv_Set(i, s, 0); n += 1; ); i += 1;);
+        n;
+    ) : (
+        n = -1; i = 0; loop(NB_BUS, (its_Rsv_Is(i, s) && (its_Rsv[i * its_RsvL] === k)) ? (n = i); i += 1;);
+        (v === its_kwFree) ? ( (n >= 0) ? its_Rsv_Set(n, s, 0); n + 1; ) : (
+            (n < 0) ? (
+                (v > 0) ? ( (its_Rsv[(v - 1) * its_RsvL] === 0) ? (n = v - 1); ) : (
+                    i = NB_BUS - 1; loop(NB_BUS, ((n < 0) && (its_Rsv[i * its_RsvL] === 0) && (BusNeed[i] <= 0) && (BusWidth[i] <= 0) && !its_BusOff[i]) ? (n = i); i -= 1;);
+                );
+                (n >= 0) ? its_Rsv_Set(n, s, k);
+            );
+            (n >= 0) ? n + 1 : Undef;
+        );
+    );
+);
+
 /*
     Implementation of the mSL "get"
 */
@@ -3826,6 +3876,9 @@ local (pfid, ref, addr, res, flg, kod, size, s, ip, k, k2, pt, kid, pid)
             mSL_log(SysLogBox, #sfc);
         );
         pid = -1;
+        (pfid === its_kwRsrc) ? (
+            res = its_Rsv_Get(argc, argv); // (2026-12-28)
+        ) :
         ((pfid === mSL_KW_JSFX) || (pfid === mSL_KW_jsfx_) || (pfid === mSL_KW_GM) || (pfid === mSL_KW_GM_)) ? (
             // acces a JSFX variable
             res = mSL_vGet(ref);
@@ -19488,6 +19541,7 @@ loadMode ? (
     umd_stgN = umd_lost = 0; // (2026-12-23 : the user modules, a record 'umd1' ; none : no user module)
     ldfxtv = 1; // the numbering of the types of effects (a block 'fxtv' ; none : 1, the types Mover, Action, Script)
     its_LayN = 0; its_LaySer += 1; // the speakers (a block 'spk1' ; none : no speakers)
+    memset(its_Rsv, 0, NB_BUS * its_RsvL); // the buses reserved by the scripts (a block 'rsv1' ; none : no bus ; 2026-12-28)
     its_PlN = 0; // the states of the links (a block 'pls1' ; none : no solo, no mute ; 2026-12-02)
     ldtotal = 0;
     lderr = 0;
@@ -19797,6 +19851,14 @@ loadMode ? (
                 z__sl += 1;
             );
         ) :
+        (savtmp[0] === 'rsv1') ? (
+            // (2026-12-28) the resources reserved by the scripts (its_Rsv_Get)
+            z__sn = savtmp[1];
+            loop(z__sn,
+                ldtotal += load_mem(0, lodarea, its_RsvS); z__si = lodarea[1];
+                ((lodarea[0] === 1) && (z__si >= 0) && (z__si < NB_BUS)) ? memcpy(its_Rsv + z__si * its_RsvL, lodarea + 2, its_RsvL);
+            );
+        ) :
         (savtmp[0] === 'umd1') ? (
             umd_SerMods(savtmp[1]); // (2026-12-23) the user modules (mSL_UserModules)
         ) :
@@ -19948,6 +20010,20 @@ loadMode ? (
     savtmp[0] = 'spk1'; savtmp[1] = its_LayN; savtmp[2] = savtmp[3] = 0;
     svtotal += save_mem(0, savtmp, TMPSIZ);
     (its_LayN > 0) ? ( svtotal += save_mem(0, its_LayP, 3 * its_LayN); );
+    // the buses reserved by the scripts (2026-12-28 ; none : no record)
+    z__sn = 0; z__si = 0; loop(NB_BUS, (its_Rsv[z__si * its_RsvL] !== 0) ? (z__sn += 1); z__si += 1;);
+    (z__sn > 0) ? (
+        savtmp[0] = 'rsv1'; savtmp[1] = z__sn; savtmp[2] = savtmp[3] = 0;
+        svtotal += save_mem(0, savtmp, TMPSIZ);
+        z__si = 0;
+        loop(NB_BUS,
+            (its_Rsv[z__si * its_RsvL] !== 0) ? (
+                lodarea[0] = 1; lodarea[1] = z__si; memcpy(lodarea + 2, its_Rsv + z__si * its_RsvL, its_RsvL);
+                svtotal += save_mem(0, lodarea, its_RsvS);
+            );
+            z__si += 1;
+        );
+    );
     umd_Any() ? umd_Serialize(); // (2026-12-23) the user modules : the record 'umd1' (none : no record, read by the older versions)
     // the states of the links (2026-12-02 : the module Patch, solo and mute)
     (its_PlN > 0) ? (

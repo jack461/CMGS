@@ -955,6 +955,23 @@ Identification ? (étape 3, 28 décembre 2026), la dernière entrée du menu Act
 (commande 34 : les fichiers d'un dossier d'après le début de leur nom ; `umd_IdAsk`, `umd_IdRead`) ; 32 identifications au plus. Un préset se met dans
 le dossier commun en y copiant son fichier ; les sons du projet (`<ProjectDir>/…`) ne le suivent pas.
 
+Une variable dans un `data` (28 décembre 2026) : `£ nom` est remplacé par la valeur de la variable externe `nom` (`ext nom = 48;`), un nombre, une
+chaîne ou un symbole, avant l'analyse de `settings` : dans tous les blocs, dans toutes les applications (`mSL_DataExt`, appelée par l'évaluateur). La
+valeur est lue à chaque exécution. Erreur 0914. Les variables `ext` sont communes à tous les scripts d'un plugin : un nom propre à chaque module.
+
+Des ressources pour un module (Interstys ; les bus, seul type pour le moment) : `` get(`resource, "Grains", `bus, k) `` réserve, au nom de son
+propriétaire, son bus de rang `k` (1, 2… ; 1 par défaut) : un bus dont rien ne se sert, depuis le 64 en descendant ; ensuite, toujours le même.
+
+| L'appel | Ce qu'il fait |
+|---|---|
+| `` get(`resource, "Grains", `bus, k) `` | le bus de rang `k` ; `$undef` : aucun bus libre |
+| `` get(`resource, "Grains", `bus, k, n) `` | le bus `n`, s'il n'est à personne (pour un projet plus ancien) ; 0 : un bus libre |
+| `` get(`resource, "Grains", `bus, k, `free) `` | le rend ; son numéro, ou 0 |
+| `` get(`resource, "Grains", `free) `` | rend toutes ses ressources ; leur nombre |
+
+Les réservations sont enregistrées avec le projet (bloc `rsv1` : le type, le numéro, le rang, le propriétaire ; un type inconnu est ignoré). Erreur 0915.
+Exemples : les trois Grains. Test Ex-1075.
+
 L'aide a deux tampons de 8192 mots : celui où l'on écrit (`umd_hlB`), copié par `` `show `` dans celui que l'on affiche (`umd_hlS`). Une seule est affichée
 à la fois ; le module s'agrandit s'il le faut et si le panneau a la place. Le premier clic, n'importe où, l'enlève et ne fait rien d'autre (`umd_HlFrame`,
 avant le dessin des panneaux). Erreur 0913.
