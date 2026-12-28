@@ -884,7 +884,11 @@ filtres pour trois bandes, 1 à 16 canaux par bande, une Reverb. Les bandes vont
 
 `Tuto-03-Grains-2.0.mSL` (Grains 2.0) : le même, avec quatre potentiomètres sous chaque case (`groups 4`), propres à chaque lecteur : taille,
 densité, vitesse, gain (`vol`). « Niveau » est devenu le gain des quatre entrées du Mixer. Module « Grains 2 », instance `grains2`, bus 47 : il
-peut servir à côté de Grains 1.0, qui reste tel quel (`Tuto-03-Grains.mSL`, à ne plus modifier).
+peut servir à côté de Grains 1.0, (`Tuto-03-Grains.mSL`).
+
+Dans les deux (2026-12-28), un effet Scramble, à ses valeurs par défaut, suit le filtre du médium et un autre celui de l'aigu : en
+« Ensemble », les trois bandes d'un même canal se recombinaient presque exactement en leur signal d'origine. Le script de Grains 1.0 ne
+reprend plus les instances de ses versions antérieures.
  Les curseurs portent le nom des paramètres de l'algorithme ; une seule ligne les relie tous. Test
 Ex-1071.
 

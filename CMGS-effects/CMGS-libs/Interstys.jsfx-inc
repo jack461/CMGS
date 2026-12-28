@@ -581,7 +581,9 @@ its_Efx_WkOld = idx; idx += 1; //  la zone remplacée par @block, libérée par 
 // sinon le premier ; 1 : le premier), Par7 l'attaque (ms : Env, Slew), Par8 la retombée (ms : Env, Slew) ; Ring : Par1 la
 // fréquence de l'oscillateur (Hz), Par2 le mode (its_Rg...), Par4 mix [0, 1], Par5 le déphasage d'un canal au suivant
 // (tours), Par6 la courbe de la forme Curve, Par7 l'écart de fréquence d'un canal au suivant (detune, Hz), Par8 la forme
-// (its_LfoSine ... its_FlShHold), Par9 amount (AM, [0, 2]), Par10 les canaux de B (comme Par6 du Math)
+// (its_LfoSine ... its_FlShHold), Par9 amount (AM, [0, 2]), Par10 les canaux de B (comme Par6 du Math) ; Scramble : Par1
+// le premier canal de la zone (1 ... 128), Par2 le nombre de ses canaux (0 : jusqu'au dernier), Par3 la période des
+// échanges (s), Par4 la durée d'un échange (s), Par5 la pause (1 : l'ordre est gardé)
 its_Efx_Par1 = idx; idx += 12;
 its_Efx_St1 = idx; idx += 4;
 its_Efx_Harm1 = idx; idx += 16; // Saturation, mode Cheb. sum : les poids des harmoniques 1 ... 16 (its_SatHarm), dans [-1, 1]
@@ -673,7 +675,8 @@ its_Efx_TyRing = 15; // ring modulator, AM, frequency shifter (see exec_ring)
 its_Efx_TyVU = 16; // the VU meter of the plugin Multichannel_VU_meter (see exec_vu, GM-Meters ; 2026-11-11)
 its_Efx_TyLimiter = 17; // the Smooth Limiter of the plugin SmoothMultiLimiter (see exec_limiter, GM-Meters ; 2026-11-11)
 its_Efx_TyReverb = 18; // the Matrix with a predelay, diffusers and early reflections (see exec_matrix, its_Rv_Input ; 2026-11-17)
-its_Efx_TyCnt = 19; // count of types
+its_Efx_TyScramble = 19; // channels exchanged at random, two by two (see exec_scramble ; 2026-12-28)
+its_Efx_TyCnt = 20; // count of types
 its_Efx_TyVers = 2; // the numbering of the types (block 'fxtv' of @serialize ; 1 : before 2026-11-18, with Mover, Action, Script)
 // Filter modes (its_Efx_Par3)
 its_FltLP1 = 0; // low pass, 1 pole
@@ -852,6 +855,16 @@ its_RgH = 8; // words of its header (after the one of the work area)
 its_RgSA = 8; its_RgSC = 42; // the 90 degree networks of a channel (34 words each) : A, the carrier
 its_RgCW = 80; // words per channel : 0 the phase, 3 4 6 the random values of the shapes Random and Hold, 7 the phase of FM
                // (turns), the networks
+// Scramble (see exec_scramble) : the header of its work area (after the one of the work area) : 0 the clock (samples left
+// before the next exchange), 1 2 the transition (the samples done, its length), 3 the count of its entries (0 : none), 4 its
+// kind (0 an exchange, 1 a return), 5 a return asked (1), 6 7 8 the status, Par1 and Par2 already seen, 9 10 the last pair
+// exchanged, 11 12 the zone (its first channel, 0 ... ; its count : 0 when the effect is not On), then for each channel : the
+// source heard on it (its_ScMap), the source wanted, the sources used ; then the entries of the transition
+its_ScH = 16; // words of its header
+its_ScEW = 6; // words of an entry : the output, its two sources, their angle at the start and at the end, a third source (-1 : none)
+its_ScCW = 3 + its_ScEW; // words per channel
+its_ScPerMin = 0.05; its_ScPerMax = 600; its_ScPerDef = 5; // the period (s)
+its_ScTimMin = 0.005; its_ScTimMax = 60; its_ScTimDef = 1; // the time of an exchange (s)
 
 its_EfxStat_Off = 0; // its_Efx_Status : the effect is not executed
 its_EfxStat_On = 1; // (= its_Efx_Unspecified, set by FX_Clear)
@@ -2820,14 +2833,17 @@ local (ns, bs)
     ) :
     (fx[its_Efx_Type] === its_Efx_TyLimiter) ? (
         its_FxW_Hdr + lm_Size(max(1, min(128, floor(fx[its_Efx_CCnt]))));
+    ) :
+    (fx[its_Efx_Type] === its_Efx_TyScramble) ? (
+        its_FxW_Hdr + its_ScH + its_ScCW * max(1, min(128, floor(fx[its_Efx_CCnt])));
     ) : 0;
 );
 
 // a generator of control signals (LFO, Random) : no auto-limiter ; in Bypass, nothing (a Random : not its trigger)
 function its_Fx_Ctl(ty) ( (ty === its_Efx_TyLFO) || (ty === its_Efx_TyRandom); );
 
-// a meter (the VU meter, the Limiter : the engines of GM-Meters, one source) : no auto-limiter, no modulation input
-function its_Fx_Meter(ty) ( (ty === its_Efx_TyVU) || (ty === its_Efx_TyLimiter); );
+// a meter (the VU meter, the Limiter : the engines of GM-Meters, one source), the Scramble : no auto-limiter, no modulation input
+function its_Fx_Meter(ty) ( (ty === its_Efx_TyVU) || (ty === its_Efx_TyLimiter) || (ty === its_Efx_TyScramble); );
 
 // count of sources of an effect type (-1 : a type not executed) ; the Random : its trigger (optional)
 function its_Fx_NSrc(ty)
@@ -3134,7 +3150,8 @@ local (k)
     k = b[its_Run_Kind];
     (k === its_RunK_Reader) ? ((b[its_Rdr_Flgs] !== 0) && (b[its_Rdr_Status] === its_RdrStat_Reading)) :
     (k === its_RunK_Writer) ? ((b[its_Wrt_Flgs] != 0) && (b[its_Wrt_Status] == its_WrtStat_Writing)) :
-    (k === its_RunK_Effect) ? ((b[its_Efx_Status] != 0) && !(b[its_Efx_Flgs] & its_EfxFlg_mute)) :
+    // (a Scramble Off is executed : its channels go through, in their normal order)
+    (k === its_RunK_Effect) ? (((b[its_Efx_Status] != 0) || (b[its_Efx_Type] === its_Efx_TyScramble)) && !(b[its_Efx_Flgs] & its_EfxFlg_mute)) :
     0;
 );
 
@@ -5352,6 +5369,7 @@ its_EfxTyS[15] = "Ring";
 its_EfxTyS[16] = "VU";
 its_EfxTyS[17] = "Limiter";
 its_EfxTyS[18] = "Reverb";
+its_EfxTyS[19] = "Scramble";
 its_EfxTyS[21] = "Reverb";
 // the menus of a cell of these modules (right clic, see its_Sum_Menu ; also the boxes of the module "Patch") : the states,
 // (readers) mute and solo, open the object in a module of the tab, in a new module, show its patch (the module "Patch") ;
@@ -5847,6 +5865,13 @@ local (k, j)
         lm_Default(fx + its_Efx_Par1);
         fx[its_Efx_Lim] = 0;
     );
+    ((ty === its_Efx_TyScramble) && (k !== ty)) ? (
+        fx[its_Efx_Par1] = 1; fx[its_Efx_Par1 + 1] = 0; // the zone : all the channels
+        fx[its_Efx_Par1 + 2] = its_ScPerDef; fx[its_Efx_Par1 + 3] = its_ScTimDef; // the period, the time (s)
+        fx[its_Efx_Par1 + 4] = 0; // no pause
+        fx[its_Efx_Lim] = 0;
+    );
+    its_Run_Check(fx); // (a Scramble Off was executed, another type Off is not)
 );
 
 
@@ -5879,6 +5904,7 @@ menu_Efx_Type_N[15] = "Ring";
 menu_Efx_Type_N[16] = "VU meter";
 menu_Efx_Type_N[17] = "Limiter";
 menu_Efx_Type_N[18] = "Reverb";
+menu_Efx_Type_N[19] = "Scramble";
 menu_Efx_Type = make_jmenu(
     ui_jmenu_typ_sel | ui_jmenu_opt_rndrect | ui_jmenu_opt_rclick | ui_jmenu_opt_notitle,
             "effect-type", its_Efx_TyCnt, menu_Efx_Type_N);
@@ -5933,6 +5959,34 @@ menu_Efx_MxSpread_N[its_MxSpRand] = "Random";
 menu_Efx_MxSpread = make_jmenu(
     ui_jmenu_typ_sel | ui_jmenu_opt_rndrect | ui_jmenu_opt_rclick | ui_jmenu_opt_notitle,
             "matrix-spread", its_MxSpCnt, menu_Efx_MxSpread_N);
+
+// the period and the time of a Scramble : usual values (s)
+its_ScMnN = 12; its_ScPerV = make_array(its_ScMnN); its_ScTimV = make_array(its_ScMnN);
+its_ScPerV[0] = 0.1; its_ScPerV[1] = 0.25; its_ScPerV[2] = 0.5; its_ScPerV[3] = 1; its_ScPerV[4] = 2; its_ScPerV[5] = 5;
+its_ScPerV[6] = 10; its_ScPerV[7] = 20; its_ScPerV[8] = 30; its_ScPerV[9] = 60; its_ScPerV[10] = 120; its_ScPerV[11] = 300;
+its_ScTimV[0] = 0.01; its_ScTimV[1] = 0.05; its_ScTimV[2] = 0.1; its_ScTimV[3] = 0.25; its_ScTimV[4] = 0.5; its_ScTimV[5] = 1;
+its_ScTimV[6] = 2; its_ScTimV[7] = 5; its_ScTimV[8] = 10; its_ScTimV[9] = 20; its_ScTimV[10] = 30; its_ScTimV[11] = 60;
+menu_Efx_ScPer_N = make_array(its_ScMnN);
+menu_Efx_ScPer_N[0] = "0.1 s"; menu_Efx_ScPer_N[1] = "0.25 s"; menu_Efx_ScPer_N[2] = "0.5 s"; menu_Efx_ScPer_N[3] = "1 s";
+menu_Efx_ScPer_N[4] = "2 s"; menu_Efx_ScPer_N[5] = "5 s"; menu_Efx_ScPer_N[6] = "10 s"; menu_Efx_ScPer_N[7] = "20 s";
+menu_Efx_ScPer_N[8] = "30 s"; menu_Efx_ScPer_N[9] = "60 s"; menu_Efx_ScPer_N[10] = "120 s"; menu_Efx_ScPer_N[11] = "300 s";
+menu_Efx_ScPer = make_jmenu(
+    ui_jmenu_typ_sel | ui_jmenu_opt_rndrect | ui_jmenu_opt_rclick | ui_jmenu_opt_notitle,
+            "scramble-period", its_ScMnN, menu_Efx_ScPer_N);
+// the count of channels of its zone : "All", then 1 ... 128 in 4 sub-menus of 32 (as menu_128_1_Ids) ; results : 1 All, n + 1
+menu_Efx_ScCnt_N = make_array(1 + 128 + 4);
+menu_Efx_ScCnt_N[0] = "All";
+i__ii = 0; loop(128 + 4, menu_Efx_ScCnt_N[1 + i__ii] = menu_128_1_Ids_N[i__ii]; i__ii += 1;);
+menu_Efx_ScCnt = make_jmenu(
+    ui_jmenu_typ_sel | ui_jmenu_opt_rndrect | ui_jmenu_opt_rclick | ui_jmenu_opt_notitle,
+            "scramble-count", 1 + 128 + 4, menu_Efx_ScCnt_N);
+menu_Efx_ScTim_N = make_array(its_ScMnN);
+menu_Efx_ScTim_N[0] = "0.01 s"; menu_Efx_ScTim_N[1] = "0.05 s"; menu_Efx_ScTim_N[2] = "0.1 s"; menu_Efx_ScTim_N[3] = "0.25 s";
+menu_Efx_ScTim_N[4] = "0.5 s"; menu_Efx_ScTim_N[5] = "1 s"; menu_Efx_ScTim_N[6] = "2 s"; menu_Efx_ScTim_N[7] = "5 s";
+menu_Efx_ScTim_N[8] = "10 s"; menu_Efx_ScTim_N[9] = "20 s"; menu_Efx_ScTim_N[10] = "30 s"; menu_Efx_ScTim_N[11] = "60 s";
+menu_Efx_ScTim = make_jmenu(
+    ui_jmenu_typ_sel | ui_jmenu_opt_rndrect | ui_jmenu_opt_rclick | ui_jmenu_opt_notitle,
+            "scramble-time", its_ScMnN, menu_Efx_ScTim_N);
 
 // Menu 8 for Effects : the weights of the harmonics of the Saturation, mode Cheb. sum (see its_Harm_Preset)
 menu_Efx_Harm_N = make_array(8);
@@ -11035,6 +11089,139 @@ local (wk, hd, sf, cw, st, src, g, mp, md, sh, ns, bm, rs, f0, sw, rt, fb, mix, 
 );
 
 /*
+    Scramble (2026-12-28) : "ccnt" channels ; at each period, two channels of the zone (Par1 its first one, Par2 their count)
+    drawn at random exchange what they play, in the time Par4 (at most the period), at constant power (cos, sin) ; the
+    channels out of the zone go through. Pause (Par5) : an exchange begun ends, then the order is kept ; at its end, a
+    whole period before the next exchange. Off, Bypass : the channels come back to their normal order, in the time Par4 ; a
+    zone changed : those that are no longer in it come back to their place. The gain of the source is always applied.
+    Between two transitions : a copy, by the map of the sources ; during a transition, cos and sin for the outputs that
+    change only (see its_ScH for the work area)
+*/
+// a return : the map wanted (in the zone, the sources of the zone keep their places ; else the normal order), and an entry
+// for each output that changes ; from the gains of an exchange going on, that is interrupted
+function its_Sc_Return(hd, ccnt, len) local(map, tg, us, en, z0, z1, c, f, k, th, n, o0, o1, a, b, t)
+(
+    map = hd + its_ScH; tg = map + ccnt; us = tg + ccnt; en = us + ccnt;
+    z0 = hd[11]; z1 = z0 + hd[12];
+    memset(us, 0, ccnt);
+    c = 0; loop(ccnt,
+        t = map[c];
+        tg[c] = ((c < z0) || (c >= z1)) ? c : ((t >= z0) && (t < z1)) ? ( us[t] = 1; t; ) : -1;
+        c += 1;
+    );
+    k = z0; f = 0;
+    c = 0; loop(ccnt,
+        (tg[c] < 0) ? ( while (us[k]) ( k += 1; ); tg[c] = k; k += 1; );
+        (tg[c] !== map[c]) ? (f = 1);
+        c += 1;
+    );
+    f ? (
+        o0 = o1 = -1; th = 0;
+        (hd[3] > 0) ? ( o0 = hd[9]; o1 = hd[10]; th = 0.5 * $pi * hd[1] / hd[2]; ); // (an exchange : its two outputs)
+        // the sources before this exchange, read before the map changes
+        a = (o0 >= 0) ? map[o1] : 0; b = (o0 >= 0) ? map[o0] : 0;
+        n = 0;
+        c = 0; loop(ccnt,
+            t = tg[c];
+            ((c === o0) || (c === o1)) ? (
+                en[0] = c;
+                en[1] = (c === o0) ? a : b; en[2] = (c === o0) ? b : a;
+                en[3] = th; en[4] = (t === en[2]) ? 0.5 * $pi : (t === en[1]) ? 0 : th;
+                en[5] = ((t === en[1]) || (t === en[2])) ? -1 : t;
+                en += its_ScEW; n += 1;
+            ) : (t !== map[c]) ? (
+                en[0] = c; en[1] = map[c]; en[2] = t; en[3] = 0; en[4] = 0.5 * $pi; en[5] = -1;
+                en += its_ScEW; n += 1;
+            );
+            map[c] = t;
+            c += 1;
+        );
+        hd[1] = 0; hd[2] = len; hd[4] = 1; hd[3] = n;
+    );
+);
+
+// an exchange : two different outputs of the zone, not the last pair again (a zone of 3 channels at least)
+function its_Sc_Swap(hd, ccnt, len) local(map, en, z0, n, i, j, a, b)
+(
+    map = hd + its_ScH; en = map + 3 * ccnt;
+    z0 = hd[11]; n = hd[12];
+    i = min(n - 1, floor(rand(n))); j = min(n - 2, floor(rand(n - 1))); (j >= i) ? (j += 1);
+    ((n > 2) && (z0 + min(i, j) === min(hd[9], hd[10])) && (z0 + max(i, j) === max(hd[9], hd[10]))) ? (
+        // the second one : one of the n - 2 others
+        a = j; j = min(n - 3, floor(rand(n - 2)));
+        (j >= min(i, a)) ? (j += 1); (j >= max(i, a)) ? (j += 1);
+    );
+    i += z0; j += z0;
+    a = map[i]; b = map[j];
+    en[0] = i; en[1] = a; en[2] = b; en[3] = 0; en[4] = 0.5 * $pi; en[5] = -1;
+    en += its_ScEW;
+    en[0] = j; en[1] = b; en[2] = a; en[3] = 0; en[4] = 0.5 * $pi; en[5] = -1;
+    map[i] = b; map[j] = a;
+    hd[9] = i; hd[10] = j;
+    hd[1] = 0; hd[2] = len; hd[4] = 0; hd[3] = 2;
+);
+
+function exec_scramble(fx, ccnt, out)
+local (wk, hd, map, src, g, c, per, len, en, u, a, b, ga, gb, y, p0, p1)
+(
+    wk = fx[its_Efx_Work];
+    ((wk > BASE_MEMORY) && (wk[its_FxW_Size] === its_Fx_WorkSize(fx))) ? (
+        hd = wk + its_FxW_Hdr; map = hd + its_ScH;
+        (wk[its_FxW_Md] !== 1) ? (
+            memset(hd, 0, its_ScH);
+            hd[6] = hd[7] = hd[8] = hd[9] = hd[10] = -1;
+            c = 0; loop(ccnt, map[c] = c; c += 1;);
+            wk[its_FxW_Md] = 1;
+        );
+        // the status, the zone changed
+        ((fx[its_Efx_Status] !== hd[6]) || (fx[its_Efx_Par1] !== hd[7]) || (fx[its_Efx_Par1 + 1] !== hd[8])) ? (
+            (fx[its_Efx_Status] !== hd[6]) ? (hd[0] = its_ScPerMax * srate); // (On : a whole period, see below)
+            hd[6] = fx[its_Efx_Status]; hd[7] = fx[its_Efx_Par1]; hd[8] = fx[its_Efx_Par1 + 1];
+            a = max(0, floor(hd[7]) - 1); b = floor(hd[8]);
+            (b <= 0) ? (b = ccnt);
+            b = max(0, min(b, ccnt - a));
+            hd[11] = a; hd[12] = (hd[6] === its_EfxStat_On) ? b : 0;
+            hd[5] = 1;
+        );
+        // the transition goes on ; a return asked waits for the end of the one going on
+        (hd[3] > 0) ? ( hd[1] += 1; (hd[1] >= hd[2]) ? (hd[3] = 0); );
+        (hd[5] && ((hd[3] === 0) || (hd[4] === 0))) ? (
+            hd[5] = 0;
+            its_Sc_Return(hd, ccnt, max(1, floor(max(its_ScTimMin, fx[its_Efx_Par1 + 3]) * srate)));
+        );
+        // the clock
+        (hd[12] > 1) ? (
+            per = max(its_ScPerMin, fx[its_Efx_Par1 + 2]) * srate;
+            (fx[its_Efx_Par1 + 4] || (hd[0] > per)) ? (hd[0] = per);
+            !fx[its_Efx_Par1 + 4] ? (
+                hd[0] -= 1;
+                ((hd[0] <= 0) && (hd[3] === 0)) ? (
+                    hd[0] += per; (hd[0] <= 0) ? (hd[0] = per); // (late, after a return : a whole period)
+                    its_Sc_Swap(hd, ccnt, max(1, floor(min(per, max(its_ScTimMin, fx[its_Efx_Par1 + 3]) * srate))));
+                );
+            );
+        );
+        src = smpl_tab + fx[its_Efx_Cell1]; g = fx[its_Efx_Vol1];
+        c = 0; loop(ccnt, out[c] += g * src[map[c]]; c += 1;);
+        (hd[3] > 0) ? (
+            // the outputs that change : their sources mixed, instead of the one of the map
+            u = hd[1] / hd[2]; p0 = p1 = -1;
+            en = map + 3 * ccnt;
+            loop(hd[3],
+                ((en[3] !== p0) || (en[4] !== p1)) ? (
+                    p0 = en[3]; p1 = en[4];
+                    a = p0 + (p1 - p0) * u; ga = cos(a); gb = sin(a);
+                );
+                y = ga * src[en[1]] + gb * src[en[2]];
+                (en[5] >= 0) ? ( a = 0.5 * $pi * u; y = y * cos(a) + src[en[5]] * sin(a); );
+                out[en[0]] += g * (y - src[map[en[0]]]);
+                en += its_ScEW;
+            );
+        );
+    );
+);
+
+/*
     the VU meter (the plugin Multichannel_VU_meter, GM-Meters) : the meters of the channels of its source (times its gain),
     which goes unchanged to the output (the meter can be inserted in a chain) ; its engine after the header of its work
     area (made again after a bypass, its_FxW_Md)
@@ -11098,6 +11285,8 @@ local (wk, e)
     Ring : the ring modulator, AM, the frequency shifter (Up, Down) ; the carrier : B or an oscillator, see exec_ring
     VU meter : the meters of the plugin Multichannel_VU_meter on its source, unchanged to the output, see exec_vu
     Limiter : the plugin SmoothMultiLimiter on its source (delayed by the anticipation), see exec_limiter
+    Scramble : its channels exchanged two by two at random, in any status (Off, Bypass : back to their normal order), see
+        exec_scramble
     Bypass (its_EfxStat_Bypass) : Out = the first source not null, unchanged (an LFO, a Noise, a Random : nothing)
     Auto-limiter (its_Efx_Lim, not the LFO) : the output of the type, divided by max(1, its smoothed peak), then the output gain
     the structure is checked again after each modification (its_Efx_Check reset to 0) ; the error is kept in its_Efx_Error
@@ -11172,6 +11361,9 @@ local (tw, sj, ty, ptsrc, src, dst, cc, ccnt, g, i, c, err, ph, x, v, sh, amp, d
         out = lim ? its_FxTmp : dst;
         lim ? memset(out, 0, ccnt);
         go = 1; // the output gain, after the limiter (Saturation : Par6)
+        (fx[its_Efx_Type] === its_Efx_TyScramble) ? (
+            exec_scramble(fx, ccnt, out); // (before Bypass : it comes back to the normal order by itself)
+        ) :
         (fx[its_Efx_Status] === its_EfxStat_Bypass) ? (
             ((its_Fx_NSrc(fx[its_Efx_Type]) > 0) && !its_Fx_Ctl(fx[its_Efx_Type])) ? (
                 c = 0; ptsrc = fx + its_Efx_Src1;
@@ -12157,6 +12349,7 @@ local(res, kw, npar, pp, r, sr, n, cnt, i, j, v, chk, idt,
                             mod Decay|Damping|Diffusion S [options] ;
                             mod Drive|Bias|Order S [depth d] [att a]  ("Order" : the stretch in the mode ChebSum) ;
                             harm : 1 to 16 weights, the others are 0 ; Dump : only the keys used by the mode
+                   Scramble : source S  gain dB  first n  used n (0 : up to the last channel)  period s  time s  pause On|Off
                                         "source", "gain" : src1, gain1 ; a new type gives its default values first
                                         (FX_Set_Type, as in the pad), the status is set last ; "mod X none" disconnects
                    mod : after the source, in any order, depth d  att a  law Add|Scale|Oct|dB  shape Lin|Exp|Log|Curve id
@@ -12389,7 +12582,7 @@ i__ii = 0; loop(its_RdrLoopTypeCnt, its_TbRLp[i__ii] = mSL_symbol(menu_Rdr_Loop_
 
 // the keys of the effects (one table for all the types : its_Tb_FxOk tells which keys a type takes) ; "source" and "gain"
 // are src1 and gain1 ; the keys its_TbFMod ... : "mod" for each modulation input (its_TbFMI)
-its_TbFMod = 112;
+its_TbFMod = 117;
 its_TbFMINb = 22;
 its_TbFNk = its_TbFMod + its_TbFMINb;
 its_TbFKey = make_array(its_TbFNk); its_TbFNam = make_array(its_TbFNk);
@@ -12484,6 +12677,11 @@ its_TbKey(its_TbFKey, its_TbFNam, 107, "tailmode"); its_TbKey(its_TbFKey, its_Tb
 // "tail" : a name of parameter of many algorithms), its time (ms),
 its_TbKey(its_TbFKey, its_TbFNam, 109, "thresh"); its_TbKey(its_TbFKey, its_TbFNam, 110, "index"); // Ring : index (FM, PM)
 its_TbKey(its_TbFKey, its_TbFNam, 111, "nearest"); // Matrix, Shimmer, Reverb : the nearest lines of the mode Mesh (1 ... 8) // its threshold (dB ; time, thresh : words of the VU meter and of the Random too)
+// Scramble : first (Par1), used (Par2 ; 0 : up to the last channel), period (Par3, s), time (Par4, s : a word of the VU
+// meter and of the Reverb too, in ms), pause (Par5)
+its_TbKey(its_TbFKey, its_TbFNam, 112, "first"); its_TbKey(its_TbFKey, its_TbFNam, 113, "used");
+its_TbKey(its_TbFKey, its_TbFNam, 114, "period"); its_TbKey(its_TbFKey, its_TbFNam, 115, "time");
+its_TbKey(its_TbFKey, its_TbFNam, 116, "pause");
 // the order of the keys of a Flanger, of a Chorus in a Dump (from the key 22 ; the others : 22, not one of their keys)
 its_TbFlOrdN = 16; its_TbFlOrd = make_array(its_TbFlOrdN);
 its_TbFlOrd[0] = 24; its_TbFlOrd[1] = 54; its_TbFlOrd[2] = 55; its_TbFlOrd[3] = 51; its_TbFlOrd[4] = 57; // mode delay sweep rate wave
@@ -12600,7 +12798,7 @@ its_TbFTyN[0] = "Undefined"; its_TbFTyN[1] = "None"; its_TbFTyN[2] = "Mixer"; it
 its_TbFTyN[4] = "LFO";
 its_TbFTyN[5] = "Filter"; its_TbFTyN[6] = "Saturation"; its_TbFTyN[7] = "Matrix"; its_TbFTyN[8] = "Flanger";
 its_TbFTyN[9] = "Chorus"; its_TbFTyN[10] = "Phaser"; its_TbFTyN[11] = "Shimmer"; its_TbFTyN[12] = "Noise"; its_TbFTyN[13] = "Random"; its_TbFTyN[14] = "Math"; its_TbFTyN[15] = "Ring";
-its_TbFTyN[16] = "VUMeter"; its_TbFTyN[17] = "Limiter"; its_TbFTyN[18] = "Reverb";
+its_TbFTyN[16] = "VUMeter"; its_TbFTyN[17] = "Limiter"; its_TbFTyN[18] = "Reverb"; its_TbFTyN[19] = "Scramble";
 i__ii = 0; loop(its_Efx_TyCnt, its_TbFTy[i__ii] = its_TK(its_TbFTyN[i__ii]); i__ii += 1;);
 its_TbFStN = make_array(4); its_TbFSt = make_array(4);
 its_TbFStN[0] = "Off"; its_TbFStN[1] = "On"; its_TbFStN[2] = "Bypass"; its_TbFStN[3] = "Undefined";
@@ -13818,6 +14016,7 @@ its_CrvTab = crv_tab; its_CrvTbN = CRV_TN; its_CrvTbG = CRV_TG; its_CrvTbSz = CR
 its_CrvTbE = crv_tbE; its_CrvTbXs = crv_tbXs; its_CrvTbS = crv_tbS;
 its_CrvEd = crv_ed; its_CrvEdSz = CRV_ES; its_CrvEdN = CRV_NE;
 its_FxEdN = -1; // the effect whose value is edited by the prompt (-1 : none, see its_FxEd_Open)
+its_FxEdD = 0; // 1 : a value with decimals (its_FxEd_OpenD)
 // the names in the simulation of pass 2 (its_CrvSimN : texts ; its_CrvSimU : the curve exists)
 its_CrvSimN = make_array(its_CrvMx);
 <? i = 0; loop(64, printf("its_CrvSimN[%d] = #its_CrvSN%d; ", i, i); ((i % 8) == 7) ? printf("\n"); i += 1;); ?>
@@ -14312,6 +14511,7 @@ function its_Tb_FxOk(ty, ki)
         || (ki === 31) || (ki === 36) || (ki === 38) || (ki === 57) || (ki === 87) || (ki === 89) || (ki === 110)) :
     (ty === its_Efx_TyVU) ? ((ki === 6) || (ki === 14) || (ki === 24) || ((ki >= 95) && (ki <= 99))) :
     (ty === its_Efx_TyLimiter) ? ((ki === 6) || (ki === 14) || (ki === 33) || (ki === 85) || (ki === 88) || ((ki >= 90) && (ki <= 94))) :
+    (ty === its_Efx_TyScramble) ? ((ki === 6) || (ki === 14) || ((ki >= 112) && (ki <= 116))) :
     (ty === its_Efx_TyLFO) ? ((ki === 22) || (ki === 24) || ((ki >= 26) && (ki <= 28)) || (ki === 38)) : 0;
 );
 
@@ -14500,6 +14700,11 @@ function its_Tb_FxKey(w) local(ki, i, nm, n, sk)
         (ki === 109) ? ( its_Tb_v1 = its_Tb_Num(nm, -80, 0); ) : // thresh (dB) of the tail
         (ki === 110) ? ( its_Tb_v1 = its_Tb_Num(nm, 0, 100); ) : // Ring : index (FM, PM)
         (ki === 111) ? ( its_Tb_v1 = its_Tb_Int(nm, 1, its_MxMeshK); ) : // Matrix : nearest (Mesh)
+        (ki === 112) ? ( its_Tb_v1 = its_Tb_Int(nm, 1, 128); ) : // Scramble : first
+        (ki === 113) ? ( its_Tb_v1 = its_Tb_Int(nm, 0, 128); ) : // used
+        (ki === 114) ? ( its_Tb_v1 = its_Tb_Num(nm, its_ScPerMin, its_ScPerMax); ) : // period (s)
+        (ki === 115) ? ( its_Tb_v1 = its_Tb_Num(nm, its_ScTimMin, its_ScTimMax); ) : // time (s)
+        (ki === 116) ? ( its_Tb_v1 = its_Tb_Enum(nm, its_TbFSt, 2); ) : // pause : Off, On
         (
             // mod : the input, its source, then "depth" and "att" (optional)
             w = its_Tb_Next();
@@ -15133,6 +15338,7 @@ function its_Tb_FxGet(ki, fx) local(p)
     ((ki >= 107) && (ki <= 109)) ? fx[its_Efx_MxX + ki - 103] : // Reverb : tailmode, time, thresh (MxX + 4 ... 6)
     (ki === 110) ? fx[its_Efx_MxX] : // Ring : index (MxX)
     (ki === 111) ? ((fx[its_Efx_St1 + 1] >= 1) ? min(its_MxMeshK, floor(fx[its_Efx_St1 + 1])) : 3) : // Matrix : nearest (St1 + 1 ; 0 : 3)
+    ((ki >= 112) && (ki <= 116)) ? fx[its_Efx_Par1 + ki - 112] : // Scramble : first, used, period, time, pause (Par1 ... Par5)
     (ki < its_TbFMod) ? fx[its_Efx_Par1 + ki - 28] : // bias Par3, output Par6 (the Noise too), order Par7, stretch Par8, amount Par9
     its_Tb_ModGet(fx + its_Efx_Mod1 + its_TbFMIj[ki - its_TbFMod] * its_ModDist);
 );
@@ -15142,7 +15348,7 @@ function its_Tb_FxGet(ki, fx) local(p)
 function its_Tb_FxText(str, ki, ty, v1, v2, v3, v4, v5)
 (
     (ki === 0) ? strcpy(str, its_TbFTyN[max(0, min(its_Efx_TyCnt - 1, v1))]) :
-    ((ki === 1) || (ki === 5) || (ki === 39)) ? strcpy(str, its_TbFStN[max(0, min(3, v1))]) :
+    ((ki === 1) || (ki === 5) || (ki === 39) || (ki === 116)) ? strcpy(str, its_TbFStN[max(0, min(3, v1))]) :
     (ki === 45) ? strcpy(str, menu_Efx_MxLoop_N[max(0, min(its_MxLpCnt - 1, v1))]) :
     (ki === 107) ? strcpy(str, menu_Efx_RvTail_N[max(0, min(its_RvTlCnt - 1, v1))]) :
     (ki === 47) ? strcpy(str, menu_Efx_MxSpread_N[max(0, min(its_MxSpCnt - 1, v1))]) :
@@ -15320,6 +15526,7 @@ function its_Tb_SetFx(k) local(fx, ty, j, p, ki)
         its_TbKS[89] ? ( fx[its_Efx_Par1 + 6] = its_TbK1[89]; ); // Ring : detune
         its_TbKS[110] ? ( fx[its_Efx_MxX] = its_TbK1[110]; ); // Ring : index
         its_TbKS[111] ? ( fx[its_Efx_St1 + 1] = its_TbK1[111]; ); // Matrix : nearest (Mesh)
+        ki = 112; loop(5, its_TbKS[ki] ? ( fx[its_Efx_Par1 + ki - 112] = its_TbK1[ki]; ); ki += 1;); // Scramble : first, used, period, time, pause
         ki = 90; loop(5, its_TbKS[ki] ? ( fx[its_Efx_Par1 + ki - 90] = its_TbK1[ki]; ); ki += 1;); // Limiter : limit, shown, zoom, distortion, pregain
         (ty === its_Efx_TyLimiter) ? (
             // output, attack, release : the ranges of the plugin (a Check tells the values changed)
@@ -15740,6 +15947,7 @@ its_Lk_Ks(its_LkFK, 14, 23, 1); its_Lk_Ks(its_LkFK, 26, 31, 1); its_Lk_Ks(its_Lk
 its_LkFK[48] = 1; its_Lk_Ks(its_LkFK, 50, 69, 1); its_LkFK[57] = 0; its_LkFK[58] = its_LkFK[63] = 2;
 its_Lk_Ks(its_LkFK, 72, 78, 1); its_LkFK[81] = 2; its_Lk_Ks(its_LkFK, 82, 83, 1); its_Lk_Ks(its_LkFK, 85, 86, 1);
 its_Lk_Ks(its_LkFK, 88, 90, 1); its_Lk_Ks(its_LkFK, 93, 94, 1); its_Lk_Ks(its_LkFK, 100, 106, 1); its_LkFK[103] = 2; its_LkFK[108] = its_LkFK[109] = its_LkFK[110] = 1; its_LkFK[111] = 2;
+its_LkFK[112] = its_LkFK[113] = 2; its_LkFK[114] = its_LkFK[115] = 1; // (Scramble : first, used, period, time)
 
 // the key "ki" of a module of the type "ty" : 1 a number, 2 an integer, 0 it can't be linked
 function its_Lk_KeyOk(ty, ki)
@@ -16374,7 +16582,10 @@ function its_Lk_Range(ty, ki, b) local(ft, ln, lb, d)
         ((ki === 102) || (ki === 104)) ? ( its_LkLo = -0.99; its_LkHi = 0.99; ) : (ki === 103) ? ( its_LkLo = 0; its_LkHi = its_RvMaxS; ) :
         (ki === 105) ? ( its_LkLo = 0; its_LkHi = 1; ) : (ki === 106) ? ( its_LkLo = 0.1; its_LkHi = 10; ) :
         (ki === 108) ? ( its_LkLo = 10; its_LkHi = 10000; ) : (ki === 109) ? ( its_LkLo = -80; its_LkHi = 0; ) :
-        (ki === 110) ? ( its_LkLo = 0; its_LkHi = 100; ) : (ki === 111) ? ( its_LkLo = 1; its_LkHi = its_MxMeshK; );
+        (ki === 110) ? ( its_LkLo = 0; its_LkHi = 100; ) : (ki === 111) ? ( its_LkLo = 1; its_LkHi = its_MxMeshK; ) :
+        (ki === 112) ? ( its_LkLo = 1; its_LkHi = 128; ) : (ki === 113) ? ( its_LkLo = 0; its_LkHi = 128; ) :
+        (ki === 114) ? ( its_LkLo = its_ScPerMin; its_LkHi = its_ScPerMax; ) :
+        (ki === 115) ? ( its_LkLo = its_ScTimMin; its_LkHi = its_ScTimMax; );
     );
 );
 
@@ -17498,7 +17709,7 @@ its_XpPfx[its_Efx_TyFilter] = "flt"; its_XpPfx[its_Efx_TySat] = "sat"; its_XpPfx
 its_XpPfx[its_Efx_TyFlanger] = "fla"; its_XpPfx[its_Efx_TyChorus] = "cho"; its_XpPfx[its_Efx_TyPhaser] = "pha";
 its_XpPfx[its_Efx_TyShimmer] = "shi"; its_XpPfx[its_Efx_TyNoise] = "noi"; its_XpPfx[its_Efx_TyRandom] = "rnd";
 its_XpPfx[its_Efx_TyMath] = "mth"; its_XpPfx[its_Efx_TyRing] = "rng"; its_XpPfx[its_Efx_TyVU] = "vu";
-its_XpPfx[its_Efx_TyLimiter] = "lim"; its_XpPfx[its_Efx_TyReverb] = "rev";
+its_XpPfx[its_Efx_TyLimiter] = "lim"; its_XpPfx[its_Efx_TyReverb] = "rev"; its_XpPfx[its_Efx_TyScramble] = "scr";
 its_XpApp = "its"; // the short name of the application, in the names of the files
 its_XpTy = its_TK_Effect; its_XpK = 0; // the module designated
 #its_XpName = ""; // the name chosen by the user
@@ -19177,7 +19388,8 @@ function its_Al_StatGet(w, l) local(n, r)
 );
 function its_Al_MaxGet(w, l) local(n, r)
 (
-    (((n = its_Al_ModGet(w, l, its_TK_Line)) >= 0) && ((r = Lines_Set[n]) > BASE_MEMORY)) ? its_LnMax[n] / max(1, r[its_Lin_RecFreq]) : Undef;
+    (((n = its_Al_ModGet(w, l, its_TK_Line)) >= 0) && ((r = Lines_Set[n]) > BASE_MEMORY)) ?
+        ((strlen(its_LnFile[n]) > 0) ? its_LnMax[n] / max(1, r[its_Lin_RecFreq]) : 0) : Undef; // (no file any more : 0)
 );
 function mSL_call_ops(argc, argv)
 local(res, kw)
@@ -23723,6 +23935,7 @@ local (k, r, xx)
 */
 function its_FxEd_Open(fx, fxn, w, mini, maxi, title)
 (
+    its_FxEdD = 0;
     its_FxEdN = fxn; its_FxEdW = w; its_FxEdT = fx[its_Efx_Type]; its_FxEdMin = mini; its_FxEdMax = maxi;
     sprintf(#its_FxEdO, "%d", fx[w]);
     strcpy(#its_FxEdS, #its_FxEdO);
@@ -23732,13 +23945,25 @@ function its_FxEd_Open(fx, fxn, w, mini, maxi, title)
     ui_screen_arg(1, #its_FxEdTt);
 );
 
+// the same, a value with decimals (Scramble : the gain, the period, the time)
+function its_FxEd_OpenD(fx, fxn, w, mini, maxi, title)
+(
+    its_FxEd_Open(fx, fxn, w, mini, maxi, title);
+    its_FxEdD = 1;
+    sprintf(#its_FxEdO, "%.6g", fx[w]);
+    strcpy(#its_FxEdS, #its_FxEdO);
+    sprintf(#its_FxEdTt, "New value for  %s (%.6g ... %.6g)", title, mini, maxi);
+);
+
 function its_FxEd_Take()
 local (fx)
 (
     ((its_FxEdN >= 0) && !(ui_screen() == "control.prompt")) ? (
         fx = Effects_set[its_FxEdN];
         ((strcmp(#its_FxEdS, #its_FxEdO) !== 0) && (fx > BASE_MEMORY) && (fx[-2] === KW_effx) && (fx[its_Efx_Type] === its_FxEdT)) ? (
-            fx[its_FxEdW] = max(its_FxEdMin, min(its_FxEdMax, floor(ui_parsenumber(#its_FxEdS, fx[its_FxEdW]) + 0.5)));
+            fx[its_FxEdW] = max(its_FxEdMin, min(its_FxEdMax, its_FxEdD ? ui_parsenumber(#its_FxEdS, fx[its_FxEdW]) :
+                floor(ui_parsenumber(#its_FxEdS, fx[its_FxEdW]) + 0.5)));
+            its_FxEdD ? (fx[its_Efx_Check] = 0); // (a gain : its linear value is computed by the check)
         );
         its_FxEdN = -1;
     );
@@ -24912,6 +25137,98 @@ local (k, j, r, v, st, e)
     );
 );
 
+/*
+    Scramble (2026-12-28, see exec_scramble) : one line, no slider : cell 8 = the source (right clic : menu ; left clic : its
+    first channel), 9 = its gain, 10 = the first channel of the zone, 11 = its count of channels (the menus : left or right
+    clic ; All, or Shift + clic : all the channels, the first one set to 1), 12 = the period, 13 = the time of an exchange (left
+    clic : the value typed ; right clic : the menu of the usual values), 14 = Running / Paused (clic), 15 = the current
+    order of the zone (the inputs heard on its outputs)
+*/
+function FX_Scramble_Pad(RDBL, fx, fxn, what, cell, ev)
+local (st, k, n, xx, m, tb, e, c)
+(
+    st = fx + its_Efx_Par1;
+    (what === FXP_Dims) ? (
+        RDBL[3] = 2;
+        RDBL[5] = 0;
+        RDBL[6] = 0;
+    ) :
+    (what === FXP_Fill) ? (
+        FX_Meter_Src(fx, what, 0);
+        sprintf(pad_Efx_Labs[9], "Gain %.4g dB", fx[its_Efx_VoldB1]);
+        sprintf(pad_Efx_Labs[10], "First %d", st[0]);
+        (st[1] > 0) ? sprintf(pad_Efx_Labs[11], "Count %d", st[1]) : strcpy(pad_Efx_Labs[11], "Count All");
+        sprintf(pad_Efx_Labs[12], "Period %.4g s", st[2]);
+        sprintf(pad_Efx_Labs[13], "Time %.4g s", st[3]);
+        pad_Efx_Colrs[9] = pad_Efx_Colrs[10] = pad_Efx_Colrs[11] = pad_Efx_Colrs[12] = pad_Efx_Colrs[13] = Col_P3;
+        strcpy(pad_Efx_Labs[14], st[4] ? "Paused" : "Running");
+        pad_Efx_Colrs[14] = st[4] ? Color_Goldenrod : Col_P3;
+        pad_Efx_Colrs[15] = Col_InfoA;
+        ((e = FX_Meter_Eng(fx)) > 0) ? (
+            // 8 channels at most ; not On : the zone is empty, "1 2 3 ..."
+            n = e[12];
+            (n > 0) ? (
+                c = 0; loop(min(8, n),
+                    sprintf(#its_ScT, c ? " %d" : "%d", e[its_ScH + e[11] + c] + 1);
+                    strcat(pad_Efx_Labs[15], #its_ScT);
+                    c += 1;
+                );
+                (n > 8) ? strcat(pad_Efx_Labs[15], " ...");
+            ) : strcpy(pad_Efx_Labs[15], "1 2 3 ...");
+        );
+    ) :
+    (what === FXP_Click) ? (
+        (cell === 8) ? (
+            FX_Meter_Src(fx, what, ev);
+        ) :
+        (cell === 9) ? (
+            (ev & ui_jpad_ev_rmc) ? ( fx[its_Efx_VoldB1] = 0; fx[its_Efx_Check] = 0; ) :
+                its_FxEd_OpenD(fx, fxn, its_Efx_VoldB1, -120, 40, "the gain (dB)");
+        ) :
+        ((cell === 11) && (its_PadJmc & shfCap)) ? (
+            st[1] = 0; st[0] = 1; // All
+        ) :
+        (cell === 11) ? (
+            m = menu_Efx_ScCnt;
+            k = max(0, min(128, floor(st[1])));
+            ui_menu_tick(m, -1, 0);
+            ui_menu_tick(m, k + 1, 1);
+            // also tick the header of the sub-menu that holds it (reset below by the tick -1)
+            (k > 0) ? str_setchar(m[ui_jmenu_items + 1 + (0|((k - 1) / menu_128_Grp)) * (menu_128_Grp + 1)], 1, '!');
+            xx = its_Menu_Clic(m, ev);
+            (xx === 1) ? ( st[1] = 0; st[0] = 1; ) : // All : the first channel too (2026-12-28, the user)
+            (xx > 1) ? (st[1] = xx - 1);
+            ui_menu_tick(m, -1, 0);
+        ) :
+        (cell === 10) ? (
+            k = max(0, min(128, floor(st[0])));
+            ui_menu_tick(menu_128_1_Ids, -1, 0);
+            (k > 0) ? (
+                ui_menu_tick(menu_128_1_Ids, k, 1);
+                // also tick the header of the sub-menu that holds it (reset below by the tick -1)
+                str_setchar(menu_128_1_Ids[ui_jmenu_items + (0|((k - 1) / menu_128_Grp)) * (menu_128_Grp + 1)], 1, '!');
+            );
+            xx = its_Menu_Clic(menu_128_1_Ids, ev);
+            (xx != 0) ? (st[0] = xx);
+            ui_menu_tick(menu_128_1_Ids, -1, 0);
+        ) :
+        ((cell === 12) || (cell === 13)) ? (
+            (ev & ui_jpad_ev_rmc) ? (
+                m = (cell === 12) ? menu_Efx_ScPer : menu_Efx_ScTim; tb = (cell === 12) ? its_ScPerV : its_ScTimV;
+                ui_menu_tick(m, -1, 0);
+                k = 0; loop(its_ScMnN, (tb[k] == st[cell - 10]) ? ui_menu_tick(m, k + 1, 1); k += 1;);
+                xx = control_jmenu(m);
+                (xx != 0) ? (st[cell - 10] = tb[xx - 1]);
+                ui_menu_tick(m, -1, 0);
+            ) : (cell === 12) ? its_FxEd_OpenD(fx, fxn, its_Efx_Par1 + 2, its_ScPerMin, its_ScPerMax, "the period (s)") :
+                its_FxEd_OpenD(fx, fxn, its_Efx_Par1 + 3, its_ScTimMin, its_ScTimMax, "the time of an exchange (s)");
+        ) :
+        (cell === 14) ? (
+            st[4] = !st[4];
+        );
+    );
+);
+
 // the dispatcher : calls the function of the type of the effect (a type without function : the common line only)
 function FX_Type_Pad(RDBL, fx, fxn, what, cell, ev)
 local (ty)
@@ -24955,6 +25272,9 @@ local (ty)
     ) :
     (ty === its_Efx_TyLimiter) ? (
         FX_Limiter_Pad(RDBL, fx, fxn, what, cell, ev);
+    ) :
+    (ty === its_Efx_TyScramble) ? (
+        FX_Scramble_Pad(RDBL, fx, fxn, what, cell, ev);
     ) : (
         (what === FXP_Dims) ? (RDBL[3] = 1; RDBL[5] = 0;);
     );
@@ -28195,6 +28515,7 @@ function its_Pg_Silent(v, ty, o) local(r, f, s, e, t, j, p)
         ) :
         (ty === 'E') ? (
             s = o[its_Efx_Status]; e = o[its_Efx_Error]; t = o[its_Efx_Type];
+            ((t === its_Efx_TyScramble) && (s === its_EfxStat_Off)) ? (s = its_EfxStat_Bypass); // (Off : its channels go through)
             r = (s === its_EfxStat_Off) || (o[its_Efx_Flgs] & its_EfxFlg_mute) || ((e !== 0) && (e !== 2715)) ||
                 ((s === its_EfxStat_Bypass) && ((its_Fx_NSrc(t) <= 0) || its_Fx_Ctl(t)));
             ((s === its_EfxStat_Bypass) && !r) ? (

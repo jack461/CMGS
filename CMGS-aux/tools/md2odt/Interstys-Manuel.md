@@ -496,6 +496,33 @@ La **Saturation** déforme une source par une courbe non linéaire, avec suréch
 
 Un filtre anti-repliement et un filtre de composante continue (10 Hz) suivent la courbe.
 
+## Scramble
+
+Le **Scramble** échange au hasard les canaux d'une source, deux à deux. Il a autant de canaux en
+sortie qu'en entrée. Au départ, chaque canal sort à sa place ; à chaque période, deux canaux de la zone
+choisie sont tirés au hasard et échangent ce qu'ils font entendre, en fondu, à puissance constante. Les
+canaux hors de la zone passent sans changement.
+
+Son pad n'a qu'une ligne, sous la ligne commune, et aucun curseur :
+
+- Cellule 8 : la **source** (clic droit : le menu ; clic gauche : son premier canal).
+- Cellule 9 : le **gain** (clic gauche : taper la valeur ; clic droit : 0 dB).
+- Cellule 10 : **First**, le premier canal de la zone (1 à 128 ; clic gauche ou droit : le menu).
+- Cellule 11 : **Count**, le nombre de canaux de la zone (clic gauche ou droit : le menu). **All**, en tête
+  du menu, ou Shift + clic : tous les canaux ; First revient alors à 1. Une zone trop longue est tronquée.
+- Cellule 12 : **Period**, le temps entre les débuts de deux échanges (0.05 à 600 s, 5 s par défaut).
+- Cellule 13 : **Time**, la durée d'un échange (0.005 à 60 s, 1 s par défaut), limitée à la période.
+  Pour ces deux cellules, clic gauche : taper la valeur ; clic droit : les valeurs usuelles.
+- Cellule 14 : **Running** ou **Paused** (clic). En pause, un échange commencé va à son terme, puis
+  l'ordre est gardé ; à la reprise, une période entière s'écoule avant l'échange suivant.
+- Cellule 15 : l'**ordre courant** de la zone (les canaux d'entrée entendus sur ses sorties, 8 au plus).
+
+En Bypass comme en Off, ou par le bouton On/Off du module, les canaux reviennent à leur ordre normal, en
+un temps Time ; contrairement aux autres effets, Off ne coupe donc pas le son. Un canal qui sort de la zone
+revient de même à sa place. L'ordre courant n'est pas gardé avec le projet.
+
+Si deux canaux portent presque le même son, le niveau monte d'environ 3 dB au milieu de leur échange.
+
 # Le module Globals
 
 Le module **Globals** regroupe les réglages généraux.
@@ -692,6 +719,7 @@ suivi des clés du type :
 | LFO | `freq Hz`, `mode` (Sine, Triangle, SawUp, SawDown, Square), `amp a`, `offset o`, `spread s` (pas de limiteur) |
 | Filter | `source S`, `gain dB`, `freq Hz`, `q x`, `mode` (LP1, HP1, LP, HP, BP, Notch), `stages` (1, 2, 4, 8), `mod Cutoff S [depth d] [att a]`, `mod Reso S ...` |
 | Saturation | `source S`, `gain dB`, `mode` (Soft, Hard, Fold, SineFold, XSin, Cheb, ChebSum), `drive dB`, `bias b`, `mix %`, `os` (1, 2, 4, 8), `output dB`, `order n`, `stretch s`, `amount A`, `harm w1 ... w16`, `mod Drive S ...`, `mod Bias S ...`, `mod Order S ...` |
+| Scramble | `source S`, `gain dB`, `first n`, `used n` (0 : jusqu'au dernier canal), `period s`, `time s`, `pause On\|Off` (pas de limiteur) |
 
 - `source` et `gain` sont `src1` et `gain1`.
 - `harm` prend de 1 à 16 poids (les nombres jusqu'au mot suivant) ; les poids non donnés valent 0.

@@ -19,8 +19,10 @@
 //   - "Réverb : durée" : le temps que met la réverbération à s'éteindre (de 0.1 s à 60 s) ;
 //   - "Réverb : mix" : la part de la réverbération dans ce que l'on entend (0 : aucune ; 100 : elle seule, sans le son direct) ;
 //   - "Canaux par bande" : chaque grain sort sur un canal tiré au hasard parmi N ;
-//   - "Ensemble" : les trois bandes sur les mêmes canaux, 1 à N. "Séparées" : le grave sur les canaux 1 à N, le médium sur les N
-//     suivants, l'aigu sur les N d'après ; un grain sort alors de trois haut-parleurs. La piste doit avoir 3 x N canaux.
+//   - "Ensemble" : les trois bandes sur les mêmes canaux, 1 à N. Pour qu'elles ne se recollent pas, les canaux du médium et ceux de
+//     l'aigu changent de place entre eux, au hasard, toutes les 5 s (deux effets Scramble). "Séparées" : le grave sur les canaux 1 à N,
+//     le médium sur les N suivants, l'aigu sur les N d'après ; un grain sort alors de trois haut-parleurs. La piste doit avoir 3 x N
+//     canaux.
 //     (La réverbération, elle, se répand toujours sur tous les canaux utilisés.)
 //
 // Un son trop long n'est pas lu en entier : chacun prend au plus 20 % de la mémoire (maxmem, dans la fonction charger), pour
@@ -28,7 +30,8 @@
 //
 // Comment cela marche, en trois parties :
 //   1. un algorithme d'Interstys (Algorithm ... End) décrit le son : quatre lignes (les fichiers), quatre lecteurs en mode Grains,
-//      un mélangeur, quatre filtres, une réverbération. Ses réglages sont des paramètres (param : son nom, sa valeur, son minimum, son maximum) ;
+//      un mélangeur, quatre filtres, deux Scramble, une réverbération. Ses réglages sont des paramètres (param : son nom, sa
+//      valeur, son minimum, son maximum) ;
 //   2. un module utilisateur (UserModule ... End) décrit l'écran. Ses curseurs portent le même nom que les paramètres ;
 //   3. quelques fonctions relient les deux : un curseur bouge, le paramètre du même nom change (settings(`Set, ...)).
 //
@@ -36,18 +39,21 @@
 // de 0.25 ; un hasard de 5 partout. Pour voir le patch : le module "Patch" d'Interstys (menu Studio) ; un clic sur sa case "Its patch"
 // le change en "All modules" : sinon, il ne montre que ce qui mène au module choisi.
 // Pour tout retirer : settings(data( UserModule "Grains" remove End  Free Instance grains ));
+// (Un projet qui contient déjà ce module garde son patch : pour avoir celui de ce fichier, retirez tout, puis déposez-le de nouveau.)
 
 // ---- 1. le son
 
 // Le mélangeur réunit les quatre lecteurs. "bas" garde le grave ; "reste" garde tout le reste, que "milieu" et "haut" partagent.
 //
 //     son1 -> lect1 --+
-//     son2 -> lect2 --+-> melange -> bas ------------> grave  --+
-//     son3 -> lect3 --+           -> reste -> milieu -> medium --+-> Bus 48 -> reverb -> sortie
-//     son4 -> lect4 --+                    -> haut ---> aigu   --+
+//     son2 -> lect2 --+-> melange -> bas --------------------------> grave  --+
+//     son3 -> lect3 --+           -> reste -> milieu -> brasmed ---> medium --+-> Bus 48 -> reverb -> sortie
+//     son4 -> lect4 --+                    -> haut ---> brasaig ---> aigu   --+
 //
 // Les trois bandes se retrouvent dans un bus : un bus additionne tout ce qu'on lui envoie, canal par canal, c'est le mélangeur
 // d'avant la réverbération. "Ensemble" : les bandes vont sur les mêmes canaux du bus ; "Séparées" : les unes après les autres.
+// "brasmed" et "brasaig" (Scramble) échangent, toutes les 5 s, deux canaux tirés au hasard, en 1 s. Sans eux, "Ensemble" remettrait
+// sur chaque canal les trois bandes du même signal : on retrouverait le son d'avant les filtres. (Avec un seul canal, ils ne font rien.)
 // La réverbération lit les "total" canaux du bus. (Si votre patch se sert déjà du bus 48, changez ce numéro partout ici.)
 // ("out Own" : un lecteur garde son signal pour lui, seul le mélangeur l'entend ; sans cela il sortirait aussi, entier, sur la
 // piste. direction : 1, les grains à l'endroit ; 0, un sur deux à l'envers.)
@@ -84,8 +90,10 @@ function creer() (
             Effect melange type Mixer   chan canaux  src1 Reader lect1  src2 Reader lect2  src3 Reader lect3  src4 Reader lect4
             Effect bas     type Filter  chan canaux  source Effect melange  mode LP  freq coupe1  q 0.707  stages 2  out grave
             Effect reste   type Filter  chan canaux  source Effect melange  mode HP  freq coupe1  q 0.707  stages 2
-            Effect milieu  type Filter  chan canaux  source Effect reste    mode LP  freq coupe2  q 0.707  stages 2  out medium
-            Effect haut    type Filter  chan canaux  source Effect reste    mode HP  freq coupe2  q 0.707  stages 2  out aigu
+            Effect milieu  type Filter  chan canaux  source Effect reste    mode LP  freq coupe2  q 0.707  stages 2
+            Effect haut    type Filter  chan canaux  source Effect reste    mode HP  freq coupe2  q 0.707  stages 2
+            Effect brasmed type Scramble  chan canaux  source Effect milieu  out medium
+            Effect brasaig type Scramble  chan canaux  source Effect haut    out aigu
             Effect reverb  type Reverb  chan total  source Bus 48:0  decay duree  mix mixrev  out sortie
         End
         Instance grains Grains4  grave Bus 48:0  medium Bus 48:0  aigu Bus 48:0  sortie Out:0
@@ -281,54 +289,16 @@ umod(`on, M, `place, function (ev) ( sorties(); ));
 umod(`on, M, `power, function (ev) ( jouer(); ));
 
 // Au premier dépôt, l'instance "grains" n'existe pas : on la crée. À la réouverture du projet, Interstys l'a retrouvée, avec ses
-// fichiers : on ne fait que lire ses réglages. L'instance d'une version précédente de ce tutoriel (sans réverbération, ou à un
-// seul son) est refaite, avec ses sons et ses réglages.
-var i = 0;
-var ancien = (call(`param, `grains, `taille) != $undef) && (call(`param, `grains, `mixrev) == $undef);
-var garder = array(`taille, `htaille, `dens, `vit, `hvit, `sens, `coupe1, `coupe2, `niveau, `canaux);
-var valeurs = array(0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
-var fichiers = array(0, 0, 0, 0);
-var etats = array(1, 0, 0, 0);          // (la version à un seul son : son lecteur est repris sur Play)
-var separe = 0;
-ancien ? (
-    while (i < size(garder)) ( valeurs[i] = call(`param, `grains, garder[i]); i += 1; );
-    separe = strcmp(call(`param, `grains, `medium), "Out:0") != 0;
-    i = 0;
-    while (i < 4) (
-        fichiers[i] = stralloc(); strcpy(fichiers[i], "");
-        (valeurs[5] == $undef) ? ( (i == 0) ? strcpy(fichiers[0], call(`file, `grains, `son)); ) : (
-            strcpy(fichiers[i], call(`file, `grains, lignes[i]));
-            etats[i] = call(`status, `grains, lecteurs[i]);
-        );
-        i += 1;
-    );
-    settings(data( Free Instance grains ));
-    wait(1.5);
-);
+// fichiers : on ne fait que lire ses réglages.
 (call(`param, `grains, `taille) == $undef) ? creer();
-i = 0;
-while (ancien && (i < size(garder))) ( (valeurs[i] != $undef) ? settings(`Set, `grains, garder[i], valeurs[i]); i += 1; );
-i = 0;
+var i = 0;
 while (i < size(reglages)) ( umod(`set, M, reglages[i], call(`param, `grains, reglages[i])); i += 1; );
 umod(`set, M, `hvit, (call(`param, `grains, `hvit) - 1) / 0.8 * ((call(`param, `grains, `sens) == 0) ? -1 : 1));
 i = 0;
 while (i < size(nombres)) ( (nombres[i] == call(`param, `grains, `canaux)) ? umod(`set, M, `canaux, i); i += 1; );
-umod(`set, M, `place, ancien ? separe : (strcmp(call(`param, `grains, `medium), "Bus 48:0") == 0) ? 0 : 1);
-ancien ? sorties();
+umod(`set, M, `place, (strcmp(call(`param, `grains, `medium), "Bus 48:0") == 0) ? 0 : 1);
 // Play ou Off : tels que les lecteurs ont été retrouvés, si le module est On
 i = 0;
 while (i < 4) ( (umod(`power, M) && plein(i)) ? (joue[i] = call(`status, `grains, lecteurs[i]) & 1); i += 1; );
 montrer(); conseil();
-// les sons d'une version précédente, avec leur état
-var allume = umod(`power, M);
-i = 0;
-while (ancien && (i < 4)) (
-    (strlen(fichiers[i]) > 0) ? (
-        charger(i, fichiers[i]);
-        joue[i] = allume ? (etats[i] & 1) : 1;
-        regler(i, `mute, etats[i] & 2); regler(i, `solo, etats[i] & 4);
-    );
-    i += 1;
-);
-ancien ? ( umod(`power, M, allume); jouer(); );
 print("Tuto-03 : le module \"Grains\" est prêt.");
