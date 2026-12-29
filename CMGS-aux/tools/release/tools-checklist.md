@@ -26,5 +26,9 @@ Avec les autres
 - [ ] trois outils ensemble ; le même son dans deux outils
 - [ ] l'outil retiré (menu Studio, Tools…, Remove) : son instance, ses ressources, sa mémoire sont rendues
 
+Le silence
+- [ ] l'outil sur Off, la réverbération éteinte, le VU-mètre effacé d'un clic : il reste à -60, sur tous les canaux
+- [ ] de même après plusieurs On / Off, et après un changement du nombre de canaux, en jeu et à l'arrêt
+
 Les extrêmes
 - [ ] tous les réglages au minimum, puis au maximum : ni silence inexpliqué, ni explosion de niveau

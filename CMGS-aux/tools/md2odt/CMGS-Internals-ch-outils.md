@@ -82,7 +82,7 @@ un service qui existe.
 5. **Il se retrouve** : le projet rouvert donne le même son et le même écran ; les réglages sont dans les présets.
 6. **Il se met à jour** : une version nouvelle, déposée sur l'ancienne, corrige le module en place sans perdre les réglages.
 7. **Il se retire** : tout ce qu'il a créé est rendu.
-8. **Il ne surprend pas** : un réglage extrême est permis, une explosion de niveau ne l'est pas.
+8. **Il ne surprend pas** : un réglage extrême est permis, une explosion de niveau ne l'est pas ; sur Off, sa sortie devient vraiment nulle.
 
 La promesse 7 est tenue par le menu des outils (« Remove », plus loin dans ce chapitre). La promesse 6 ne l'est aujourd'hui que par des
 lignes écrites à la main.
@@ -363,6 +363,7 @@ Et noter la réponse ici, même en une ligne :
 | 2026-12-29 | l'auteur, le nom des fichiers | un menu Tools, qui installe un outil sans le chercher sur le disque | faite |
 | 2026-12-29 | l'auteur, après le menu Tools | retirer un outil et tout son graphe | faite |
 | 2026-12-29 | la boucle d'un outil retiré | ``umod(`onRemove …)`` : l'outil arrête ses scripts | proposé |
+| 2026-12-29 | l'auteur, -54 dB sur le canal 1, Averse et Galets sur Off (une valeur figée dans le câble d'un lecteur arrêté : corrigé dans Interstys) | l'essai de silence, dans la liste d'essais ; à rendre automatique | faite (à la main) ; proposé |
 | 2026-12-29 | les GRM Tools | glisser entre présets, agitation, surface `xy` | proposé |
 
 ## Le lien avec les méta-algorithmes
