@@ -129,7 +129,7 @@ pourrait les déplacer lui-même ; une clé `norandom` protégerait un élément
 
 **2. Glisser d'un préset à l'autre.** Load en 0, 1, 5, 20 ou 60 s : les curseurs et potentiomètres glissent, selon leur échelle ;
 les pads changent au début. C'est l'idée la plus musicale des GRM Tools, et le module a déjà les deux états. Suite naturelle : la
-MetaSurface de présets.
+surface de présets (plus bas).
 
 **3. L'élément `sound`.** Une case de son complète : dépôt, nom affiché, clic droit (retirer, Mute, Solo), pastilles, chargement
 selon la mémoire permise, son mono ou stéréo, erreur en mots simples, chemin gardé dans les présets. C'est la moitié du texte des
@@ -193,6 +193,47 @@ sans ligne (des résonateurs, un phaser) prend l'entrée directement.
 Ce choix vaut pour toute case de son, donc dans l'élément `sound`, écrit une fois. Les applications n'ont pas toutes les mêmes sources :
 dans Espaces, une source est déjà un groupe de canaux de la piste.
 
+### La surface de présets
+
+*Idée de l'auteur, 29 décembre 2026. La mise en œuvre est proposée.* On dépose des présets sur une surface, comme les configurations sur
+la MetaSurface d'Espaces ; on y promène un point, et l'outil prend un mélange des présets voisins, selon leur distance. Le point se
+déplace à la main, par une trajectoire ou par une modulation.
+
+**Un seul calcul.** Glisser d'un préset à l'autre, c'est parcourir une surface qui n'a que deux présets. Les deux idées demandent la même
+fonction : plusieurs présets, un poids pour chacun, et les valeurs qui en résultent. Il faut l'écrire ainsi dès le glissement ; la
+surface n'ajoute alors que le calcul des poids et le dessin.
+
+**Trois sortes de contenus** dans un préset :
+
+| Contenu | Exemples | Entre deux présets |
+|---|---|---|
+| ce qui se mélange | curseurs, potentiomètres, matrices | la moyenne pondérée, selon l'échelle de chacun |
+| ce qui se choisit | pads, nombre de canaux, type de boucle | le préset le plus proche, avec une marge pour ne pas hésiter à la frontière |
+| la matière | les fichiers, l'entrée de la piste, un autre outil | c'est la question difficile |
+
+**Quand les présets n'ont pas les mêmes sons.** Quatre réponses, de la plus simple à la plus riche :
+
+1. **Les réglages seulement.** La surface ne touche pas aux sons : ceux de l'outil restent. Toujours possible, sans mémoire de plus, et
+   souvent ce que l'on veut : la même matière, plusieurs manières de la jouer.
+2. **Le son du plus proche.** Il change en passant une frontière, par un fondu. Les deux sons doivent être en mémoire : lire un fichier
+   au moment du passage se ferait attendre.
+3. **Tous les sons à la fois**, chacun au niveau de son poids. Un vrai mélange, mais un moteur par son : la mémoire et le calcul
+   se multiplient.
+4. **Le poids comme probabilité.** Propre aux grains : chaque nouveau grain tire son **son** au hasard, selon les poids. À mi-chemin, un
+   grain sur deux vient de chaque préset. Pas de fondu à faire, un seul moteur, et le même nombre de grains : une matière se change en une
+   autre grain par grain. Il manque au lecteur en grains de savoir choisir parmi plusieurs lignes ; à défaut, quatre lecteurs, un par
+   son, dont la densité suit le poids : c'est déjà le moteur de Grains 1.0.
+
+Proposé : la réponse 1 d'abord, pour tous les outils ; puis la 4 pour les grains, et la 2 pour les autres.
+
+**Les sons à garder en mémoire.** Quand un préset est posé sur la surface, son fichier est lu à ce moment, non pendant le jeu. Deux présets
+qui citent le même fichier le partagent. Le nombre de sons **différents** est limité (4, proposé), et la part de Memory use se divise
+entre eux. Au-delà, le préset est accepté, mais pour ses réglages seulement, et une marque le montre.
+
+À décider aussi : un préset modifié après avoir été posé change-t-il la surface (un renvoi au fichier) ou non (une copie) ? La copie est
+plus sûre pour rouvrir un projet ; le renvoi plus naturel pendant que l'on cherche. Et la MetaSurface est aujourd'hui dans Espaces : son calcul
+des poids serait à mettre en commun.
+
 ### Où mettre une brique
 
 Trois places, de la plus proche de l'auteur à la plus profonde :
@@ -238,9 +279,9 @@ sa longueur, ce qui reste à abstraire : **son texte doit raccourcir à chaque n
 
 | Point de départ | L'outil |
 |---|---|
-| Grains 1.0 et 3.0 | les grains : quatre sons, ou un son en quatre bandes |
+| Grains 1.0, 2.0, 3.0 | Averse, Galets, Ressac |
 | recettes Reverb et Shimmer | un espace résonant, de la salle au gel infini |
-| recettes Matrix, Preset-Resonances | des résonateurs accordés : métal, cloche, accord |
+| recettes Matrix, Preset-Resonances | Airain : des résonateurs accordés : métal, cloche, accord |
 | recettes Flanger, Phaser, Chorus | un mouvement : un seul outil, plusieurs moteurs |
 | recettes Noise et Random | une texture : crépitements, souffles, rafales |
 | Preset-Sillons | des sillons fermés, arrêts de bande, effacements |
@@ -272,7 +313,7 @@ Déplacer un fichier a un coût : un projet garde le chemin de ses scripts, et l
 **avant** la version 1.0 que juste après.
 
 Un numéro de version fait partie de l'outil, pas de son nom : aujourd'hui « Grains 1 », « Grains 2 » et « Grains 3 » ne sont pas trois
-versions, mais trois outils différents. Ils mériteraient trois noms.
+versions, mais trois outils différents. Ils auront trois noms : Averse, Galets, Ressac.
 
 ## La question à se poser
 
@@ -294,6 +335,7 @@ Et noter la réponse ici, même en une ligne :
 | 2026-12-29 | la correction de Grains 3 à doubler par un réglage | le cycle de vie, Update | proposé |
 | 2026-12-29 | les fonctions recopiées | `` `say ``, nom de fichier, erreurs en mots simples | proposé |
 | 2026-12-29 | l'auteur, sur les cases de son des Grains | la source d'une case : fichier, piste, autre outil | proposé |
+| 2026-12-29 | l'auteur, la MetaSurface d'Espaces | la surface de présets ; le poids comme probabilité d'un grain | proposé |
 | 2026-12-29 | les GRM Tools | glisser entre présets, agitation, surface `xy` | proposé |
 
 ## Le lien avec les méta-algorithmes
@@ -311,22 +353,27 @@ Construire deux ou trois outils avant d'écrire ces couches dira lesquelles sont
    avec elles, et mesurer ce que leur texte a perdu.
 3. **L'élément `sound` et le cycle de vie** : le fichier d'abord, puis l'entrée de la piste, puis la sortie d'un autre outil.
 4. **Un outil nouveau : les résonateurs accordés**, faits des recettes Matrix, en suivant la méthode : c'est elle que l'on essaie, autant que l'outil.
-5. **Glisser entre présets**, puis l'agitation et la surface `xy`.
+5. **Glisser entre présets**, écrit pour plusieurs présets pondérés ; puis la surface de présets, l'agitation et la surface `xy`.
 6. **Un outil par application**, puis un chapitre « CMGS Tools » dans le manuel général.
 
 Les étapes 0 et 1 précèdent la version 1.0 ; les suivantes viennent après elle.
 
 ## Les décisions de l'auteur (29 décembre 2026)
 
-1. **Les trois Grains** sont trois outils différents, non trois versions : ils auront chacun leur nom (à choisir).
-2. **Le premier outil nouveau** : des résonateurs accordés, à partir des recettes Matrix.
+1. **Les trois Grains** sont trois outils différents, non trois versions, et portent des noms propres :
+    - Grains 1 devient **Averse** (quatre sons dans une même pluie de grains) ;
+    - Grains 2 devient **Galets** (quatre sons, chacun avec sa taille, sa densité, sa vitesse) ;
+    - Grains 3 devient **Ressac** (un son en va-et-vient, en quatre bandes, dispersé dans l'espace).
+
+   Le changement se fait avec le rangement. Il touche les projets et les présets existants (`CMGS-INT-Grains_1-…` n'est pas reconnu par
+   Averse) : une conversion est à prévoir.
+2. **Le premier outil nouveau** : des résonateurs accordés, à partir des recettes Matrix ; son nom : **Airain**.
 3. **Avant la version 1.0** : le rangement, le squelette et la liste d'essais. Les nouvelles briques, après.
 
 ## Les questions pour l'auteur
 
 1. **Le contrat** : ces huit promesses sont-elles les bonnes ? Lesquelles sont obligatoires ?
-2. **Les noms** des outils, à commencer par les trois Grains : en français, en anglais, ou des noms propres, comme les recettes
-   (Nuée, Glacier) ?
+2. **Les noms** : Averse, Galets, Ressac, Airain sont choisis ; les outils suivants auront-ils aussi des noms propres ?
 3. **Une dizaine de réglages au plus** : règle ou conseil ? Grains 3 en a 14.
 4. **Un outil ouvert** : que devient, à la mise à jour, un outil que l'utilisateur a modifié ? (proposé : il le renomme, et c'est le
    sien)
