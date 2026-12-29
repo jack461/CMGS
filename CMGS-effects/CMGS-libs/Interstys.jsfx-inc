@@ -583,7 +583,8 @@ its_Efx_WkOld = idx; idx += 1; //  la zone remplacée par @block, libérée par 
 // (tours), Par6 la courbe de la forme Curve, Par7 l'écart de fréquence d'un canal au suivant (detune, Hz), Par8 la forme
 // (its_LfoSine ... its_FlShHold), Par9 amount (AM, [0, 2]), Par10 les canaux de B (comme Par6 du Math) ; Scramble : Par1
 // le premier canal de la zone (1 ... 128), Par2 le nombre de ses canaux (0 : jusqu'au dernier), Par3 la période des
-// échanges (s), Par4 la durée d'un échange (s), Par5 la pause (1 : l'ordre est gardé)
+// échanges (s), Par4 la durée d'un échange (s), Par5 la pause (1 : l'ordre est gardé) ; Freq. meter : Par1 le la 4 (Hz), Par2 le
+// niveau minimal (dB), Par3 la clarté minimale (%)
 its_Efx_Par1 = idx; idx += 12;
 its_Efx_St1 = idx; idx += 4;
 its_Efx_Harm1 = idx; idx += 16; // Saturation, mode Cheb. sum : les poids des harmoniques 1 ... 16 (its_SatHarm), dans [-1, 1]
@@ -676,7 +677,8 @@ its_Efx_TyVU = 16; // the VU meter of the plugin Multichannel_VU_meter (see exec
 its_Efx_TyLimiter = 17; // the Smooth Limiter of the plugin SmoothMultiLimiter (see exec_limiter, GM-Meters ; 2026-11-11)
 its_Efx_TyReverb = 18; // the Matrix with a predelay, diffusers and early reflections (see exec_matrix, its_Rv_Input ; 2026-11-17)
 its_Efx_TyScramble = 19; // channels exchanged at random, two by two (see exec_scramble ; 2026-12-28)
-its_Efx_TyCnt = 20; // count of types
+its_Efx_TyFreq = 20; // the frequency meter (see exec_freq, mSL_FreqMeter ; 2026-12-29)
+its_Efx_TyCnt = 21; // count of types
 its_Efx_TyVers = 2; // the numbering of the types (block 'fxtv' of @serialize ; 1 : before 2026-11-18, with Mover, Action, Script)
 // Filter modes (its_Efx_Par3)
 its_FltLP1 = 0; // low pass, 1 pole
@@ -1004,6 +1006,7 @@ KW_rdwk = 'rdwk'; // the work area of a reader in mode Stretch (its_Rdr_Work)
 <? include("CMGS-libs/ui-lib-JJ-GUI.jsfx-inc"); ?>
 // The engines of the VU meter and of the Smooth Limiter (the effect types "VU meter" and "Limiter")
 <? include("CMGS-libs/GM-Meters.jsfx-inc"); ?>
+<? include("CMGS-libs/mSL_FreqMeter.jsfx-inc"); ?> // (2026-12-29 : the engine of the frequency meter)
 // keeps the position of the displayed module "bCurrent" (used to find the "current" module ; here, in @init : the modules
 // "VU meter", "Limiter" of GM-Meters-Modules call it)
 function keepBlockInfos(bCurrent)
@@ -2314,6 +2317,7 @@ ser_Init();
 fm_HasIn = 1;
 <? include("CMGS-libs/GM-Meters-Modules.jsfx-inc"); ?>
 fm_Init();
+fq_Init(); // (the frequency meter)
 its_FmIn = make_array(CH_NB); its_FmOut = make_array(CH_NB); // (the samples of the track given to them, @sample)
 mm_usr_prot[mm_usr_prot_ptr] = fm_ptr; mm_usr_prot_ptr += 1; // (their work areas : kept by the garbage collector)
 // (2026-11-24) The curves : the library shared with Espaces, mSL_Curves (the curves in static memory, their tables, the
@@ -2836,14 +2840,17 @@ local (ns, bs)
     ) :
     (fx[its_Efx_Type] === its_Efx_TyScramble) ? (
         its_FxW_Hdr + its_ScH + its_ScCW * max(1, min(128, floor(fx[its_Efx_CCnt])));
+    ) :
+    (fx[its_Efx_Type] === its_Efx_TyFreq) ? (
+        its_FxW_Hdr + fq_Size(max(1, min(128, floor(fx[its_Efx_CCnt]))));
     ) : 0;
 );
 
 // a generator of control signals (LFO, Random) : no auto-limiter ; in Bypass, nothing (a Random : not its trigger)
 function its_Fx_Ctl(ty) ( (ty === its_Efx_TyLFO) || (ty === its_Efx_TyRandom); );
 
-// a meter (the VU meter, the Limiter : the engines of GM-Meters, one source), the Scramble : no auto-limiter, no modulation input
-function its_Fx_Meter(ty) ( (ty === its_Efx_TyVU) || (ty === its_Efx_TyLimiter) || (ty === its_Efx_TyScramble); );
+// a meter (the VU meter, the Limiter : the engines of GM-Meters, one source), the Scramble, the frequency meter : no auto-limiter, no modulation input
+function its_Fx_Meter(ty) ( (ty === its_Efx_TyVU) || (ty === its_Efx_TyLimiter) || (ty === its_Efx_TyScramble) || (ty === its_Efx_TyFreq); );
 
 // count of sources of an effect type (-1 : a type not executed) ; the Random : its trigger (optional)
 function its_Fx_NSrc(ty)
@@ -5430,6 +5437,7 @@ its_EfxTyS[16] = "VU";
 its_EfxTyS[17] = "Limiter";
 its_EfxTyS[18] = "Reverb";
 its_EfxTyS[19] = "Scramble";
+its_EfxTyS[20] = "Freq. meter";
 its_EfxTyS[21] = "Reverb";
 // the menus of a cell of these modules (right clic, see its_Sum_Menu ; also the boxes of the module "Patch") : the states,
 // (readers) mute and solo, open the object in a module of the tab, in a new module, show its patch (the module "Patch") ;
@@ -5933,6 +5941,10 @@ local (k, j)
         fx[its_Efx_Par1 + 4] = 0; // no pause
         fx[its_Efx_Lim] = 0;
     );
+    ((ty === its_Efx_TyFreq) && (k !== ty)) ? (
+        fq_Default(fx + its_Efx_Par1);
+        fx[its_Efx_Lim] = 0;
+    );
     its_Run_Check(fx); // (a Scramble Off was executed, another type Off is not)
 );
 
@@ -5967,6 +5979,7 @@ menu_Efx_Type_N[16] = "VU meter";
 menu_Efx_Type_N[17] = "Limiter";
 menu_Efx_Type_N[18] = "Reverb";
 menu_Efx_Type_N[19] = "Scramble";
+menu_Efx_Type_N[20] = "Frequency meter";
 menu_Efx_Type = make_jmenu(
     ui_jmenu_typ_sel | ui_jmenu_opt_rndrect | ui_jmenu_opt_rclick | ui_jmenu_opt_notitle,
             "effect-type", its_Efx_TyCnt, menu_Efx_Type_N);
@@ -11305,6 +11318,23 @@ local (wk, e, src, g, i)
 );
 
 /*
+    the frequency meter (2026-12-29, mSL_FreqMeter) : the samples of its source (times its gain) kept for @gfx (its_Fq_Frame), which
+    measures the frequency of each channel ; the source goes unchanged to the output, as in the VU meter
+*/
+function exec_freq(fx, ccnt, out)
+local (wk, e, src, g, i)
+(
+    wk = fx[its_Efx_Work];
+    ((wk > BASE_MEMORY) && (wk[its_FxW_Size] === its_Fx_WorkSize(fx))) ? (
+        e = wk + its_FxW_Hdr;
+        (wk[its_FxW_Md] !== 1) ? ( fq_Reset(e, ccnt); wk[its_FxW_Md] = 1; );
+        src = smpl_tab + fx[its_Efx_Cell1]; g = fx[its_Efx_Vol1];
+        fq_Sample(e, src, g, ccnt);
+        i = 0; loop(ccnt, out[i] += g * src[i]; i += 1;);
+    );
+);
+
+/*
     the Limiter (the plugin SmoothMultiLimiter, GM-Meters) : the channels of its source (times its gain) delayed by the
     anticipation and limited together, added to the output ; its engine after the header of its work area (made again
     after a bypass, its_FxW_Md)
@@ -11574,6 +11604,9 @@ local (tw, sj, ty, ptsrc, src, dst, cc, ccnt, g, i, c, err, ph, x, v, sh, amp, d
         ) :
         (fx[its_Efx_Type] === its_Efx_TyVU) ? (
             exec_vu(fx, ccnt, out);
+        ) :
+        (fx[its_Efx_Type] === its_Efx_TyFreq) ? (
+            exec_freq(fx, ccnt, out);
         ) :
         (fx[its_Efx_Type] === its_Efx_TyLimiter) ? (
             exec_limiter(fx, ccnt, out);
@@ -12415,6 +12448,7 @@ local(res, kw, npar, pp, r, sr, n, cnt, i, j, v, chk, idt,
                             mod Drive|Bias|Order S [depth d] [att a]  ("Order" : the stretch in the mode ChebSum) ;
                             harm : 1 to 16 weights, the others are 0 ; Dump : only the keys used by the mode
                    Scramble : source S  gain dB  first n  used n (0 : up to the last channel)  period s  time s  pause On|Off
+                   FreqMeter : source S  gain dB  a4 Hz  thresh dB  clarity %
                                         "source", "gain" : src1, gain1 ; a new type gives its default values first
                                         (FX_Set_Type, as in the pad), the status is set last ; "mod X none" disconnects
                    mod : after the source, in any order, depth d  att a  law Add|Scale|Oct|dB  shape Lin|Exp|Log|Curve id
@@ -12647,7 +12681,7 @@ i__ii = 0; loop(its_RdrLoopTypeCnt, its_TbRLp[i__ii] = mSL_symbol(menu_Rdr_Loop_
 
 // the keys of the effects (one table for all the types : its_Tb_FxOk tells which keys a type takes) ; "source" and "gain"
 // are src1 and gain1 ; the keys its_TbFMod ... : "mod" for each modulation input (its_TbFMI)
-its_TbFMod = 117;
+its_TbFMod = 120;
 its_TbFMINb = 22;
 its_TbFNk = its_TbFMod + its_TbFMINb;
 its_TbFKey = make_array(its_TbFNk); its_TbFNam = make_array(its_TbFNk);
@@ -12747,6 +12781,9 @@ its_TbKey(its_TbFKey, its_TbFNam, 111, "nearest"); // Matrix, Shimmer, Reverb : 
 its_TbKey(its_TbFKey, its_TbFNam, 112, "first"); its_TbKey(its_TbFKey, its_TbFNam, 113, "used");
 its_TbKey(its_TbFKey, its_TbFNam, 114, "period"); its_TbKey(its_TbFKey, its_TbFNam, 115, "time");
 its_TbKey(its_TbFKey, its_TbFNam, 116, "pause");
+// Frequency meter : a4 (Par1, Hz), thresh (Par2, dB : a word of the VU meter ... too), clarity (Par3, %)
+its_TbKey(its_TbFKey, its_TbFNam, 117, "a4"); its_TbKey(its_TbFKey, its_TbFNam, 118, "thresh");
+its_TbKey(its_TbFKey, its_TbFNam, 119, "clarity");
 // the order of the keys of a Flanger, of a Chorus in a Dump (from the key 22 ; the others : 22, not one of their keys)
 its_TbFlOrdN = 16; its_TbFlOrd = make_array(its_TbFlOrdN);
 its_TbFlOrd[0] = 24; its_TbFlOrd[1] = 54; its_TbFlOrd[2] = 55; its_TbFlOrd[3] = 51; its_TbFlOrd[4] = 57; // mode delay sweep rate wave
@@ -12863,7 +12900,7 @@ its_TbFTyN[0] = "Undefined"; its_TbFTyN[1] = "None"; its_TbFTyN[2] = "Mixer"; it
 its_TbFTyN[4] = "LFO";
 its_TbFTyN[5] = "Filter"; its_TbFTyN[6] = "Saturation"; its_TbFTyN[7] = "Matrix"; its_TbFTyN[8] = "Flanger";
 its_TbFTyN[9] = "Chorus"; its_TbFTyN[10] = "Phaser"; its_TbFTyN[11] = "Shimmer"; its_TbFTyN[12] = "Noise"; its_TbFTyN[13] = "Random"; its_TbFTyN[14] = "Math"; its_TbFTyN[15] = "Ring";
-its_TbFTyN[16] = "VUMeter"; its_TbFTyN[17] = "Limiter"; its_TbFTyN[18] = "Reverb"; its_TbFTyN[19] = "Scramble";
+its_TbFTyN[16] = "VUMeter"; its_TbFTyN[17] = "Limiter"; its_TbFTyN[18] = "Reverb"; its_TbFTyN[19] = "Scramble"; its_TbFTyN[20] = "FreqMeter";
 i__ii = 0; loop(its_Efx_TyCnt, its_TbFTy[i__ii] = its_TK(its_TbFTyN[i__ii]); i__ii += 1;);
 its_TbFStN = make_array(4); its_TbFSt = make_array(4);
 its_TbFStN[0] = "Off"; its_TbFStN[1] = "On"; its_TbFStN[2] = "Bypass"; its_TbFStN[3] = "Undefined";
@@ -14578,6 +14615,7 @@ function its_Tb_FxOk(ty, ki)
     (ty === its_Efx_TyVU) ? ((ki === 6) || (ki === 14) || (ki === 24) || ((ki >= 95) && (ki <= 99))) :
     (ty === its_Efx_TyLimiter) ? ((ki === 6) || (ki === 14) || (ki === 33) || (ki === 85) || (ki === 88) || ((ki >= 90) && (ki <= 94))) :
     (ty === its_Efx_TyScramble) ? ((ki === 6) || (ki === 14) || ((ki >= 112) && (ki <= 116))) :
+    (ty === its_Efx_TyFreq) ? ((ki === 6) || (ki === 14) || ((ki >= 117) && (ki <= 119))) :
     (ty === its_Efx_TyLFO) ? ((ki === 22) || (ki === 24) || ((ki >= 26) && (ki <= 28)) || (ki === 38)) : 0;
 );
 
@@ -14771,6 +14809,9 @@ function its_Tb_FxKey(w) local(ki, i, nm, n, sk)
         (ki === 114) ? ( its_Tb_v1 = its_Tb_Num(nm, its_ScPerMin, its_ScPerMax); ) : // period (s)
         (ki === 115) ? ( its_Tb_v1 = its_Tb_Num(nm, its_ScTimMin, its_ScTimMax); ) : // time (s)
         (ki === 116) ? ( its_Tb_v1 = its_Tb_Enum(nm, its_TbFSt, 2); ) : // pause : Off, On
+        (ki === 117) ? ( its_Tb_v1 = its_Tb_Num(nm, 220, 880); ) : // Frequency meter : a4 (Hz)
+        (ki === 118) ? ( its_Tb_v1 = its_Tb_Num(nm, -120, 0); ) : // thresh (dB)
+        (ki === 119) ? ( its_Tb_v1 = its_Tb_Num(nm, 0, 100); ) : // clarity (%)
         (
             // mod : the input, its source, then "depth" and "att" (optional)
             w = its_Tb_Next();
@@ -15405,6 +15446,7 @@ function its_Tb_FxGet(ki, fx) local(p)
     (ki === 110) ? fx[its_Efx_MxX] : // Ring : index (MxX)
     (ki === 111) ? ((fx[its_Efx_St1 + 1] >= 1) ? min(its_MxMeshK, floor(fx[its_Efx_St1 + 1])) : 3) : // Matrix : nearest (St1 + 1 ; 0 : 3)
     ((ki >= 112) && (ki <= 116)) ? fx[its_Efx_Par1 + ki - 112] : // Scramble : first, used, period, time, pause (Par1 ... Par5)
+    ((ki >= 117) && (ki <= 119)) ? fx[its_Efx_Par1 + ki - 117] : // Frequency meter : a4, thresh, clarity (Par1 ... Par3)
     (ki < its_TbFMod) ? fx[its_Efx_Par1 + ki - 28] : // bias Par3, output Par6 (the Noise too), order Par7, stretch Par8, amount Par9
     its_Tb_ModGet(fx + its_Efx_Mod1 + its_TbFMIj[ki - its_TbFMod] * its_ModDist);
 );
@@ -15593,6 +15635,7 @@ function its_Tb_SetFx(k) local(fx, ty, j, p, ki)
         its_TbKS[110] ? ( fx[its_Efx_MxX] = its_TbK1[110]; ); // Ring : index
         its_TbKS[111] ? ( fx[its_Efx_St1 + 1] = its_TbK1[111]; ); // Matrix : nearest (Mesh)
         ki = 112; loop(5, its_TbKS[ki] ? ( fx[its_Efx_Par1 + ki - 112] = its_TbK1[ki]; ); ki += 1;); // Scramble : first, used, period, time, pause
+        ki = 117; loop(3, its_TbKS[ki] ? ( fx[its_Efx_Par1 + ki - 117] = its_TbK1[ki]; ); ki += 1;); // Frequency meter : a4, thresh, clarity
         ki = 90; loop(5, its_TbKS[ki] ? ( fx[its_Efx_Par1 + ki - 90] = its_TbK1[ki]; ); ki += 1;); // Limiter : limit, shown, zoom, distortion, pregain
         (ty === its_Efx_TyLimiter) ? (
             // output, attack, release : the ranges of the plugin (a Check tells the values changed)
@@ -17775,7 +17818,7 @@ its_XpPfx[its_Efx_TyFilter] = "flt"; its_XpPfx[its_Efx_TySat] = "sat"; its_XpPfx
 its_XpPfx[its_Efx_TyFlanger] = "fla"; its_XpPfx[its_Efx_TyChorus] = "cho"; its_XpPfx[its_Efx_TyPhaser] = "pha";
 its_XpPfx[its_Efx_TyShimmer] = "shi"; its_XpPfx[its_Efx_TyNoise] = "noi"; its_XpPfx[its_Efx_TyRandom] = "rnd";
 its_XpPfx[its_Efx_TyMath] = "mth"; its_XpPfx[its_Efx_TyRing] = "rng"; its_XpPfx[its_Efx_TyVU] = "vu";
-its_XpPfx[its_Efx_TyLimiter] = "lim"; its_XpPfx[its_Efx_TyReverb] = "rev"; its_XpPfx[its_Efx_TyScramble] = "scr";
+its_XpPfx[its_Efx_TyLimiter] = "lim"; its_XpPfx[its_Efx_TyReverb] = "rev"; its_XpPfx[its_Efx_TyScramble] = "scr"; its_XpPfx[its_Efx_TyFreq] = "frq";
 its_XpApp = "its"; // the short name of the application, in the names of the files
 its_XpTy = its_TK_Effect; its_XpK = 0; // the module designated
 #its_XpName = ""; // the name chosen by the user
@@ -19504,6 +19547,16 @@ function its_Al_ChanGet(w, l) local(n, r)
 (
     (((n = its_Al_ModGet(w, l, its_TK_Line)) >= 0) && ((r = Lines_Set[n]) > BASE_MEMORY)) ? r[its_Lin_ChCnt] : Undef;
 );
+// (2026-12-29) call(`freq, instance, effect, c) : the frequency (Hz) of the channel c (1 : the first one) measured by a frequency meter of
+// the instance, 0 : none ; $undef : no such effect, or not a frequency meter
+its_kwFreq = mSL_symbol("freq");
+function its_Al_FreqGet(w, l, c) local(n, fx, wk)
+(
+    (((n = its_Al_ModGet(w, l, its_TK_Effect)) >= 0) && ((fx = Effects_set[n]) > BASE_MEMORY) && (fx[its_Efx_Type] === its_Efx_TyFreq)) ? (
+        wk = fx[its_Efx_Work]; c = floor(c);
+        ((wk > BASE_MEMORY) && (wk[its_FxW_Size] === its_Fx_WorkSize(fx)) && (c >= 1) && (c <= fx[its_Efx_CCnt])) ? (wk + its_FxW_Hdr)[fq_H + fq_CW * (c - 1) + 1] : 0;
+    ) : Undef;
+);
 function mSL_call_ops(argc, argv)
 local(res, kw)
 (
@@ -19527,6 +19580,7 @@ local(res, kw)
     ((argc === 3) && (argv[0] === its_kwStatus)) ? ( res = its_Al_StatGet(argv[1], argv[2]); );
     ((argc === 3) && (argv[0] === its_kwMaxlen)) ? ( res = its_Al_MaxGet(argv[1], argv[2]); );
     ((argc === 3) && (argv[0] === its_kwChan)) ? ( res = its_Al_ChanGet(argv[1], argv[2]); );
+    ((argc === 4) && (argv[0] === its_kwFreq)) ? ( res = its_Al_FreqGet(argv[1], argv[2], argv[3]); );
     res;
 );
 
@@ -20564,6 +20618,24 @@ its_RmAllReq ? its_Mod_RmAll(); // (2026-12-12 : Remove all modules)
 umd_Frame(); umd_PrFrame(); // (2026-12-23) the user modules : those of the settings and of the project installed, their events, their scripts
 scr_Frame(); // (2026-12-08) the module Settings : the profile at the start, the prompts, the dialog, the files written
 its_Lk_Frame(); // the MIDI links : the messages logged, the sliders moved told to REAPER, the keys of the modules set
+// (@gfx, at each run, also with the window closed) the frequency meters : their channels computed, 3 ms in all (one channel at
+// least), the effects one after the other
+its_FqTime = 0.003; its_FqK = 0;
+function its_Fq_Frame() local(n, fx, e, t, go)
+(
+    t = time_precise() + its_FqTime; n = 0; go = 1;
+    while (go && (n < FX_CNT)) (
+        fx = Effects_set[its_FqK];
+        ((fx > BASE_MEMORY) && (fx[its_Efx_Type] === its_Efx_TyFreq) && ((e = fx[its_Efx_Work]) > BASE_MEMORY) && (e[its_FxW_Size] === its_Fx_WorkSize(fx)) && (e[its_FxW_Md] === 1)) ? (
+            e += its_FxW_Hdr;
+            ((fx[its_Efx_Status] === its_EfxStat_On) && !(fx[its_Efx_Flgs] & its_EfxFlg_mute)) ? ( fq_Work(fx + its_Efx_Par1, e, t) ? 0 : (go = 0); ) : fq_Clear(e);
+            (time_precise() >= t) ? (go = 0);
+        );
+        // (the next one, at the next run if there is no time left ; a pass not ended goes on after the others)
+        its_FqK = (its_FqK + 1) % FX_CNT; n += 1;
+    );
+);
+its_Fq_Frame(); // the frequency meters (2026-12-29)
 fm_Gfx(chcnt, chcnt); // the work areas of the modules "VU meter", "Limiter" (even when the window is closed : see GM-Meters-Modules)
 (perform_loading === 0) ? its_Ln_AutoReload(); // the files of the lines, after a load
 
@@ -25281,6 +25353,50 @@ local (k, j, r, v, st, e)
 );
 
 /*
+    Frequency meter (2026-12-29, see mSL_FreqMeter) : line 1, cell 8 = the source (right clic : menu ; left clic : its first
+    channel), 9 = its gain, 10 = the frequency of A4, 11 = the least level, 12 = the least clarity (left clic : the value typed ;
+    right clic : its default) ; the graphic area (keys + and - : its height) : for each channel its frequency, its note, the
+    cents ; the source goes unchanged to the output
+*/
+its_FqGraphH = 120;
+function FX_Freq_Pad(RDBL, fx, fxn, what, cell, ev)
+local (st)
+(
+    st = fx + its_Efx_Par1;
+    (what === FXP_Dims) ? (
+        RDBL[3] = 2;
+        RDBL[5] = 0;
+        RDBL[6] = -its_FqGraphH; // (negative : resizable, keys '+' and '-', see show_Effect_Pad)
+    ) :
+    (what === FXP_Fill) ? (
+        FX_Meter_Src(fx, what, 0);
+        sprintf(pad_Efx_Labs[9], "Gain %.4g dB", fx[its_Efx_VoldB1]);
+        sprintf(pad_Efx_Labs[10], "A4 %.5g Hz", st[0]);
+        sprintf(pad_Efx_Labs[11], "Level > %.4g dB", st[1]);
+        sprintf(pad_Efx_Labs[12], "Clarity > %.3g %%", st[2]);
+        pad_Efx_Colrs[9] = pad_Efx_Colrs[10] = pad_Efx_Colrs[11] = pad_Efx_Colrs[12] = Col_P3;
+    ) :
+    (what === FXP_Click) ? (
+        (cell === 8) ? FX_Meter_Src(fx, what, ev) :
+        ((cell >= 9) && (cell <= 12)) ? (
+            (ev & ui_jpad_ev_rmc) ? (
+                (cell === 9) ? ( fx[its_Efx_VoldB1] = 0; fx[its_Efx_Check] = 0; ) : (cell === 10) ? (st[0] = 440) : (cell === 11) ? (st[1] = -60) : (st[2] = 80);
+            ) :
+            (cell === 9) ? its_FxEd_OpenD(fx, fxn, its_Efx_VoldB1, -120, 40, "the gain (dB)") :
+            (cell === 10) ? its_FxEd_OpenD(fx, fxn, its_Efx_Par1, 220, 880, "the frequency of A4 (Hz)") :
+            (cell === 11) ? its_FxEd_OpenD(fx, fxn, its_Efx_Par1 + 1, -120, 0, "the least level (dB)") :
+                its_FxEd_OpenD(fx, fxn, its_Efx_Par1 + 2, 0, 100, "the least clarity (%)");
+        );
+    ) :
+    (what === FXP_Graph) ? (
+        ui_push();
+            ui_pad(2, 2, 2, 2);
+            fq_Draw(st, FX_Meter_Eng(fx), max(1, min(128, floor(fx[its_Efx_CCnt]))));
+        ui_pop();
+        (fx[its_Efx_Status] === its_EfxStat_On) ? (ui_GFXdoNow |= 4);
+    );
+);
+/*
     Scramble (2026-12-28, see exec_scramble) : one line, no slider : cell 8 = the source (right clic : menu ; left clic : its
     first channel), 9 = its gain, 10 = the first channel of the zone, 11 = its count of channels (the menus : left or right
     clic ; All, or Shift + clic : all the channels, the first one set to 1), 12 = the period, 13 = the time of an exchange (left
@@ -25418,6 +25534,9 @@ local (ty)
     ) :
     (ty === its_Efx_TyScramble) ? (
         FX_Scramble_Pad(RDBL, fx, fxn, what, cell, ev);
+    ) :
+    (ty === its_Efx_TyFreq) ? (
+        FX_Freq_Pad(RDBL, fx, fxn, what, cell, ev);
     ) : (
         (what === FXP_Dims) ? (RDBL[3] = 1; RDBL[5] = 0;);
     );

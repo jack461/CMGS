@@ -523,6 +523,27 @@ revient de même à sa place. L'ordre courant n'est pas gardé avec le projet.
 
 Si deux canaux portent presque le même son, le niveau monte d'environ 3 dB au milieu de leur échange.
 
+## Fréquencemètre
+
+Le **Frequency meter** mesure la hauteur du son de chaque canal de sa source, de 20 Hz à 10 kHz, et l'affiche : la fréquence, la note, et l'écart
+en cents. La source passe sans changement vers la sortie, comme dans le VU-mètre : on peut l'insérer dans une chaîne.
+
+- Cellule 8 : la **source** (clic droit : le menu ; clic gauche : son premier canal).
+- Cellule 9 : le **gain** de la source (0 dB par défaut).
+- Cellule 10 : **A4**, la fréquence du la 4 (220 à 880 Hz, 440 par défaut), dont dépendent la note et les cents.
+- Cellule 11 : **Level**, le niveau minimal (-60 dB par défaut) : en dessous, rien n'est mesuré.
+- Cellule 12 : **Clarity**, la clarté minimale (80 % par défaut) : 100 % pour un son périodique, presque 0 pour un bruit.
+
+Pour les cellules 9 à 12, clic gauche : taper la valeur ; clic droit : la valeur par défaut. Les touches + et - changent la hauteur de l'affichage.
+
+Les notes sont écrites à l'anglaise, C4 étant le do du milieu du clavier. Le texte est vert à 5 cents au plus de la note juste, jaune jusqu'à 20,
+orange au-delà. Un tiret double : pas de hauteur nette ; la dernière valeur reste 1,5 s, en pâle.
+
+Le fréquencemètre cherche une seule note par canal. D'un accord, il donne au mieux la fondamentale commune, souvent bien plus grave que ses notes
+(do, mi, sol : le do deux octaves plus bas), sinon rien. La mesure a un retard d'un vingtième de seconde environ ; avec beaucoup de canaux, elle est moins fréquente.
+
+Un script lit la mesure par `` call(`freq, instance, effet, canal) `` : la fréquence en Hz (canal 1 : le premier), 0 sans hauteur nette.
+
 # Le module Globals
 
 Le module **Globals** regroupe les réglages généraux.
@@ -720,6 +741,7 @@ suivi des clés du type :
 | Filter | `source S`, `gain dB`, `freq Hz`, `q x`, `mode` (LP1, HP1, LP, HP, BP, Notch), `stages` (1, 2, 4, 8), `mod Cutoff S [depth d] [att a]`, `mod Reso S ...` |
 | Saturation | `source S`, `gain dB`, `mode` (Soft, Hard, Fold, SineFold, XSin, Cheb, ChebSum), `drive dB`, `bias b`, `mix %`, `os` (1, 2, 4, 8), `output dB`, `order n`, `stretch s`, `amount A`, `harm w1 ... w16`, `mod Drive S ...`, `mod Bias S ...`, `mod Order S ...` |
 | Scramble | `source S`, `gain dB`, `first n`, `used n` (0 : jusqu'au dernier canal), `period s`, `time s`, `pause On\|Off` (pas de limiteur) |
+| FreqMeter | `source S`, `gain dB`, `a4 Hz`, `thresh dB`, `clarity %` (pas de limiteur) |
 
 - `source` et `gain` sont `src1` et `gain1`.
 - `harm` prend de 1 à 16 poids (les nombres jusqu'au mot suivant) ; les poids non donnés valent 0.

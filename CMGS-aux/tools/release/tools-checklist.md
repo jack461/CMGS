@@ -19,6 +19,7 @@ Le démarrage
 Le menu Action
 - [ ] Save, Load, Reload ; un préset chargé pendant le jeu ; l'étoile
 - [ ] Random à 5 % et à 95 %, plusieurs fois
+- [ ] Reset defaults : tous les réglages reviennent, on l'entend, le son est gardé ; les pads qui sont des réglages ont un `default`
 - [ ] Memory use à 2 % et à 50 %, puis Default
 - [ ] Help : tout ce qu'il dit est vrai
 

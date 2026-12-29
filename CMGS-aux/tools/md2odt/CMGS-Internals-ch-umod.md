@@ -849,6 +849,7 @@ blocs d'Interstys (`Algorithm`, `Instance`...) peuvent être dans les mêmes set
 | `Line id file ""` | settings d'Interstys | le fichier retiré : une ligne neuve et muette (1 s par défaut), la mémoire rendue |
 | `Line id file "…" maxlen s maxmem p` | settings d'Interstys | le début seulement d'un fichier trop long : *s* secondes au plus, ou ce que *p* % de la mémoire des lignes peut contenir |
 | `` call(`chan, instance, ligne) `` | Interstys | le nombre de canaux d'une ligne (ceux de son fichier : 1 pour un son mono) |
+| `` call(`freq, instance, effet, canal) `` | Interstys | la fréquence (Hz) mesurée par un fréquencemètre ; canal 1 : le premier ; 0 : pas de hauteur nette |
 | `` call(`maxlen, instance, ligne) `` | Interstys | les secondes lues d'un fichier trop long ; 0 s'il est lu en entier |
 | `` call(`status, instance, lecteur) `` | Interstys | l'état d'un lecteur : 1 s'il joue, + 2 s'il est Mute, + 4 s'il est Solo |
 | `pad … beside` | description, dans toute application | le pad est sur la même ligne que le pad qui le précède ; la largeur est partagée selon le nombre de cases |
@@ -930,6 +931,7 @@ projecteurs, demandés en même temps, se remplaceraient ; et une diffusion qui 
 | `` umod(`action, M, "A|B", f) `` | des entrées du script en tête du menu Action ; `` ev[`val] `` : 1, 2… |
 | `` umod(`onRandom, M, function (x) (…)) `` | menu Action, Random, 5 à 95 % : des variations au hasard des réglages, faibles si `x` est petit ; sans cette fonction, l'entrée est inactive ; l'étoile est mise |
 | `` umod(`random, M, x) `` | la même chose depuis un script (`x` de 0 à 100) ; rend 1, ou 0 sans fonction |
+| `` umod(`reset, M) `` | menu Action, Reset defaults (29 décembre 2026) : les curseurs, les potentiomètres et les pads nommés reprennent leur `default` ; rend 1, ou 0 si un préset est en cours |
 | `` umod(`onMemory, M, function (x, total, dyn, libre) (…)) `` | menu Action, Memory use (voir plus bas) ; sans cette fonction, l'entrée est inactive |
 | `` umod(`memory, M) `` | `array(x, total, dyn, libre)`, maintenant |
 | `` umod(`memory, M, x) `` | le choix `x` (0 à 100), comme dans le menu ; rend 1, ou 0 sans fonction |
@@ -977,6 +979,10 @@ propriétaire, son bus de rang `k` (1, 2… ; 1 par défaut) : un bus dont rien 
 
 Les réservations sont enregistrées avec le projet (bloc `rsv1` : le type, le numéro, le rang, le propriétaire ; un type inconnu est ignoré). Erreur 0915.
 Exemples : Averse, Galets et Ressac. Test Ex-1075.
+
+Reset defaults (29 décembre 2026) suit le chemin d'un préset : les valeurs sont données, les fonctions des éléments appelées, puis `onLoad`, avec
+`$undef`. Un pad ne bouge que s'il a un `default` (la case, à partir de 0 ; sans `bind`). Ne changent pas : les sons, les diffusions, la part de
+mémoire, le numéro du préset ; l'étoile est mise, et Reload redonne le préset. Un outil n'a rien à écrire, si ses fonctions suffisent à un Load.
 
 La mémoire (`onMemory`, 28 décembre 2026) : menu Action, Memory use : Default, 2, 3, 5, 10, 15, 20, 30, 50 % ; le choix en cours est coché, la dernière
 ligne dit ce qui est libre. Le plugin ne limite rien lui-même : il garde le choix et appelle la fonction, à qui il revient de relire ses sons, plus courts
@@ -1049,7 +1055,7 @@ noms donnés aux cases par le script, n'y sont pas : le script les redonne.
 
 À l'ouverture, `umd_ValApply` rend ces valeurs aux modules avant que leurs scripts soient lancés. Le script définit alors son module de nouveau :
 `umd_ValKeep` garde les valeurs, par le nom et le genre de l'élément, ramenées dans la nouvelle plage. C'est vrai aussi quand le fichier est déposé
-de nouveau. Une exception : un élément dont le script a changé le `default` prend ce nouveau défaut. Pour tout remettre aux défauts : retirer le
-module, puis le déposer.
+de nouveau. Une exception : un élément dont le script a changé le `default` prend ce nouveau défaut. Pour tout remettre aux défauts : menu
+Action, Reset defaults.
 
 Un script lit donc l'état où il en était par `` umod(`get, ...) `` ; ce qu'il écrit au démarrage par `` umod(`set, ...) `` l'emporte.

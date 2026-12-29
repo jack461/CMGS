@@ -343,7 +343,7 @@ Elements, top to bottom, each `kind [name] ["text"] keys`; **names: 8 characters
 | Element | Keys |
 |---|---|
 | `text name "text"` | a line of text |
-| `pad name` | `cells "A|B|C"` (64 at most), `roles "..."`, `lines n` |
+| `pad name` | `cells "A|B|C"` (64 at most), `roles "..."`, `lines n`, `default n` (without `bind`: the cell lit at the start, from 0) |
 | `slider name`, `dial name` | `label "..."`, `fmt "..."`, `min`, `max`, `default` |
 | `value name "label"` | a value shown; `label`, `fmt`, `min`, `max`, `default` |
 | `separator` | a line |

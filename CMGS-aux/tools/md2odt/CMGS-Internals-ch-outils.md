@@ -450,6 +450,11 @@ Et noter la réponse ici, même en une ligne :
 | 2026-12-29 | l'auteur, -54 dB sur le canal 1, Averse et Galets sur Off (une valeur figée dans le câble d'un lecteur arrêté : corrigé dans Interstys) | l'essai de silence, dans la liste d'essais ; à rendre automatique | faite (à la main) ; proposé |
 | 2026-12-29 | l'auteur, Delete et Remove | la propriété d'un graphe ; une seule commande pour retirer ; les orphelins | faite |
 | 2026-12-29 | Airain | la source d'une case, écrite une première fois à la main (fichier ou entrée de la piste) ; un fichier mono étendu à tous les canaux (Math, `bchan One`) | à abstraire dans `sound` |
+| 2026-12-29 | l'auteur, sur Airain | Reset defaults dans le menu Action de tous les modules à présets, sans rien écrire dans l'outil ; `default` pour un pad | faite |
+| 2026-12-29 | l'auteur, sur Airain | un clic sur la case Son : du fichier à l'entrée de la piste, et retour ; règle commune aux cases de son qui ont une source (dans les Grains, le clic reste Off, Play, Solo, Mute) | faite dans Airain ; à reprendre dans `sound` |
+| 2026-12-29 | l'auteur, le corps Random d'Airain | un tirage gardé dans l'instance et les présets : un choix au hasard que l'on peut retrouver | à la main dans Airain |
+| 2026-12-29 | l'auteur, un enregistrement d'Airain décalé de zéro | l'essai de la composante continue et des moins de 20 Hz, à côté de l'essai de silence, pour tout outil qui réinjecte | proposé |
+| 2026-12-29 | l'auteur, un fréquencemètre | la hauteur d'un son (`mSL_FreqMeter`, partagé entre applications) : l'effet, et ``call(`freq …)`` | étape 1 faite ; étape 2, une sortie de commande (un outil qui s'accorde sur ce qu'il reçoit) ; étape 3, les partiels d'un accord |
 | 2026-12-29 | les GRM Tools | glisser entre présets, agitation, surface `xy` | proposé |
 
 ## Le lien avec les méta-algorithmes
@@ -467,10 +472,15 @@ Construire deux ou trois outils avant d'écrire ces couches dira lesquelles sont
    avec elles, et mesurer ce que leur texte a perdu.
 3. **L'élément `sound` et le cycle de vie** : le fichier d'abord, puis l'entrée de la piste, puis la sortie d'un autre outil.
 4. **Un outil nouveau : les résonateurs accordés**, faits des recettes Matrix, en suivant la méthode : c'est elle que l'on essaie, autant que l'outil.
-   Airain 1.0 est écrit (29 décembre 2026), à écouter. Quatre effets Matrix à retards égaux, un par note de l'accord. Ce que les mesures ont appris :
+   Airain est écrit (29 décembre 2026 ; 1.1 : les corps Dim, Aug et Random ; 1.2 : le filtre des très basses fréquences ; 1.3 : le corps 6/7/9), à écouter. Quatre effets Matrix à retards égaux, un par note de l'accord. Ce que les mesures ont appris :
     - la matrice Householder ou Hadamard des recettes ne convient pas à un peigne accordé : elle éteint, ou décale d'une octave, ce que les canaux ont en
       commun (un son mono) ; la matrice Ring garde l'énergie, et dédouble la note ;
     - un passe-haut à 20 Hz dans la boucle divise par deux la durée de résonance à 200 Hz : au minimum, il est coupé ;
+    - un peigne sonne aussi à 0 Hz, aussi fort qu'à sa note : 54 dB pour les quatre, à 4 s de résonance. L'auteur l'a vu (signal décalé, puis emballement
+      dans l'extrême grave en réinjectant des grains de la sortie, au-dessus de -45 dB : 0 Hz est la seule fréquence que la transposition des grains ne
+      déplace pas). Le remède (1.2) : un passe-haut à 20 Hz **avant** les résonateurs ; il n'écourte pas la résonance. Mesuré dans Interstys, un son décalé
+      de 0.01, puis des grains réinjectés à -35 dB : le très grave passe de -26 à -88 dB ;
+    - un algorithme a 32 déclarations au plus, et Airain en a 31 : le tirage de Random tient en un seul paramètre, une graine ;
     - les réglages de l'écran sont gardés dans l'instance, en paramètres sans effet : l'écran retiré puis remis les retrouve.
 5. **Glisser entre présets**, écrit pour plusieurs présets pondérés ; puis la surface de présets, l'agitation et la surface `xy`.
 6. **Un outil par application**, puis un chapitre « CMGS Tools » dans le manuel général.

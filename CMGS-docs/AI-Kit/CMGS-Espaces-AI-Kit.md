@@ -636,7 +636,7 @@ Elements, top to bottom, each `kind [name] ["text"] keys`; **names: 8 characters
 | Element | Keys |
 |---|---|
 | `text name "text"` | a line of text |
-| `pad name` | `cells "A|B|C"` (64 at most), `roles "..."`, `lines n` |
+| `pad name` | `cells "A|B|C"` (64 at most), `roles "..."`, `lines n`, `default n` (without `bind`: the cell lit at the start, from 0) |
 | `slider name`, `dial name` | `label "..."`, `fmt "..."`, `min`, `max`, `default` |
 | `value name "label"` | a value shown; `label`, `fmt`, `min`, `max`, `default` |
 | `separator` | a line |
@@ -1017,7 +1017,7 @@ settings blocks (hppos, Edit, MetaSurface, Sound Brush, Space, Listener ...).
 - **0873** (Espaces) Module utilisateur, Save as new configuration... : un numéro de 1 à 4094 non défini est attendu (Replace configuration remplace une configuration existante), ou un nom qui n'est pas celui d'une autre configuration.
 - **0874** (Espaces) Module utilisateur, menu Configurations : aucun numéro de configuration libre, ou pas de mémoire.
 - **0882** (Game Master, Espaces, Interstys, ScriptMaster) `settings(data( UserModule ... ))` : un nom est attendu après UserModule ("nom", non vide).
-- **0883** (Game Master, Espaces, Interstys, ScriptMaster) `settings(data( UserModule ... ))` : une valeur hors de sa plage (columns 1 à 16, lines 1 à 16, groups 1 à 16, bind : le numéro de l’objet, conf 1 à 4095 ; scale log : 0 < min < max, sans bind), une clé qui ne s’applique pas à l’élément (cells, roles, lines : pad ; groups : dial ; label, fmt, min, max, default : slider, dial, value ; conf, init : diffusion), une clé avant tout élément, ou un élément lié deux fois.
+- **0883** (Game Master, Espaces, Interstys, ScriptMaster) `settings(data( UserModule ... ))` : une valeur hors de sa plage (columns 1 à 16, lines 1 à 16, groups 1 à 16, bind : le numéro de l’objet, conf 1 à 4095 ; scale log : 0 < min < max, sans bind), une clé qui ne s’applique pas à l’élément (cells, roles, lines : pad ; groups : dial ; label, fmt, min, max : slider, dial, value ; default : de même, et un pad sans bind, l’une de ses cases, à partir de 0 ; conf, init : diffusion), une clé avant tout élément, ou un élément lié deux fois.
 - **0884** (Game Master, Espaces, Interstys, ScriptMaster) `settings(data( UserModule ... ))` : un "texte" est attendu après la clé (un mot de plus de 8 caractères s’écrit entre guillemets).
 - **0885** (Game Master, Espaces, Interstys, ScriptMaster) `settings(data( UserModule ... ))` : bind : un objet de l’application est attendu (Espaces : Projector n), puis un de ses réglages permis pour cet élément (status, mode : pad, value ; volume, morph, blur, delay : slider, dial, value ; config : value, diffusion ; une diffusion peut n’en nommer aucun).
 - **0886** (Game Master, Espaces, Interstys, ScriptMaster) `settings(data( UserModule ... ))` : un module trop grand (64 éléments, 4096 caractères au plus), ou trop de modules dans les mêmes settings.
@@ -1025,7 +1025,7 @@ settings blocks (hppos, Edit, MetaSurface, Sound Brush, Space, Listener ...).
 - **0888** (Game Master, Espaces, Interstys, ScriptMaster) Module utilisateur : pas de mémoire pour lui, ou 255 modules utilisateurs déjà définis.
 - **0889** (Game Master, Espaces, Interstys, ScriptMaster) `settings(data( UserModule ... ))` : le nom d’un élément a 8 caractères au plus, et n’est pas celui d’un autre élément du module.
 - **0890** (Game Master, Espaces, Interstys, ScriptMaster) `settings(data( UserModule ... ))` : le texte d’une diffusion (`init`, ou la matrice identité) n’est pas une diffusion des entrées sur les sorties de la piste (« 1 > 1 ; 2 > 2, 3 0.5 »), ou aucun numéro de configuration n’est libre.
-- **0891** (Game Master, Espaces, Interstys, ScriptMaster) `umod(...)` : une commande est attendue en premier argument (`set, `get, `apply, `on, `handler, `run, `power, `show, `menu, `size, `bind, `preset, `onMemory, `memory ... : le message donne la liste).
+- **0891** (Game Master, Espaces, Interstys, ScriptMaster) `umod(...)` : une commande est attendue en premier argument (`set, `get, `apply, `on, `handler, `run, `power, `show, `menu, `size, `bind, `preset, `onMemory, `memory, `reset ... : le message donne la liste).
 - **0892** (Game Master, Espaces, Interstys, ScriptMaster) `umod(..., module ...)` : aucun module utilisateur de ce nom ("nom"), de cet identifiant (1 à 255) ou de ce numéro (257 à 511).
 - **0893** (Game Master, Espaces, Interstys, ScriptMaster) `umod(`on ...)`, `umod(`handler ...)`, `umod(`onSave|`onLoad|`onRandom|`onHelp|`onKey|`onMemory ...)` : une fonction (ou 0 pour la retirer) est attendue en dernier argument ; un geste s’écrit `left, `right, `Alt_left, `Shift_left, `Cmd_left, `Cmd_Shift_Alt_right ... ou `key (une ligne tapée).
 - **0894** (Game Master, Espaces, Interstys, ScriptMaster) `umod(...)` : pas de mémoire pour les valeurs et les fonctions du module, ou plus de 32 fonctions `on dans un module.
@@ -1043,7 +1043,7 @@ settings blocks (hppos, Edit, MetaSurface, Sound Brush, Space, Listener ...).
 - **0906** (Game Master, Espaces, Interstys, ScriptMaster) `umod(`dots, module, pad, cell, c1 [, c2 [, c3]])` : l’élément n’est pas un pad sans `bind`, la case n’est pas un nombre de 0 à 63, ou une couleur n’est ni un nombre de 0 à 0xFFFFFF, ni `mute, ni `solo, ni -1 (aucune).
 - **0907** (Game Master, Espaces, Interstys, ScriptMaster) Préset d’un module utilisateur (`UserModule "nom" preset n "ident" … End`) : un nom d’élément suivi de sa valeur (nombre ou chaîne) est attendu ; après `onLoad`, des nombres, des chaînes ou des symboles ; puis `End`.
 - **0908** (Game Master, Espaces, Interstys, ScriptMaster) Préset d’un module utilisateur : le module n’existe pas, ou aucun de ses pads n’a la clé `presets`.
-- **0909** (Game Master, Espaces, Interstys, ScriptMaster) `umod(`preset, module, `save|`load [, n])` : n n’est pas un nombre de 1 à 32 ; ou un préset est déjà en cours de lecture ou d’écriture. `umod(`random, module, x)`, `umod(`memory, module, x)` : x n’est pas un nombre de 0 à 100.
+- **0909** (Game Master, Espaces, Interstys, ScriptMaster) `umod(`preset, module, `save|`load [, n])` : n n’est pas un nombre de 1 à 32 ; ou un préset est déjà en cours de lecture ou d’écriture. `umod(`reset, module)` : de même. `umod(`random, module, x)`, `umod(`memory, module, x)` : x n’est pas un nombre de 0 à 100.
 - **0910** (Game Master, Espaces, Interstys, ScriptMaster) Préset d’un module utilisateur : le fichier n’existe pas (dossier Data du projet, puis REAPER/Data/CMGS-data/Presets), ou n’a pas pu être lu.
 - **0911** (Game Master, Espaces, Interstys, ScriptMaster) Préset d’un module utilisateur : le fichier n’a pas pu être écrit (CMGS-auxiliary.eel arrêté, trop ancien ou occupé ; texte trop long).
 - **0912** (Game Master, Espaces, Interstys, ScriptMaster) Préset d’un module utilisateur : la fonction `onSave` a échoué, dure plus de 10 s, ou n’a pas rendu un `array(...)` de nombres, de chaînes et de symboles. Rien n’est écrit.

@@ -58,6 +58,10 @@
                                             is kept with the project, not in the presets
         umod(`memory, module, x)            the same as the menu from a script (x : 0 to 100) ; 1, 0 : no function
         umod(`memory, module)               array(x, total, dyn, free), now
+        umod(`reset, module)                (2026-12-29, the user) the menu Action, Reset defaults : the named sliders, dials (their
+                                            default), pads (key default ; without it : unchanged) set, their functions called, then
+                                            onLoad with $undef, as by a preset without words ; the sounds, the diffusions, the memory,
+                                            the number of the preset : unchanged, the * put ; 1 : begun, 0 : busy
         umod(`preset, module)               the number of its preset (0 : none)
         umod(`preset, module, `save, n)     saved (a file that exists is replaced), umod(`preset, module, `load, n) loaded : both go on
                                             after the call ; umod(`preset, module, `busy) 1 until then ; n : its own number by
@@ -81,6 +85,7 @@ umd_pvTE = make_array(UMD_PRT); umd_pvTP = make_array(UMD_PRT);  // the threads 
 // the elements bound, their values ; their count, the next one, the pass (0 the diffusions, 1 the others) ; the one awaited, its value
 umd_pvB = make_array(UMD_EMX); umd_pvBv = make_array(UMD_EMX);
 umd_pvBn = 0; umd_pvBi = 0; umd_pvBp = 0; umd_pvBw = 0; umd_pvBx = 0;
+umd_pvR = 0;                        // 1 : not a preset, the defaults (umd_PrReset)
 umd_pvD = 0; umd_pvBad = 0;         // 1 : the words of onLoad, of onSave are in umd_list[0][0] ; an error of onSave
 umd_pvW = 0; umd_pvWk = 0; umd_pvWn = 0;        // a file launched : the time (0 : none), its module, its number
 umd_pvAsk = 0;                      // the prompt of the identification, open for this module
@@ -201,7 +206,7 @@ function umd_PrBound(b, t) local(e, p, w)
 );
 function umd_PrEnd() local(l)
 (
-    umd_PrState(0); umd_pvD = 0; memset(umd_pvTE, 0, UMD_PRT); l = umd_RtList(0); (l > 0) ? (l[0] = 0);
+    umd_PrState(0); umd_pvD = umd_pvR = 0; memset(umd_pvTE, 0, UMD_PRT); l = umd_RtList(0); (l > 0) ? (l[0] = 0);
     ui_GFXdoNow |= 4;
 );
 
@@ -376,11 +381,39 @@ function umd_PrDone(b, msg) local(p)
 (
     p = umd_PrPad(b);
     (p > 0) ? (
-        p[9] = umd_pvN; p[10] = 0;
-        sprintf(#umd_pvL, "User module \"%s\" : preset %d \"%s\" %s", umd_Name(b, #umd_dn), umd_pvN, umd_PrIdent(b, p, #umd_pvI), msg);
+        umd_pvR ? (
+            p[10] = 1;
+            sprintf(#umd_pvL, "User module \"%s\" : its defaults", umd_Name(b, #umd_dn));
+        ) : (
+            p[9] = umd_pvN; p[10] = 0;
+            sprintf(#umd_pvL, "User module \"%s\" : preset %d \"%s\" %s", umd_Name(b, #umd_dn), umd_pvN, umd_PrIdent(b, p, #umd_pvI), msg);
+        );
         mSL_log(SysLogBox, #umd_pvL);
     );
     umd_PrEnd();
+);
+// (2026-12-29, the user) Reset defaults : the defaults of the elements given to the module b, as a preset is (umd_PrTake) ; 1 : begun
+function umd_PrReset(b) local(e, p, w, v, ok)
+(
+    umd_PrBusy() ? umd_PrErr(b, 909, "a preset is being loaded or saved") : (
+        umd_pvK = b[1]; umd_pvN = 0; umd_pvEn = umd_pvEi = 0; umd_pvBn = umd_pvBi = umd_pvBp = umd_pvBw = 0; umd_pvD = 0; memset(umd_pvTE, 0, UMD_PRT);
+        umd_pvR = 1; e = 0;
+        loop(b[3],
+            p = b + UMD_HS + e * UMD_ES; w = p[1];
+            ok = umd_PrSaved(p) && (p[0] !== UMD_TY_DIFF);
+            ok ? (
+                (p[0] === UMD_TY_PAD) ? ( ok = (p[6] <= 0) && ((p[15] & 4) !== 0); v = p[11]; ) : ( ok = umd_CtlRange(p); v = umd_def; );
+            );
+            ok ? (
+                (p[6] <= 0) ? umd_ESetV(b, e, v) :
+                (umd_pvBn < UMD_EMX) ? ( umd_pvB[umd_pvBn] = w; umd_pvBv[umd_pvBn] = v; umd_pvBn += 1; );
+                umd_pvE[umd_pvEn] = w; umd_pvEn = min(UMD_EMX - 1, umd_pvEn + 1);
+            );
+            e += 1;
+        );
+        umd_PrState(6); ui_GFXdoNow |= 4;
+        1;
+    );
 );
 
 // ---- the menu Action
@@ -807,6 +840,7 @@ function umd_PrMenu(b) local(p, rt, i, n, u, c, m, a, w)
         strcat(#umd_pvU, (c > 0) ? "|<#(in the project, or CMGS)" : "<#(none)");
         a = ((rt > 0) && umd_IsFn(rt[5])) ? 7 : 1; // (its items)
         strcat(#umd_pvU, (a === 7) ? "||>Random|5%|10%|20%|50%|80%|90%|<95%" : "||#Random");
+        strcat(#umd_pvU, umd_PrBusy() ? "|#Reset defaults" : "|Reset defaults"); // (2026-12-29, the user)
         // (2026-12-28, the user) the memory : the default of the script, 8 parts, a note (what is free)
         w = ((rt > 0) && umd_IsFn(rt[8])) ? 10 : 1;
         (w === 10) ? (
@@ -821,7 +855,7 @@ function umd_PrMenu(b) local(p, rt, i, n, u, c, m, a, w)
         strcat(#umd_pvU, sprintf(#umd_pvG, "||Set identification... (%s)", umd_PrIdent(b, p, #umd_pvI)));
         strcat(#umd_pvU, umd_IdReady() ? "|Identification ?" : "|#Identification ?"); strcat(#umd_pvU, "||Remove...");
         m = umd_PrShowMenu() - 2 - u; // (the title, Help, the items of the script)
-        // 1 Save ; 2 ... 33 Save N° ; 34 its note ; 35 Reload ; 36 ... 35 + c Load N° ; 36 + c its note ; 37 + c ... Random (a items), Memory use (w items) ; then Set identification, Identification ?, Remove...
+        // 1 Save ; 2 ... 33 Save N° ; 34 its note ; 35 Reload ; 36 ... 35 + c Load N° ; 36 + c its note ; 37 + c ... Random (a items), Reset defaults, Memory use (w items) ; then Set identification, Identification ?, Remove...
         (m === -u) ? umd_PrHelp(b) :
         ((m <= 0) && (m > -u)) ? umd_Call(rt[4], b[1], umd_kAction, -1, umd_Gest(0), m + u, 0) :
         (m === 1) ? (
@@ -837,10 +871,11 @@ function umd_PrMenu(b) local(p, rt, i, n, u, c, m, a, w)
             i = m - UMD_PRN - 5 - c;
             umd_PrRandom(b, (i === 0) ? 5 : (i === 1) ? 10 : (i === 2) ? 20 : (i === 3) ? 50 : (i === 4) ? 80 : (i === 5) ? 90 : 95);
         ) :
-        ((w === 10) && (m >= UMD_PRN + 5 + c + a) && (m <= UMD_PRN + 13 + c + a)) ? umd_PrMemory(b, umd_PrMemPc(m - UMD_PRN - 5 - c - a)) :
-        (m === UMD_PRN + 5 + c + a + w) ? umd_PrSay(b) :
-        (m === UMD_PRN + 6 + c + a + w) ? umd_IdAsk(b) :
-        (m === UMD_PRN + 7 + c + a + w) ? ( umd_Name(b, #umt_n); umt_Remove(b[1]); ); // (2026-12-29)
+        (m === UMD_PRN + 5 + c + a) ? umd_PrReset(b) :
+        ((w === 10) && (m >= UMD_PRN + 6 + c + a) && (m <= UMD_PRN + 14 + c + a)) ? umd_PrMemory(b, umd_PrMemPc(m - UMD_PRN - 6 - c - a)) :
+        (m === UMD_PRN + 6 + c + a + w) ? umd_PrSay(b) :
+        (m === UMD_PRN + 7 + c + a + w) ? umd_IdAsk(b) :
+        (m === UMD_PRN + 8 + c + a + w) ? ( umd_Name(b, #umt_n); umt_Remove(b[1]); ); // (2026-12-29)
         ui_GFXdoNow |= 4;
     );
 );
@@ -938,6 +973,10 @@ function umd_PrOp(cmd, k, b, argc, argv) local(r, f, rt, p)
     (cmd === umd_kRandom) ? (
         ((argc !== 3) || mSL_isString(f) || (f < 0) || (f > 100)) ? umd_OpErr(0909, "umod(`random, module, x) : a number from 0 to 100 is expected") :
             (r = umd_PrRandom(b, f));
+    ) :
+    (cmd === umd_kReset) ? (
+        (argc !== 2) ? umd_OpErr(0909, "umod(`reset, module) : two arguments") :
+        (umd_PrPad(b) === 0) ? umd_OpErr(0908, "umod(`reset, module) : the module has no presets (key presets of a pad)") : (r = umd_PrReset(b));
     ) :
     // (2026-12-28, the user) `memory : asked, or chosen as by the menu
     (cmd === umd_kMemory) ? (
