@@ -132,6 +132,8 @@ viennent pas de CMGS). Du plus important au moins important ; les parties sont i
 - [ ] L'aide par « ? » (2026-12-29 ; Interstys, étape 1) : ? sur Line, Reader, Writer, Effect (Filter, Frequency meter, Scramble) : le texte lisible, en thème
       clair et sombre, avec un zoom de 150 % ; les réglages du module pendant que l'aide est ouverte ; la molette, le bord tiré, le double clic, la croix ;
       un panneau étroit, un panneau plein ; ? dans la Console en tapant : pas d'aide ; un .md corrigé, l'aide rouverte : le nouveau texte.
+- [ ] La page d'accueil (2026-12-29 ; Interstys) : un Interstys neuf : elle s'affiche ; le clic droit dessus ouvre le menu ; un autre onglet : elle suit ; un module
+      affiché : elle disparaît ; sa croix ; ? sur un panneau vide : elle revient ; un projet qui a des modules : elle n'apparaît pas, même un instant.
 - [ ] « Remove… » unique (2026-12-29 ; déposer de nouveau Averse et Galets) : menu Studio, Action, « Remove a user module… », et le menu Action du module :
       1. Averse joue, « The screen only » : le son continue ; Remove a user module… : Averse sous « Without a screen » ; Averse déposé de nouveau : son écran, sur On ;
       2. l'écran seul, le projet enregistré, rouvert : Averse est toujours sous « Without a screen » ; l'y choisir : le son se tait ;

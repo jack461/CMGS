@@ -19,10 +19,12 @@
     and sets #hlp_app (the folder). Its panes call, around each module m :
         hlp_Before(m)       after ui_stk_next(m) : the room of the help taken from the pane
         hlp_After(m)        after the module : the key '?', the help
+        hlp_Empty(pn)       after the modules of the pane pn : the page of welcome (Welcome.md), see below
     All in @gfx.
 */
 
-HLP_MN = 512;           // the module numbers
+HLP_MN = 513;           // the module numbers ; the last one, HLP_W : the page of welcome
+HLP_W = 512;
 HLP_C = 8;              // the texts kept
 HLP_BZ = 24000;         // the characters of a text
 HLP_FZ = 5; HLP_FN = 3000; // a fragment (x, y, style, place, length), their count
@@ -39,6 +41,7 @@ hlp_nam = make_array(HLP_C); // the second name (hlp_HostSub) of each text
 hlp_nam[0] = #hlp_nm0; hlp_nam[1] = #hlp_nm1; hlp_nam[2] = #hlp_nm2; hlp_nam[3] = #hlp_nm3;
 hlp_nam[4] = #hlp_nm4; hlp_nam[5] = #hlp_nm5; hlp_nam[6] = #hlp_nm6; hlp_nam[7] = #hlp_nm7;
 hlp_cw = make_array(HLP_TC); hlp_ca = make_array(HLP_TC); hlp_ce = make_array(HLP_TC);
+hlp_wP = -2; hlp_wT = 0;        // the page of welcome : its pane, -2 the start (see hlp_Empty), -1 closed ; the time of the start
 hlp_R = 0; hlp_T = 0;           // the room taken (hlp_Before), the top of the module
 hlp_dK = 0; hlp_dY = hlp_dH = 0; // the lower edge dragged : its module, the mouse and the height at the start
 hlp_lK = 0; hlp_lT = 0;         // the last clic on a lower edge
@@ -88,14 +91,14 @@ function hlp_Add(k, s) local(p, n, i)
 // the text of the module m (read if needed) : its place, -1 : none left in this frame
 function hlp_Text(m) local(k, i, r, sub)
 (
-    sub = hlp_HostSub(m, #hlp_sub); sub ? hlp_Clean(#hlp_s2, #hlp_sub) : strcpy(#hlp_s2, "");
+    sub = (m === HLP_W) ? 0 : hlp_HostSub(m, #hlp_sub); sub ? hlp_Clean(#hlp_s2, #hlp_sub) : strcpy(#hlp_s2, "");
     r = -1; i = 0; loop(HLP_C, ((hlp_sN[i] === m + 1) && (strcmp(hlp_nam[i], #hlp_s2) === 0)) ? (r = i); i += 1;);
     (r < 0) ? (
         // the oldest one, not used in this frame nor in the one before
         k = 0; i = 1; loop(HLP_C - 1, (hlp_sU[i] < hlp_sU[k]) ? (k = i); i += 1;);
         ((hlp_sN[k] === 0) || (hlp_sU[k] < gfx_executed - 1)) ? (
             r = k; hlp_sN[k] = m + 1; hlp_sL[k] = 0; hlp_sW[k] = 0; strcpy(hlp_nam[k], #hlp_s2);
-            hlp_Clean(#hlp_s1, hlp_HostName(m));
+            (m === HLP_W) ? strcpy(#hlp_s1, "Welcome") : hlp_Clean(#hlp_s1, hlp_HostName(m));
             i = sub ? hlp_Read(k, #hlp_s2) : 0;
             i += hlp_Read(k, #hlp_s1);
             (i === 0) ? (
@@ -289,7 +292,7 @@ function hlp_Before(m) local(av, k, w, want)
             hlp_fs = uix_default_fontsize; hlp_fk = uix_drawconfig_current[9];
             w = max(60, floor((max(ui_MinSize1Pane, min(ui_BestSize1Pane, ui_width())) - 34) * hlp_fk));
             ((hlp_sW[k] !== w) || (hlp_sZ[k] !== hlp_fs * hlp_fk * uix_fontk)) ? ( ui_push(); hlp_Layout(k, w); ui_pop(); );
-            want = min(hlp_sH[k] / hlp_fk + 14, (hlp_h[m] > 0) ? hlp_h[m] : hlp_IsLast(m) ? av : max(120, av * 0.45));
+            want = min(hlp_sH[k] / hlp_fk + 14, (hlp_h[m] > 0) ? hlp_h[m] : ((m === HLP_W) || hlp_IsLast(m)) ? av : max(120, av * 0.45));
             // (the module keeps the height it had without its help, a waveform ... ; but 200 for the help, or the height chosen)
             (hlp_h[m] <= 0) ? (want = min(want, max(200, av - hlp_un[m])));
             hlp_R = max(0, min(want, av - hlp_nd[m]));
@@ -362,5 +365,36 @@ function hlp_After(m) local(u, over)
         );
         // the key, not taken by the module
         (over && (GM_key_peek() === '?') && (hlp_HostName(m) > 0)) ? ( GM_key_take('?'); hlp_Open(m, !hlp_on[m]); );
+    );
+);
+
+// (2026-12-29, the user) The page of welcome : when the application starts and all its tabs are empty, in the first pane of the
+// tab shown, until a module is displayed or the page is closed ; later, the key '?' over an empty pane opens or closes it there.
+// pn : the pane (blockDesc : its modules), after its modules. (Half a second after the first frame : the project is loaded.)
+function hlp_AllEmpty() local(p, r)
+(
+    r = 1; p = 0; loop(dcbMCount, (dcbBlocksAll[p * dcbWSize] > 0) ? (r = 0); p += 1;);
+    p = 0; loop(dcbTabsCount, serialBlock[Pr7_StudLive + p] ? (r = 0); p += 1;); // (a "live" tab)
+    r;
+);
+function hlp_Empty(pn) local(e)
+(
+    (hlp_wT === 0) ? (hlp_wT = time_precise());
+    e = (blockDesc[0] <= 0);
+    (hlp_wP === -2) ? (
+        !hlp_AllEmpty() ? ( hlp_wP = -1; hlp_on[HLP_W] = 0; ) :
+        (time_precise() - hlp_wT < 0.5) ? (ui_GFXdoNow |= 4) :
+        !hlp_on[HLP_W] ? hlp_Open(HLP_W, 1);
+    ) :
+    ((hlp_wP === pn) && !e) ? ( hlp_wP = -1; hlp_on[HLP_W] = 0; );
+    (e && ui_hover() && (GM_key_peek() === '?')) ? (
+        GM_key_take('?');
+        hlp_on[HLP_W] ? ( hlp_wP = -1; hlp_Open(HLP_W, 0); ) : ( hlp_wP = pn; hlp_Open(HLP_W, 1); );
+    );
+    (hlp_on[HLP_W] && ((hlp_wP === pn) || ((hlp_wP === -2) && (pn % dcbPannelsMax === 0)))) ? (
+        hlp_Before(HLP_W);
+        uix_drawconfig_current[19] += hlp_R;
+        (hlp_R > 0) ? hlp_Draw(HLP_W);
+        !hlp_on[HLP_W] ? (hlp_wP = -1); // (its cross)
     );
 );

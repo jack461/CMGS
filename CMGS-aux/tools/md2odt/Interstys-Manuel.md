@@ -652,6 +652,9 @@ tire à la souris (double clic : la hauteur automatique). L'aide d'un module Eff
 Les textes sont des fichiers Markdown, dans `CMGS-data/Help/Interstys` : `Reader.md`, `Effect-Filter.md`... On peut les corriger ; ils sont relus à chaque
 ouverture de l'aide. En anglais (`? en` dans la Console) : `Reader-EN.md`, s'il existe.
 
+Quand Interstys s'ouvre et que tous ses onglets sont vides, une **page d'accueil** (`Welcome.md`) s'affiche d'elle-même. Elle disparaît dès qu'un module est
+affiché, ou par sa croix ; `?` sur un panneau vide la rouvre.
+
 ## Les touches
 
 Interstys suit le schéma de clavier commun à CMGS : une touche est d'abord proposée au module sous la

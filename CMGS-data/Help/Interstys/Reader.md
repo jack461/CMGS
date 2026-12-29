@@ -1,6 +1,6 @@
 # Reader
 
-Un **reader** lit une ligne et envoie le son vers une sortie. Déposer un fichier son sur le module suffit pour l'entendre : la ligne et le reader sont préparés.
+Un **reader** lit une ligne et envoie le son vers une sortie. Déposer un **fichier son** sur le module prépare la ligne et le reader ; pour l'entendre : cellule 10, clic droit, la sortie **Out**, puis cellule 1, clic gauche.
 
 ## Commencer
 
