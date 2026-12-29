@@ -12,6 +12,10 @@
     the first row in bold) ; **bold**, *italic*, `code`, ``code``, \ before a character taken as it is ; --- a line ; a line that
     starts with <!-- : ignored.
 
+    The user modules (numbers 257 ... 511 ; 2026-12-29, step 2) : no file, their script writes the help (umod(`onHelp, ...),
+    mSL_UserPresets) ; it is put here by hlp_PutNew, hlp_PutCh, hlp_PutEnd. A text that has lost its place is asked again
+    (hlp_uh[m] = 2, hlp_ask).
+
     One part, in @init, after mSL_Console (mcon_lang) and ui-lib-JJ-GUI, while make_array still gives static memory (before the
     dynamic one is set : else it returns 0). The host gives before it
         hlp_HostName(m)     the name of the module m (a string ; 0 : no help for it)
@@ -23,6 +27,7 @@
     All in @gfx.
 */
 
+<? hlp_in = 1; ?>
 HLP_MN = 513;           // the module numbers ; the last one, HLP_W : the page of welcome
 HLP_W = 512;
 HLP_C = 8;              // the texts kept
@@ -33,6 +38,8 @@ hlp_on = make_array(HLP_MN);    // 1 : the help of the module is open
 hlp_h = make_array(HLP_MN);     // its height chosen by the user (ui units ; 0 : automatic)
 hlp_sc = make_array(HLP_MN);    // its first pixel shown
 hlp_nd = make_array(HLP_MN);    // the height needed by the module (0 : not known yet)
+hlp_uh = make_array(HLP_MN);    // a user module : 1 it has a help, 2 its text is asked to its script
+hlp_ask = 0;                    // 1 : one of them is asked
 hlp_un = make_array(HLP_MN);    // its height without its help
 hlp_sN = make_array(HLP_C); hlp_sL = make_array(HLP_C); hlp_sW = make_array(HLP_C); hlp_sZ = make_array(HLP_C); // a text : its module + 1, its length, the width and the font of its layout
 hlp_sF = make_array(HLP_C); hlp_sH = make_array(HLP_C); hlp_sU = make_array(HLP_C); // its fragments, its height (pixels), its last frame
@@ -88,16 +95,24 @@ function hlp_Add(k, s) local(p, n, i)
     loop(min(strlen(s), HLP_BZ - 2 - n), p[n] = str_getchar(s, i, 'cu'); n += 1; i += 1;);
     p[n] = 10; hlp_sL[k] = n + 1;
 );
+// a user module (its help is written by its script)
+function hlp_IsUsr(m) ( (m > 256) && (m < HLP_W); );
+// the oldest place, not used in this frame nor in the one before, given to the module m ; -1 : none
+function hlp_Take(m) local(k, i)
+(
+    k = 0; i = 1; loop(HLP_C - 1, (hlp_sU[i] < hlp_sU[k]) ? (k = i); i += 1;);
+    ((hlp_sN[k] === 0) || (hlp_sU[k] < gfx_executed - 1)) ? ( hlp_sN[k] = m + 1; hlp_sL[k] = 0; hlp_sW[k] = 0; strcpy(hlp_nam[k], ""); k; ) : -1;
+);
 // the text of the module m (read if needed) : its place, -1 : none left in this frame
 function hlp_Text(m) local(k, i, r, sub)
 (
-    sub = (m === HLP_W) ? 0 : hlp_HostSub(m, #hlp_sub); sub ? hlp_Clean(#hlp_s2, #hlp_sub) : strcpy(#hlp_s2, "");
+    sub = ((m === HLP_W) || hlp_IsUsr(m)) ? 0 : hlp_HostSub(m, #hlp_sub); sub ? hlp_Clean(#hlp_s2, #hlp_sub) : strcpy(#hlp_s2, "");
     r = -1; i = 0; loop(HLP_C, ((hlp_sN[i] === m + 1) && (strcmp(hlp_nam[i], #hlp_s2) === 0)) ? (r = i); i += 1;);
     (r < 0) ? (
-        // the oldest one, not used in this frame nor in the one before
-        k = 0; i = 1; loop(HLP_C - 1, (hlp_sU[i] < hlp_sU[k]) ? (k = i); i += 1;);
-        ((hlp_sN[k] === 0) || (hlp_sU[k] < gfx_executed - 1)) ? (
-            r = k; hlp_sN[k] = m + 1; hlp_sL[k] = 0; hlp_sW[k] = 0; strcpy(hlp_nam[k], #hlp_s2);
+        r = k = hlp_Take(m);
+        (k < 0) ? 0 :
+        hlp_IsUsr(m) ? ( hlp_Add(k, "..."); hlp_uh[m] = 2; hlp_ask = 1; ) : (
+            strcpy(hlp_nam[k], #hlp_s2);
             (m === HLP_W) ? strcpy(#hlp_s1, "Welcome") : hlp_Clean(#hlp_s1, hlp_HostName(m));
             i = sub ? hlp_Read(k, #hlp_s2) : 0;
             i += hlp_Read(k, #hlp_s1);
@@ -112,6 +127,22 @@ function hlp_Text(m) local(k, i, r, sub)
 );
 // the texts of the module m read again when it opens (its file may have been edited)
 function hlp_Forget(m) local(i) ( i = 0; loop(HLP_C, (hlp_sN[i] === m + 1) ? ( hlp_sN[i] = 0; hlp_sU[i] = 0; ); i += 1;); );
+
+// the help of a user module, written by its script : a new text (its place, -1 : none), its characters, shown
+function hlp_PutNew(m) local(i, k)
+(
+    k = -1; i = 0; loop(HLP_C, (hlp_sN[i] === m + 1) ? (k = i); i += 1;);
+    (k < 0) ? (k = hlp_Take(m));
+    (k >= 0) ? ( hlp_sL[k] = 0; hlp_sW[k] = 0; );
+    k;
+);
+function hlp_PutCh(k, c) ( (hlp_sL[k] < HLP_BZ - 2) ? ( (hlp_sB + k * HLP_BZ)[hlp_sL[k]] = c; hlp_sL[k] += 1; ); );
+function hlp_PutEnd(m, k)
+(
+    hlp_PutCh(k, 10); hlp_sU[k] = gfx_executed; hlp_uh[m] = 1;
+    !hlp_on[m] ? ( hlp_on[m] = 1; hlp_sc[m] = 0; hlp_nd[m] = 0; );
+    ui_GFXdoNow |= 4;
+);
 
 // ---- the layout (pixels)
 // the font of a style : 0 text, 1 bold, 2 code, 3, 5 titles, 4 italic
@@ -364,7 +395,7 @@ function hlp_After(m) local(u, over)
             );
         );
         // the key, not taken by the module
-        (over && (GM_key_peek() === '?') && (hlp_HostName(m) > 0)) ? ( GM_key_take('?'); hlp_Open(m, !hlp_on[m]); );
+        (over && (GM_key_peek() === '?') && (hlp_IsUsr(m) ? (hlp_uh[m] > 0) : (hlp_HostName(m) > 0))) ? ( GM_key_take('?'); hlp_Open(m, !hlp_on[m]); );
     );
 );
 

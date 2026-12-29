@@ -68,7 +68,9 @@ vide la rappelle.
 ## Les étapes
 
 1. **Interstys** : le moteur, sept textes, la page d'accueil. Fait.
-2. **Les modules utilisateurs et les outils** : l'aide écrite par `onHelp` dans le même panneau, sous le module, au lieu de le recouvrir. Un
+2. **Les modules utilisateurs et les outils** : écrite dans Interstys (29 décembre 2026). L'aide de `onHelp` s'affiche dans le même panneau, sous
+   le module, au lieu de le recouvrir ; ``umod(`help, M)`` l'ouvre, et la ferme si elle est ouverte. Aucun outil n'est à changer. Les couleurs
+   données par le script n'y servent pas. Dans les autres applications, elle recouvre encore le module, jusqu'à l'étape 3. Test Ex-1080. Un
    outil pourrait aussi donner un fichier `.md` à côté de son script.
 3. **Espaces, ScriptMaster, FilePlayer, le Game Master**, chacun avec sa page d'accueil. Dans Espaces, « ? » montre déjà les touches des modules Space, Edit, MetaSurface et Sound Brush :
    cette aide deviendrait la première partie de la nouvelle.
