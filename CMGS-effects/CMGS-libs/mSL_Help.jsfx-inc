@@ -1,0 +1,366 @@
+/*
+    mSL_Help.jsfx-inc  (2026-12-29, the user : the help of a module, the key '?')
+    The key '?' over a module opens its help just under it, in its pane ('?' again, over the module or its help, or a clic
+    on its cross, closes it) : the next modules go down, the module can still be used. A file read when the help opens :
+    REAPER/Data/CMGS-data/Help/<application>/<module>.md
+
+    The name of the file : the one of the module, without the letter or the number of a view, "-" for the spaces ("Reader A" :
+    Reader.md, "Main Infos" : Main-Infos.md) ; hlp_HostSub(m, s) of the host may give a second name, read first (Interstys :
+    the type of the effect, "Effect-Filter"). In English (mcon_lang, "? en" in the Console) : <name>-EN.md, if it exists.
+
+    The text, a part of Markdown : # ## ### titles ; paragraphs (their lines joined) ; - lists ; | tables | (the line |---| skipped,
+    the first row in bold) ; **bold**, *italic*, `code`, ``code``, \ before a character taken as it is ; --- a line ; a line that
+    starts with <!-- : ignored.
+
+    One part, in @init, after mSL_Console (mcon_lang) and ui-lib-JJ-GUI, while make_array still gives static memory (before the
+    dynamic one is set : else it returns 0). The host gives before it
+        hlp_HostName(m)     the name of the module m (a string ; 0 : no help for it)
+        hlp_HostSub(m, s)   1 : a name copied in s (its help comes before the one of the module), 0 : none
+    and sets #hlp_app (the folder). Its panes call, around each module m :
+        hlp_Before(m)       after ui_stk_next(m) : the room of the help taken from the pane
+        hlp_After(m)        after the module : the key '?', the help
+    All in @gfx.
+*/
+
+HLP_MN = 512;           // the module numbers
+HLP_C = 8;              // the texts kept
+HLP_BZ = 24000;         // the characters of a text
+HLP_FZ = 5; HLP_FN = 3000; // a fragment (x, y, style, place, length), their count
+HLP_TC = 8;             // the columns of a table
+hlp_on = make_array(HLP_MN);    // 1 : the help of the module is open
+hlp_h = make_array(HLP_MN);     // its height chosen by the user (ui units ; 0 : automatic)
+hlp_sc = make_array(HLP_MN);    // its first pixel shown
+hlp_nd = make_array(HLP_MN);    // the height needed by the module (0 : not known yet)
+hlp_un = make_array(HLP_MN);    // its height without its help
+hlp_sN = make_array(HLP_C); hlp_sL = make_array(HLP_C); hlp_sW = make_array(HLP_C); hlp_sZ = make_array(HLP_C); // a text : its module + 1, its length, the width and the font of its layout
+hlp_sF = make_array(HLP_C); hlp_sH = make_array(HLP_C); hlp_sU = make_array(HLP_C); // its fragments, its height (pixels), its last frame
+hlp_sB = make_array(HLP_C * HLP_BZ); hlp_sX = make_array(HLP_C * HLP_FN * HLP_FZ);
+hlp_nam = make_array(HLP_C); // the second name (hlp_HostSub) of each text
+hlp_nam[0] = #hlp_nm0; hlp_nam[1] = #hlp_nm1; hlp_nam[2] = #hlp_nm2; hlp_nam[3] = #hlp_nm3;
+hlp_nam[4] = #hlp_nm4; hlp_nam[5] = #hlp_nm5; hlp_nam[6] = #hlp_nm6; hlp_nam[7] = #hlp_nm7;
+hlp_cw = make_array(HLP_TC); hlp_ca = make_array(HLP_TC); hlp_ce = make_array(HLP_TC);
+hlp_R = 0; hlp_T = 0;           // the room taken (hlp_Before), the top of the module
+hlp_dK = 0; hlp_dY = hlp_dH = 0; // the lower edge dragged : its module, the mouse and the height at the start
+hlp_lK = 0; hlp_lT = 0;         // the last clic on a lower edge
+hlp_b = hlp_n = hlp_f = hlp_fc = hlp_x = hlp_y = hlp_lh = hlp_st = hlp_fs = hlp_fk = 0; // the layout going on
+
+function hlp_IsUp(c) ( (c >= 'A') && (c <= 'Z'); );
+// the name s as a file name, in d
+function hlp_Clean(d, s) local(i, n, c, k)
+(
+    strcpy(d, ""); n = strlen(s); i = 0;
+    while ((i < n) && (((c = str_getchar(s, i, 'cu')) === '&') || (c === '!') || (c === '<') || (c === '>') || (c === '/'))) (i += 1;);
+    k = n - 2;
+    // (a view : " A" ; " 1")
+    ((k > i) && (str_getchar(s, k, 'cu') === ' ') && (hlp_IsUp(c = str_getchar(s, k + 1, 'cu')) || ((c >= '0') && (c <= '9')))) ? (n = k);
+    k = 0;
+    loop(n - i, c = str_getchar(s, i, 'cu'); strcat(d, " "); str_setchar(d, k, ((c === ' ') || (c === '/')) ? '-' : c, 'cu'); i += 1; k += 1;);
+    d;
+);
+
+// the file "name.md" added to the text k ; 1 : it exists
+function hlp_Read(k, name) local(fh, p, n, i, m, c, z)
+(
+    fh = -1;
+    mcon_lang ? ( sprintf(#hlp_p, "CMGS-data/Help/%s/%s-EN.md", #hlp_app, name); fh = file_open(#hlp_p); );
+    (fh < 0) ? ( sprintf(#hlp_p, "CMGS-data/Help/%s/%s.md", #hlp_app, name); fh = file_open(#hlp_p); );
+    (fh < 0) ? 0 : (
+        file_text(fh);
+        p = hlp_sB + k * HLP_BZ; n = hlp_sL[k]; z = 0;
+        // (file_avail does not tell the end of a text file : 40 empty strings one after the other do)
+        while (file_avail(fh) && (n < HLP_BZ - 2) && (z < 40)) (
+            strcpy(#hlp_l, ""); file_string(fh, #hlp_l); m = strlen(#hlp_l); i = 0; z = (m === 0) ? z + 1 : 0;
+            loop(min(m, HLP_BZ - 2 - n), c = str_getchar(#hlp_l, i, 'cu'); ((c !== 10) && (c !== 13)) ? ( p[n] = (c === 9) ? 32 : c; n += 1; ); i += 1;);
+            p[n] = 10; n += 1;
+        );
+        while ((n > hlp_sL[k]) && (p[n - 1] === 10)) (n -= 1;);
+        p[n] = p[n + 1] = 10; hlp_sL[k] = n + 2;
+        file_close(fh);
+        1;
+    );
+);
+function hlp_Add(k, s) local(p, n, i)
+(
+    p = hlp_sB + k * HLP_BZ; n = hlp_sL[k]; i = 0;
+    loop(min(strlen(s), HLP_BZ - 2 - n), p[n] = str_getchar(s, i, 'cu'); n += 1; i += 1;);
+    p[n] = 10; hlp_sL[k] = n + 1;
+);
+// the text of the module m (read if needed) : its place, -1 : none left in this frame
+function hlp_Text(m) local(k, i, r, sub)
+(
+    sub = hlp_HostSub(m, #hlp_sub); sub ? hlp_Clean(#hlp_s2, #hlp_sub) : strcpy(#hlp_s2, "");
+    r = -1; i = 0; loop(HLP_C, ((hlp_sN[i] === m + 1) && (strcmp(hlp_nam[i], #hlp_s2) === 0)) ? (r = i); i += 1;);
+    (r < 0) ? (
+        // the oldest one, not used in this frame nor in the one before
+        k = 0; i = 1; loop(HLP_C - 1, (hlp_sU[i] < hlp_sU[k]) ? (k = i); i += 1;);
+        ((hlp_sN[k] === 0) || (hlp_sU[k] < gfx_executed - 1)) ? (
+            r = k; hlp_sN[k] = m + 1; hlp_sL[k] = 0; hlp_sW[k] = 0; strcpy(hlp_nam[k], #hlp_s2);
+            hlp_Clean(#hlp_s1, hlp_HostName(m));
+            i = sub ? hlp_Read(k, #hlp_s2) : 0;
+            i += hlp_Read(k, #hlp_s1);
+            (i === 0) ? (
+                hlp_Add(k, mcon_lang ? "No help for this module yet. Its file :" : "Pas encore d'aide pour ce module. Son fichier :");
+                sprintf(#hlp_p, " `CMGS-data/Help/%s/%s.md`", #hlp_app, sub ? #hlp_s2 : #hlp_s1); hlp_Add(k, #hlp_p);
+            );
+        );
+    );
+    (r >= 0) ? (hlp_sU[r] = gfx_executed);
+    r;
+);
+// the texts of the module m read again when it opens (its file may have been edited)
+function hlp_Forget(m) local(i) ( i = 0; loop(HLP_C, (hlp_sN[i] === m + 1) ? ( hlp_sN[i] = 0; hlp_sU[i] = 0; ); i += 1;); );
+
+// ---- the layout (pixels)
+// the font of a style : 0 text, 1 bold, 2 code, 3, 5 titles, 4 italic
+function hlp_Font(st)
+(
+    (st !== hlp_st) ? ( hlp_st = st; ui_font(-1, hlp_fs * ((st === 3) ? 1.25 : (st === 5) ? 1.1 : 1), (st === 1) || (st === 3) || (st === 5), st === 4); );
+);
+// the color of the titles, of the code : that of the titles of the modules, else the accent of the theme
+function hlp_Col() ( (uix_jtitle_rgb > 0) ? uix_jtitle_rgb - 1 : ( uix_jbg_color(); uix_jcontrast(uix_theme_accent(), uix_jbg_r, uix_jbg_g, uix_jbg_b, 0.35); ); );
+function hlp_Str(o, n) local(i, c)
+(
+    strcpy(#hlp_w, ""); i = 0;
+    loop(n, c = hlp_b[o + i]; strcat(#hlp_w, " "); str_setchar(#hlp_w, i, (c === 10) ? 32 : c, 'cu'); i += 1;);
+    #hlp_w;
+);
+function hlp_Frag(x, y, st, o, n) local(q)
+(
+    (hlp_fc < HLP_FN) ? ( q = hlp_f + hlp_fc * HLP_FZ; q[0] = x; q[1] = y; q[2] = st; q[3] = o; q[4] = n; hlp_fc += 1; );
+);
+// the characters i ... e - 1, from hlp_x, hlp_y ; the next lines from xl, up to xr ; bs : the style ; dr 0 : only measured (hlp_x)
+function hlp_Flow(i, e, xl, xr, bs, dr) local(c, sp, cd, bd, it, j, k, st, w, h, sw, go, q, x0)
+(
+    sp = cd = bd = it = 0; x0 = hlp_x; q = -1;
+    while (i < e) (
+        c = hlp_b[i];
+        ((c === 32) || (c === 10)) ? ( sp = 1; i += 1; ) :
+        ((c === 96) && ((k = (hlp_b[i + 1] === 96) ? 2 : 1); (cd === 0) || (cd === k))) ? (
+            i += k;
+            (cd === 0) ? ( cd = k; ((k === 2) && (hlp_b[i] === 32)) ? (i += 1); ) : ( (cd === 2) ? (sp = 0); cd = 0; );
+        ) :
+        ((cd === 0) && (c === '*') && (hlp_b[i + 1] === '*')) ? ( bd = !bd; i += 2; ) :
+        ((cd === 0) && (c === '*') && (it ? !sp : (hlp_b[i + 1] > 32))) ? ( it = !it; i += 1; ) :
+        (
+            ((cd === 0) && (c === 92) && (hlp_b[i + 1] > 32)) ? (i += 1);
+            j = i + 1; go = 1;
+            while (go && (j < e)) ( c = hlp_b[j]; ((c === 32) || (c === 10) || (c === 96) || ((cd === 0) && ((c === '*') || (c === 92)))) ? (go = 0) : (j += 1););
+            st = bs ? bs : cd ? 2 : bd ? 1 : it ? 4 : 0;
+            hlp_Font(st);
+            w = h = sw = 0; sp ? gfx_measurestr("a a", sw, h); sp ? ( gfx_measurestr("aa", w, h); sw -= w; );
+            gfx_measurestr(hlp_Str(i, j - i), w, h);
+            (sp && (hlp_x > x0)) ? (hlp_x += sw);
+            (dr && (hlp_x + w > xr) && (hlp_x > xl) && (sp || (j - i > 2))) ? ( hlp_x = x0 = xl; hlp_y += hlp_lh; q = -1; );
+            dr ? (
+                // joined to the fragment before it (the same style, the same line, one character between them)
+                ((q >= 0) && sp && (q[2] === st) && (q[3] + q[4] + 1 === i)) ? (q[4] += 1 + j - i) : ( hlp_Frag(hlp_x, hlp_y, st, i, j - i); q = hlp_f + (hlp_fc - 1) * HLP_FZ; );
+            );
+            hlp_x += w; sp = 0; i = j;
+        );
+    );
+);
+function hlp_Eol(i) ( while ((i < hlp_n) && (hlp_b[i] !== 10)) (i += 1;); i; );
+function hlp_Skip(i) ( while (hlp_b[i] === 32) (i += 1;); i; );
+// the cells of the row i ... e - 1 of a table (hlp_ca, hlp_ce) ; their count
+function hlp_Cells(i, e) local(n, a, c, z, cd)
+(
+    n = 0; i = hlp_Skip(i) + 1; cd = 0;
+    while ((i < e) && (n < HLP_TC)) (
+        a = i = hlp_Skip(i);
+        while ((i < e) && (cd || (hlp_b[i] !== '|'))) ( (hlp_b[i] === 96) ? (cd = !cd); (hlp_b[i] === 92) ? (i += 1); i += 1; );
+        cd = 0; z = min(i, e); while ((z > a) && (hlp_b[z - 1] === 32)) (z -= 1;);
+        ((i < e) || (z > a)) ? ( hlp_ca[n] = a; hlp_ce[n] = z; n += 1; );
+        i += 1;
+    );
+    n;
+);
+function hlp_IsSep(i) ( i = hlp_Skip(i) + 1; while ((hlp_b[i] === '-') || (hlp_b[i] === '|') || (hlp_b[i] === ':') || (hlp_b[i] === 32)) (i += 1;); hlp_b[i] === 10; );
+// the table from the line i, w pixels ; returns the line after it
+function hlp_Table(i, w) local(a, e, n, c, nc, s, big, share, k, g, x, y, ym, hd)
+(
+    g = 10 * hlp_fk; memset(hlp_cw, 0, HLP_TC); nc = 0; a = i;
+    while ((a < hlp_n) && (hlp_b[hlp_Skip(a)] === '|')) (
+        e = hlp_Eol(a);
+        !hlp_IsSep(a) ? ( n = hlp_Cells(a, e); nc = max(nc, n); c = 0; loop(n, hlp_x = 0; hlp_Flow(hlp_ca[c], hlp_ce[c], 0, 10^6, (a === i) ? 1 : 0, 0); hlp_cw[c] = max(hlp_cw[c], ceil(hlp_x) + 1); c += 1;); );
+        a = e + 1;
+    );
+    // too wide : the columns under an equal share keep their width, the others share the rest
+    w -= g * (nc - 1); s = 0; c = 0; loop(nc, s += hlp_cw[c]; c += 1;);
+    (s > w) ? (
+        share = w / nc;
+        loop(4, s = big = 0; c = 0; loop(nc, (hlp_cw[c] <= share) ? (s += hlp_cw[c]) : (big += 1); c += 1;); (big > 0) ? (share = (w - s) / big););
+        c = 0; loop(nc, hlp_cw[c] = max(20, min(hlp_cw[c], share)); c += 1;);
+    );
+    a = i; hd = 1;
+    while ((a < hlp_n) && (hlp_b[hlp_Skip(a)] === '|')) (
+        e = hlp_Eol(a);
+        !hlp_IsSep(a) ? (
+            n = hlp_Cells(a, e); y = hlp_y; ym = y; x = 0; c = 0;
+            loop(n, hlp_x = x; hlp_y = y; hlp_Flow(hlp_ca[c], hlp_ce[c], x, x + hlp_cw[c], hd ? 1 : 0, 1); ym = max(ym, hlp_y); x += hlp_cw[c] + g; c += 1;);
+            hlp_y = ym + hlp_lh + 2 * hlp_fk;
+            hlp_Frag(0, hlp_y, 9, 0, w + g * (nc - 1)); hlp_y += 3 * hlp_fk;
+            hd = 0;
+        );
+        a = e + 1;
+    );
+    hlp_y += hlp_lh * 0.4;
+    a;
+);
+// is the line i the start of a block (not the rest of a paragraph)
+function hlp_IsBlk(i) local(c)
+(
+    i = hlp_Skip(i); c = hlp_b[i];
+    (c === 10) || (c === '#') || (c === '|') || (((c === '-') || (c === '*')) && (hlp_b[i + 1] === 32)) || ((c === '-') && (hlp_b[i + 1] === '-')) || (c === '<');
+);
+// the text k laid out in w pixels
+function hlp_Layout(k, w) local(i, a, e, c, lv, x, th)
+(
+    hlp_b = hlp_sB + k * HLP_BZ; hlp_n = hlp_sL[k]; hlp_f = hlp_sX + k * HLP_FN * HLP_FZ; hlp_fc = 0;
+    hlp_st = -1; hlp_Font(0); th = gfx_texth; hlp_lh = ceil(th * 1.12); hlp_y = 0;
+    i = 0;
+    while (i < hlp_n) (
+        a = hlp_Skip(i); e = hlp_Eol(a); c = hlp_b[a];
+        (a >= e) ? ( i = e + 1; ) :
+        ((c === '<') && (hlp_b[a + 1] === '!')) ? ( i = e + 1; ) :
+        (c === '#') ? (
+            lv = 0; while (hlp_b[a] === '#') ( lv += 1; a += 1; );
+            (hlp_y > 0) ? (hlp_y += hlp_lh * 0.35);
+            c = hlp_lh; hlp_Font((lv === 1) ? 3 : 5); hlp_lh = ceil(gfx_texth * 1.12);
+            hlp_x = 0; hlp_Flow(a, e, 0, w, (lv === 1) ? 3 : 5, 1);
+            hlp_y += hlp_lh * 1.1; hlp_lh = c; i = e + 1;
+        ) :
+        (c === '|') ? ( i = hlp_Table(i, w); ) :
+        ((c === '-') && (hlp_b[a + 1] === '-')) ? ( hlp_Frag(0, hlp_y + hlp_lh * 0.3, 9, 0, w); hlp_y += hlp_lh * 0.6; i = e + 1; ) :
+        (
+            // a paragraph or an item : its lines joined
+            x = (a - i) * 0.5 * th; lv = 0;
+            (((c === '-') || (c === '*')) && (hlp_b[a + 1] === 32)) ? ( lv = 1; hlp_Frag(x + th * 0.2, hlp_y, 8, 0, 0); x += th * 0.8; a += 2; ) : (x = 0);
+            while ((e + 1 < hlp_n) && !hlp_IsBlk(e + 1)) (e = hlp_Eol(e + 1););
+            hlp_x = x; hlp_Flow(a, e, x, w, 0, 1);
+            i = e + 1;
+            // (the last item of a list : as after a paragraph)
+            c = (i < hlp_n) ? hlp_b[hlp_Skip(i)] : 0;
+            hlp_y += hlp_lh * ((lv && ((c === '-') || (c === '*'))) ? 1.1 : 1.45);
+        );
+    );
+    hlp_sF[k] = hlp_fc; hlp_sH[k] = ceil(hlp_y); hlp_sW[k] = w; hlp_sZ[k] = hlp_fs * hlp_fk * uix_fontk;
+);
+
+// the fragments of the text k in the rect (pixels), from its pixel sc : one style after the other (4 fonts at most)
+function hlp_Paint(k, x, y, h, sc) local(st, i, q, fy, th)
+(
+    hlp_b = hlp_sB + k * HLP_BZ; hlp_st = -1;
+    st = 0;
+    loop(6,
+        i = 0; q = hlp_sX + k * HLP_FN * HLP_FZ; th = 0;
+        loop(hlp_sF[k],
+            ((q[2] === st) && ((fy = q[1] - sc) >= 0) && (fy < h)) ? (
+                (th === 0) ? (
+                    hlp_Font(st); th = gfx_texth;
+                    uix_jcol((st > 1) ? hlp_Col() : ui_jcolor_text & 0xFFFFFF, 1); uix_setgfxcolor();
+                );
+                (fy + th <= h) ? ( gfx_x = x + q[0]; gfx_y = y + fy; gfx_drawstr(hlp_Str(q[3], q[4])); );
+            );
+            q += HLP_FZ; i += 1;
+        );
+        st += 1;
+    );
+    hlp_Font(0); th = gfx_texth; q = hlp_sX + k * HLP_FN * HLP_FZ;
+    loop(hlp_sF[k],
+        ((q[2] >= 8) && ((fy = q[1] - sc) >= 0) && (fy + th * 0.6 < h)) ? (
+            uix_jcol(ui_jcolor_text & 0xFFFFFF, (q[2] === 9) ? 0.2 : 0.8); uix_setgfxcolor();
+            (q[2] === 9) ? gfx_rect(x + q[0], y + fy, q[4], 1) : gfx_rect(x + q[0], y + fy + th * 0.42, max(3, th * 0.2), max(3, th * 0.2));
+        );
+        q += HLP_FZ;
+    );
+);
+
+// ---- the panes
+function hlp_Open(m, o) ( hlp_on[m] = o; o ? ( hlp_sc[m] = 0; hlp_nd[m] = 0; hlp_Forget(m); ); ui_GFXdoNow |= 4; );
+// the module m : the last one of its pane (the help may take all the room left)
+function hlp_IsLast(m) local(i) ( i = 0; while ((i < dcbMSize - 1) && (blockDesc[i] > 0) && (blockDesc[i] !== m)) (i += 1;); (blockDesc[i] === m) && ((i + 1 >= dcbMSize - 1) || (blockDesc[i + 1] <= 0)); );
+function hlp_Before(m) local(av, k, w, want)
+(
+    hlp_R = 0; hlp_T = uix_drawconfig_current[17];
+    ((m > 0) && (m < HLP_MN) && hlp_on[m]) ? (
+        av = ui_height(); k = hlp_Text(m);
+        (k >= 0) ? (
+            // (laid out in the width of the module, less the margins and the scrollbar)
+            hlp_fs = uix_default_fontsize; hlp_fk = uix_drawconfig_current[9];
+            w = max(60, floor((max(ui_MinSize1Pane, min(ui_BestSize1Pane, ui_width())) - 34) * hlp_fk));
+            ((hlp_sW[k] !== w) || (hlp_sZ[k] !== hlp_fs * hlp_fk * uix_fontk)) ? ( ui_push(); hlp_Layout(k, w); ui_pop(); );
+            want = min(hlp_sH[k] / hlp_fk + 14, (hlp_h[m] > 0) ? hlp_h[m] : hlp_IsLast(m) ? av : max(120, av * 0.45));
+            // (the module keeps the height it had without its help, a waveform ... ; but 200 for the help, or the height chosen)
+            (hlp_h[m] <= 0) ? (want = min(want, max(200, av - hlp_un[m])));
+            hlp_R = max(0, min(want, av - hlp_nd[m]));
+            (hlp_R < 30) ? (hlp_R = 0);
+            uix_drawconfig_current[19] -= hlp_R;
+        );
+    );
+);
+function hlp_Draw(m) local(k, x, y, w, h, r, mx, th, bh, by, in, cs)
+(
+    k = hlp_Text(m); r = hlp_fk = uix_drawconfig_current[9]; hlp_fs = uix_default_fontsize;
+    ui_split_top(hlp_R);
+        ui_set_rect(ui_left(), ui_top(), max(ui_MinSize1Pane, min(ui_BestSize1Pane, ui_width())), ui_height());
+        ui_pad(5, 0, 5, 0); // (as the frame of the module)
+        x = ui_left_retina(); y = ui_top_retina(); w = ui_width_retina(); h = ui_height_retina();
+        in = ui_hover();
+        ui_push();
+            uix_jcol(ui_jcolor_text & 0xFFFFFF, 0.06); uix_setgfxcolor(); gfx_rect(x, y, w, h - 3 * r);
+            uix_jcol(hlp_Col(), 0.6); uix_setgfxcolor(); gfx_rect(x, y, 2 * r, h - 3 * r);
+            bh = h - 10 * r; mx = max(0, hlp_sH[k] - bh);
+            // the wheel, the keys, over the help
+            in ? (
+                th = gfx_texth;
+                (uix_scroll_y != 0) ? ( hlp_sc[m] -= uix_scroll_y * 0.4 * r; uix_scroll_y = 0; ui_GFXdoNow |= 4; );
+                GM_key_take('down') ? ( hlp_sc[m] += 3 * th; ui_GFXdoNow |= 4; ) : GM_key_take('up') ? ( hlp_sc[m] -= 3 * th; ui_GFXdoNow |= 4; ) :
+                GM_key_take('pgdn') ? ( hlp_sc[m] += bh - 2 * th; ui_GFXdoNow |= 4; ) : GM_key_take('pgup') ? ( hlp_sc[m] -= bh - 2 * th; ui_GFXdoNow |= 4; ) :
+                GM_key_take('home') ? ( hlp_sc[m] = 0; ui_GFXdoNow |= 4; ) : GM_key_take('end') ? ( hlp_sc[m] = mx; ui_GFXdoNow |= 4; );
+            );
+            hlp_sc[m] = floor(max(0, min(mx, hlp_sc[m])));
+            hlp_Paint(k, x + 10 * r, y + 5 * r, bh, hlp_sc[m]);
+            // the place in the text
+            (mx > 0) ? (
+                by = (h - 34 * r) * hlp_sc[m] / hlp_sH[k]; th = max(8 * r, (h - 34 * r) * bh / hlp_sH[k]);
+                uix_jcol(ui_jcolor_text & 0xFFFFFF, 0.35); uix_setgfxcolor(); gfx_rect(x + w - 7 * r, y + 24 * r + by, 3 * r, th);
+            );
+            // the cross
+            cs = 8 * r; uix_jcol(ui_jcolor_text & 0xFFFFFF, 0.8); uix_setgfxcolor();
+            gfx_line(x + w - cs - 5 * r, y + 6 * r, x + w - 5 * r, y + 6 * r + cs); gfx_line(x + w - cs - 5 * r, y + 6 * r + cs, x + w - 5 * r, y + 6 * r);
+        ui_pop();
+        // the lower edge : its height dragged, a double clic : automatic
+        ui_cursor_zone(x, y + h - 7 * r, w, 7 * r, 7, -1);
+        (hlp_dK === m) ? (
+            (uix_mcap & 1) ? ( hlp_h[m] = max(40, hlp_dH + (mouse_y - hlp_dY) / r); ui_cursor_drag(7); ui_GFXdoNow |= 4; ) : (hlp_dK = 0);
+        ) :
+        (in && uix_click1) ? (
+            (mouse_y >= y + h - 7 * r) ? (
+                ((hlp_lK === m) && (time_precise() - hlp_lT < 0.4)) ? ( hlp_h[m] = 0; hlp_lK = 0; ) : ( hlp_dK = hlp_lK = m; hlp_lT = time_precise(); hlp_dY = mouse_y; hlp_dH = hlp_R; );
+                uix_click_block(); ui_GFXdoNow |= 4;
+            ) : ((mouse_x >= x + w - 18 * r) && (mouse_y < y + 20 * r)) ? ( hlp_Open(m, 0); uix_click_block(); );
+        );
+    ui_pop();
+);
+function hlp_After(m) local(u, over)
+(
+    ((m > 0) && (m < HLP_MN)) ? (
+        ui_stk_next(m); // (a module that left the stack of the rects unbalanced : repaired first)
+        u = uix_drawconfig_current[17] - hlp_T; // the height of the module drawn (0 : no room for it)
+        over = (u > 0) && (uix_mouse_y >= hlp_T) && (uix_mouse_y < hlp_T + u) && (uix_mouse_x >= ui_left()) && (uix_mouse_x < ui_right());
+        ((hlp_R <= 0) && (u > 0)) ? (hlp_un[m] = u);
+        (hlp_R > 0) ? (
+            uix_drawconfig_current[19] += hlp_R;
+            (u <= 0) ? (
+                // the help has taken its room : less for it in the next frame
+                hlp_nd[m] = (hlp_nd[m] > 0) ? hlp_nd[m] + 40 : max(60, uix_drawconfig_current[19] - hlp_R + 20); ui_GFXdoNow |= 4;
+            ) : (
+                (u < hlp_nd[m]) ? (hlp_nd[m] = u);
+                over = over || ((uix_mouse_y >= hlp_T + u) && (uix_mouse_y < hlp_T + u + hlp_R) && (uix_mouse_x >= ui_left()) && (uix_mouse_x < ui_right()));
+                hlp_Draw(m);
+            );
+        );
+        // the key, not taken by the module
+        (over && (GM_key_peek() === '?') && (hlp_HostName(m) > 0)) ? ( GM_key_take('?'); hlp_Open(m, !hlp_on[m]); );
+    );
+);

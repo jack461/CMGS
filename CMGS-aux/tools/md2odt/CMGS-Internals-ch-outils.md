@@ -103,6 +103,7 @@ lignes écrites à la main.
 | Les valeurs gardées avec le projet | sans rien écrire | les mêmes |
 | Les ressources réservées | ``get(`resource …)`` | Interstys (les bus) |
 | Le nom de l'outil dans le Patch | `` `instance `` | Interstys |
+| Un texte Markdown sous un module, déroulant | la touche `?` ; `hlp_Before`, `hlp_After` (mSL_Help), les textes dans `CMGS-data/Help` | Interstys (étape 1) ; ensuite les autres applications, l'aide des outils, des notes de patch |
 
 Une brique réussie a une forme constante, à garder pour les suivantes : **une entrée du menu Action, une fonction déclarée par
 le script, rien d'autre à savoir ; l'entrée est grise si la fonction manque.**

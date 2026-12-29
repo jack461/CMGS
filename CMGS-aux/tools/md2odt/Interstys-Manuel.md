@@ -643,6 +643,17 @@ threads mSL en cours, avec leur état. La touche `k` (commande système) arrête
 
 # Le clavier
 
+## L'aide d'un module
+
+La touche `?`, la souris sur un module, ouvre son **aide** juste en dessous ; les modules suivants descendent, et le module reste utilisable. Un second `?`,
+ou un clic sur la croix, la referme. Sur l'aide, la molette, les flèches, Page haut, Page bas, Début et Fin font défiler le texte ; son bord inférieur se
+tire à la souris (double clic : la hauteur automatique). L'aide d'un module Effect commence par celle du type choisi.
+
+Les textes sont des fichiers Markdown, dans `CMGS-data/Help/Interstys` : `Reader.md`, `Effect-Filter.md`... On peut les corriger ; ils sont relus à chaque
+ouverture de l'aide. En anglais (`? en` dans la Console) : `Reader-EN.md`, s'il existe.
+
+## Les touches
+
 Interstys suit le schéma de clavier commun à CMGS : une touche est d'abord proposée au module sous la
 souris, puis au panneau, aux commandes de l'onglet, aux commandes du plug-in, enfin aux commandes
 système. La liste complète est dans `Documents/CMGS-Keys.md`.
