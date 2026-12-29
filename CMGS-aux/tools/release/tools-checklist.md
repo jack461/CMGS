@@ -24,7 +24,7 @@ Le menu Action
 
 Avec les autres
 - [ ] trois outils ensemble ; le même son dans deux outils
-- [ ] l'outil retiré (menu Studio, Tools…, Remove) : son instance, ses ressources, sa mémoire sont rendues
+- [ ] l'outil retiré (menu Action, Remove…), l'écran seul, puis déposé de nouveau ; puis l'écran et le son : son instance, ses ressources, sa mémoire sont rendues
 
 Le silence
 - [ ] l'outil sur Off, la réverbération éteinte, le VU-mètre effacé d'un clic : il reste à -60, sur tous les canaux

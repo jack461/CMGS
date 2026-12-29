@@ -255,7 +255,7 @@ Le module est désormais une donnée de l'application, non d'un script :
 
 Un module qui prend un projecteur (une interaction avec sa diffusion) note d'abord l'état de celui-ci : configuration,
 mode, statut, Morph (Espaces : `d3u_tk`, sauvé avec le projet dans l'enregistrement `utk1`). Supprimer le module
-(`remove`, ou Studio > Action > « Delete a user module… ») rend cet état au projecteur, sauf s'il a changé de
+(`remove`, ou Studio > Action > « Remove a user module… ») rend cet état au projecteur, sauf s'il a changé de
 configuration depuis ou qu'une MetaSurface ou une Sound Brush le pilote ; le module est retiré de tous les onglets.
 Le retirer d'un onglet ne change rien ; Clear All oublie ces états.
 
@@ -942,7 +942,7 @@ projecteurs, demandés en même temps, se remplaceraient ; et une diffusion qui 
 | `` umod(`help, M, `back, 0xRRGGBB [, a]) `` | la couleur du fond, son opacité (0.9) |
 | `` umod(`help, M, `show) ``, `` `hide `` | l'affiche sur le module, l'enlève |
 | `` umod(`onKey, M, function (key, où, a, b, mods) (…)) `` | les touches tapées, la souris sur le module (voir plus bas) ; rend 0 : touche refusée |
-| `` umod(`instance, M, `a [, `b…]) `` | les instances d'Interstys que le module pilote (4 au plus ; 0 : aucune ; erreur 0916) : le module Patch affiche le nom du module et l'ouvre ; à redonner par le script, non sauvé |
+| `` umod(`instance, M, `a [, `b…] [, `own]) `` | les instances d'Interstys que le module pilote (4 au plus ; 0 : aucune ; erreur 0916) : le module Patch affiche le nom du module et l'ouvre ; à redonner par le script, non sauvé. `` `own `` : le module les possède, « Remove… » propose de les retirer avec lui ; cela est sauvé, avec l'instance |
 | `` umod(`instance, M) `` | la première, ou 0 |
 | `` umod(`preset, M) `` | le numéro du préset en cours (0 : aucun) |
 | `` umod(`preset, M, `save [, n]) ``, `` `load `` | sauve (sans demander confirmation), charge ; l'opération continue après l'appel |

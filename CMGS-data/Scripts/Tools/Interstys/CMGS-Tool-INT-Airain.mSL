@@ -1,0 +1,286 @@
+// Airain (CMGS Tools, Interstys ; version 1.0) : un son fait sonner quatre résonateurs accordés : une corde, une cloche, une plaque, un accord.
+// Déposez ce fichier dans la fenêtre d'Interstys, puis un fichier son sur la case "Son" ; ou choisissez, par un clic droit sur cette case,
+// "Entrée de la piste" : Airain devient un effet, et traite ce qui arrive sur la piste.
+//
+// Le module :
+//   - les huit cases de la deuxième ligne : le corps, c'est-à-dire l'accord des quatre résonateurs (voir "corps", dans le texte) ;
+//   - "Hauteur" : la note du premier résonateur ; "Écart" : 1, l'accord tel quel ; en dessous il se resserre, au-dessus il s'étire ;
+//   - "Résonance" : le temps que met le son à s'éteindre ; "Brillance" : au-dessus de cette fréquence, il s'éteint plus vite ; "Creux" :
+//     en dessous, de même ;
+//   - "Métal" : 0, chaque canal sonne seul ; plus haut, les canaux se mêlent, et le son gagne tous les haut-parleurs ; la note se
+//     dédouble de plus en plus, et sonne comme une plaque ;
+//   - "Vibration" : chaque canal bat autour de la note ; "Glissé" : le temps que mettent les hauteurs à rejoindre les nouvelles ;
+//   - "Mix" : 0, le son seul ; 100, la résonance seule ; "Volume" : un limiteur évite les éclats ;
+//   - "Action" : l'aide, les présets, Random, Memory use, Remove.
+//
+// Le moteur : chaque résonateur est un effet Matrix dont tous les retards sont égaux, un peigne : un retard de 1 / f secondes, réinjecté, sonne à f
+// et à ses harmoniques. Les retards ont un nombre entier d'échantillons : au-dessus de 1000 Hz, la note est approchée.
+
+// ---- 1. le moteur : ce que l'on entend. Il ne sait rien de l'écran.
+
+// (Les paramètres de "haut" à "entrant" ne servent pas au son : ils gardent, dans l'instance, les réglages de l'écran.)
+function creer() (
+    settings(data(
+        Interstys
+        Algorithm AirainV1
+            output sortie
+            param canaux 2 1 128
+            param p1 9 0.1 200
+            param p2 9 0.1 200
+            param p3 9 0.1 200
+            param p4 9 0.1 200
+            param g1 -12 -120 12
+            param g2 -12 -120 12
+            param g3 -12 -120 12
+            param g4 -12 -120 12
+            param duree 4 0.01 1000
+            param brill 6000 0 24000
+            param hpb 0 0 24000
+            param dif 0.01 0 1
+            param vib 0 0 20
+            param glisse 0.1 0 100
+            param gfic 0 -120 12
+            param gmono -120 -120 12
+            param gent -120 -120 12
+            param gsec -9 -120 12
+            param gres 0 -120 12
+            param haut 110 20 2000
+            param ecart 1 0.25 4
+            param mixa 70 0 100
+            param vibre 5 0 100
+            param melange 10 0 100
+            param creux 20 20 2000
+            param niveau -6 -60 12
+            param corps 3 0 7
+            param entrant 0 0 1
+            Line son  length 1  chan 2
+            Reader lecteur  line son  mode Read  loop loop  outchan canaux  out Own  status Paused
+            Effect mono   type Math   chan canaux  src1 Reader lecteur  gain1 -120  src2 Reader lecteur  mode Add  bchan One
+            Effect entree type Mixer  chan canaux  src1 Reader lecteur  gain1 gfic  src2 In:0  gain2 gent  src3 Effect mono  gain3 gmono
+            Effect res1   type Matrix chan canaux  source Effect entree  mode Ring  diffusion dif  mix 100  loop Decay  decay duree
+                          damp brill  hp hpb  dmin p1  dmax p1  delays Equal  wow vib  rate 0.31  spread 0.37  glide glisse
+            Effect res2   type Matrix chan canaux  source Effect entree  mode Ring  diffusion dif  mix 100  loop Decay  decay duree
+                          damp brill  hp hpb  dmin p2  dmax p2  delays Equal  wow vib  rate 0.23  spread 0.41  glide glisse
+            Effect res3   type Matrix chan canaux  source Effect entree  mode Ring  diffusion dif  mix 100  loop Decay  decay duree
+                          damp brill  hp hpb  dmin p3  dmax p3  delays Equal  wow vib  rate 0.41  spread 0.29  glide glisse
+            Effect res4   type Matrix chan canaux  source Effect entree  mode Ring  diffusion dif  mix 100  loop Decay  decay duree
+                          damp brill  hp hpb  dmin p4  dmax p4  delays Equal  wow vib  rate 0.17  spread 0.43  glide glisse
+            Effect accord type Mixer  chan canaux  src1 Effect res1  gain1 g1  src2 Effect res2  gain2 g2  src3 Effect res3  gain3 g3
+                          src4 Effect res4  gain4 g4
+            Effect final  type Mixer  chan canaux  src1 Effect entree  gain1 gsec  src2 Effect accord  gain2 gres  limiter On  out sortie
+        End
+        Instance airain AirainV1  sortie Out:0
+    ));
+);
+
+// ---- 2. la façade : ce que l'on voit
+
+settings(data(
+UserModule "Airain"  show  power Off own
+    text   aide     "Déposez un fichier son sur la case Son ; clic droit : l'entrée de la piste."
+    pad    son      "Son"
+    pad    act      "Action"  beside  presets
+    pad    corps    "Unisson|Octaves|Quintes|Majeur|Mineur|Cloche|Barre|Grappe"
+    dial   haut     groups 1  label "Hauteur"  min 20    max 2000   default 110   scale log  fmt "%.0f Hz"
+    dial   ecart    label "Écart"              min 0.25  max 4      default 1     scale log  fmt "%.2f"
+    dial   duree    label "Résonance"          min 0.05  max 60     default 4     scale log  fmt "%.1f s"
+    dial   brill    label "Brillance"          min 200   max 20000  default 6000  scale log  fmt "%.0f Hz"
+    dial   creux    label "Creux"              min 20    max 2000   default 20    scale log  fmt "%.0f Hz"
+    dial   melange  label "Métal (%)"          min 0     max 100    default 10    fmt "%.0f"
+    dial   vibre    label "Vibration (%)"      min 0     max 100    default 5     fmt "%.0f"
+    dial   glisse   label "Glissé"             min 0     max 10     default 0.1   fmt "%.1f s"
+    dial   mixa     label "Mix (%)"            min 0     max 100    default 70    fmt "%.0f"
+    dial   niveau   label "Volume"             min -60   max 12     default -6    fmt "%.1f dB"
+End
+));
+wait(0.5);    // Interstys installe le module
+
+var M = "Airain";
+var I = `airain;
+
+// les réglages : nom, minimum, maximum, 1 si l'échelle est logarithmique, 1 si Random peut le changer (comme dans UserModule)
+var regs = data(`haut 20 2000 1 1  `ecart 0.25 4 1 1  `duree 0.05 60 1 1  `brill 200 20000 1 1  `creux 20 2000 1 1  `melange 0 100 0 1
+    `vibre 0 100 0 1  `glisse 0 10 0 1  `mixa 0 100 0 1  `niveau -60 12 0 0);
+// les corps : pour chacun, la fréquence des quatre résonateurs, multiple de la Hauteur (une cloche : le bourdon, la note, la tierce mineure,
+// l'octave ; une barre : ses quatre premiers modes)
+var corps = data(1 0.997 1.004 1.009    0.5 1 2 4    1 1.5 2 3    1 1.25 1.5 2    1 1.2 1.5 2    0.5 1 1.2 2    1 2.756 5.404 8.933    1 1.06 1.13 1.19);
+var periodes = array(`p1, `p2, `p3, `p4);
+var gains = array(`g1, `g2, `g3, `g4);
+
+// ---- 3. les liens : de la façade au moteur
+
+function aide(s) ( umod(`set, M, `aide, s); );
+function plein() ( strlen(call(`file, I, `son)) > 0; );
+function piste() ( call(`param, I, `entrant) == 1; );
+function regl(nom) ( call(`param, I, nom); );
+function db(x) ( (x > 0.000001) ? 20 * log(x) / log(10) : -120; );
+
+// les quatre hauteurs, d'après le corps, la Hauteur et l'Écart. Un son tenu s'accumule dans un résonateur, d'autant plus qu'il dure : son gain
+// baisse avec la résonance, à mi-chemin entre ce qu'il faut pour un choc et pour un son tenu.
+function accorder() local(i, k, f, p, r) (
+    k = 4 * regl(`corps); i = 0;
+    while (i < 4) (
+        f = max(5, min(8000, regl(`haut) * corps[k + i] ^ regl(`ecart)));
+        // (le filtre de la Brillance retarde un peu la boucle : on l'enlève du retard)
+        p = max(0.1, 1000 / f - min(300 / f, 1000 / (2 * 3.14159265 * regl(`brill))));
+        r = exp(-13.8155 / (f * regl(`duree)));       // (l'énergie qui reste après un tour)
+        settings(`Set, I, periodes[i], p, gains[i], min(0, 5 * log(1 - r) / log(10)) + 3);
+        i += 1;
+    );
+    settings(`Set, I, `vib, min(20, regl(`vibre) / 100 * 30 / regl(`haut)));
+);
+
+// le dosage : le son, la résonance, le volume
+function doser() local(m, v) (
+    m = regl(`mixa) / 100; v = regl(`niveau);
+    settings(`Set, I, `gsec, max(-120, v + db(cos(m * 1.5707963))), `gres, max(-120, v + db(sin(m * 1.5707963))));
+);
+
+function regler(nom, v) (
+    settings(`Set, I, nom, v);
+    (nom == `creux) ? settings(`Set, I, `hpb, (v > 20.5) ? v : 0) :      // (au minimum, aucun filtre : même à 20 Hz, il userait le grave à chaque tour)
+    (nom == `melange) ? settings(`Set, I, `dif, (v / 100) ^ 2) :
+    ((nom == `mixa) || (nom == `niveau)) ? doser() :
+    ((nom == `haut) || (nom == `ecart) || (nom == `duree) || (nom == `brill) || (nom == `vibre)) ? accorder();
+);
+
+// autant de canaux que la piste ; en route si le module est On et si un son est là. Un fichier mono va sur tous les canaux.
+function jouer() local(n, m, e) (
+    n = max(1, min(128, num_ch()));
+    (n != regl(`canaux)) ? settings(`Set, I, `canaux, n);
+    m = call(`chan, I, `son) == 1; e = umod(`power, M) && !piste() && plein();
+    settings(`Set, I, `gfic, (e && !m) ? 0 : -120, `gmono, (e && m) ? 0 : -120, `gent, (umod(`power, M) && piste()) ? 0 : -120);
+    settings(`Reader, I, `:, `lecteur, `status, e ? `Reading : `Paused);
+);
+
+// le nom du fichier p, sans son dossier ("|" sépare les cases d'un pad : un tiret à sa place)
+function nom(p) local(i, c, s) (
+    s = stralloc(); strcpy(s, ""); i = 0;
+    while (i < strlen(p)) (
+        c = strgetch(p, i, 'cu');
+        (c == 124) ? (c = 45);
+        (c == 47) ? strcpy(s, "") : strsetch(s, strlen(s), c, 'cu');      // (47 : le code de "/")
+        i += 1;
+    );
+    s;
+);
+
+function montrer() local(n) (
+    piste() ? umod(`set, M, `son, "Entrée de la piste") :
+    plein() ? ( n = nom(call(`file, I, `son)); umod(`set, M, `son, n); strfree(n); ) : umod(`set, M, `son, "Son");
+    umod(`set, M, `son, -1);        // (aucune case allumée)
+    umod(`set, M, `corps, regl(`corps));
+    aide((!plein() && !piste()) ? "Déposez un fichier son sur la case Son ; clic droit : l'entrée de la piste." :
+        !umod(`power, M) ? "À l'arrêt : le bouton avant le titre." : "En route.");
+);
+
+// ---- 4. les services
+
+// le son retiré : un nom de fichier vide rend sa mémoire
+function vider() ( settings(`Line, I, `:, `son, `file, ""); jouer(); montrer(); );
+
+// la part de la mémoire pour le son, en % : le choix du menu Action, Memory use ; sans choix (0), 20
+function portion() local(d) ( d = umod(`memory, M); (d[0] > 0) ? d[0] : 20; );
+
+// le fichier q lu (son début, s'il est trop long) : 0, ou une erreur, dite en mots simples
+function prendre(q) local(r) (
+    r = settings(`Line, I, `:, `son, `file, q, `maxmem, portion());
+    // plus assez de mémoire pour l'ancien son et le nouveau ensemble : on retire l'ancien, et l'on recommence
+    (r == 2610) ? ( vider(); wait(1.5); r = settings(`Line, I, `:, `son, `file, q, `maxmem, portion()); );
+    r;
+);
+function erreur(r) (
+    aide(sprintf(0, "Erreur %04d : %s.", r, (r == 2610) ? "pas assez de mémoire" :
+        (r == 2770) ? "fichier introuvable, ou format que JSFX ne lit pas" : (r == 2773) ? "fichier incomplet" : "ce fichier n'a pas pu être lu"));
+);
+function trop() local(s) (
+    s = call(`maxlen, I, `son);
+    (s > 0) ? aide(sprintf(0, "Fichier trop long : seules ses %d premières secondes sont lues.", s));
+);
+
+// un son déposé, la case, le bouton On/Off
+umod(`on, M, `son, -1, `drop, function (ev) local(q, r) (
+    q = stralloc(); strcpy(q, ev[`val]);       // (une copie du chemin, à nous : on va peut-être attendre)
+    r = prendre(q); strfree(q);
+    (r == 0) ? ( settings(`Set, I, `entrant, 0); umod(`power, M, 1); jouer(); montrer(); trop(); ) : ( montrer(); erreur(r); );
+));
+umod(`on, M, `son, -1, `left, function (ev) ( montrer(); ));
+// la source : le fichier déposé, ou ce qui arrive sur la piste
+umod(`on, M, `son, -1, `right, function (ev) local(k) (
+    k = umod(`menu, M, sprintf(0, "%sFichier|%sEntrée de la piste||%sRetirer le son", !plein() ? "#" : !piste() ? "!" : "", piste() ? "!" : "", plein() ? "" : "#"));
+    (k == 1) ? ( settings(`Set, I, `entrant, 0); jouer(); ) :
+    (k == 2) ? ( settings(`Set, I, `entrant, 1); umod(`power, M, 1); jouer(); ) :
+    (k == 3) ? vider();
+    montrer();
+    (k > 0) ? umod(`changed, M);
+));
+umod(`on, M, `corps, function (ev) ( settings(`Set, I, `corps, umod(`get, M, `corps)); accorder(); ));
+umod(`on, M, `power, function (ev) ( jouer(); montrer(); ));
+umod(`handler, M, function (ev) ( regler(ev[`elem], ev[`val]); ));
+umod(`instance, M, I, `own); // (le module Patch nomme cet outil, et l'ouvre ; `own : l'instance est à lui, "Remove..." la retire avec lui)
+
+// les présets : Interstys garde les potentiomètres et le corps ; ces deux fonctions, la source (d : un numéro de version, le fichier, la piste)
+umod(`onSave, M, function () ( array(1, call(`file, I, `son), regl(`entrant)); ));
+umod(`onLoad, M, function (d) local(r) (
+    r = 0;
+    (d != $undef) ? (
+        (strlen(d[1]) == 0) ? ( plein() ? vider(); ) :
+        (strcmp(d[1], call(`file, I, `son)) != 0) ? ( r = prendre(d[1]); (r != 0) ? vider(); );
+        settings(`Set, I, `entrant, d[2]);
+    );
+    jouer(); montrer(); (r != 0) ? erreur(r) : trop();
+));
+
+// Random : chaque réglage déplacé d'au plus x % de sa course ; au bout, il rebondit
+umod(`onRandom, M, function (x) local(i, a, b, u, v) (
+    i = 0;
+    while (i < size(regs)) (
+        a = regs[i + 1]; b = regs[i + 2]; v = umod(`get, M, regs[i]);
+        regs[i + 4] ? (
+            u = regs[i + 3] ? log(v / a) / log(b / a) : (v - a) / (b - a);       // sa place, de 0 à 1
+            u = abs(u + x / 100 * (rand(2) - 1));
+            (u > 1) ? (u = 2 - u);
+            v = regs[i + 3] ? a * (b / a) ^ u : a + (b - a) * u;
+            umod(`set, M, regs[i], v); regler(regs[i], v);
+        );
+        i += 5;
+    );
+));
+
+// Memory use : le choix est déjà gardé ("portion" le lit) ; il reste à relire le son
+umod(`onMemory, M, function (x, total, dyn, libre) local(q, r) (
+    plein() ? (
+        q = stralloc(); strcpy(q, call(`file, I, `son));
+        r = prendre(q); strfree(q);
+        (r != 0) ? ( vider(); erreur(r); ) : ( jouer(); montrer(); trop(); );
+    );
+));
+
+umod(`onHelp, M, function () (
+    umod(`help, M, `clear); umod(`help, M, `back, 0x10202C); umod(`help, M, `color, 0xE8F0F4);
+    umod(`help, M, `title, "Airain : un son fait sonner quatre résonateurs accordés");
+    umod(`help, M, "Déposez un fichier son sur la case Son ; clic droit : l'entrée de la piste, retirer le son",
+        "Les sons brefs, les chocs, les grains le font sonner le mieux",
+        "Unisson ... Grappe : l'accord des quatre résonateurs");
+    umod(`help, M, `title, "Les réglages");
+    umod(`help, M, "Hauteur, Écart : la note, et l'accord resserré (sous 1) ou étiré",
+        "Résonance : sa durée ; Brillance, Creux : les aigus, les graves qui s'éteignent plus vite",
+        "Métal : les canaux se mêlent, la note se dédouble, jusqu'à la plaque",
+        "Vibration : les canaux battent entre eux ; Glissé : le temps pour rejoindre une nouvelle hauteur");
+    umod(`help, M, `title, "Le menu Action");
+    umod(`help, M, "Save, Reload, Load : les présets ; l'étoile du titre : quelque chose a changé depuis",
+        "Random : les potentiomètres changés au hasard, sauf le Volume",
+        "Memory use : la part de la mémoire pour le son ; Remove : retirer l'outil, avec ou sans son son");
+    umod(`help, M, `show);
+));
+umod(`onKey, M, function (touche, ou, a, b, m) ( (touche == '?') ? ( umod(`help, M); 1; ) : 0; ));
+
+// ---- 5. le démarrage : au premier dépôt, l'instance n'existe pas, on la crée ; projet rouvert, on relit ses réglages
+
+(call(`param, I, `haut) == $undef) ? creer();
+var k = 0;
+while (k < size(regs)) ( umod(`set, M, regs[k], call(`param, I, regs[k])); k += 5; );
+// (L'outil retiré en gardant son son, puis déposé de nouveau : le son joue déjà, le module se remet sur On.)
+((call(`status, I, `lecteur) & 1) || (regl(`gent) > -120)) ? umod(`power, M, 1);
+accorder(); doser(); jouer(); montrer();
+print("CMGS Tools : le module \"Airain\" est prêt.");

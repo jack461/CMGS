@@ -119,6 +119,15 @@ viennent pas de CMGS). Du plus important au moins important ; les parties sont i
 - [x] Memory use (2026-12-28 ; déposer de nouveau les trois Grains, un son long dans chacun) : menu Action, Memory use, 10 % dans chaque module : la
       ligne d'aide dit ce qui est lu, le son repart ; le menu : le choix coché, « free now » ; Default rend la longueur ; Mute et Solo gardés (1.0,
       2.0) ; le projet enregistré, rouvert : le choix est là. Dans un module sans cette fonction, l'entrée est grise.
+- [ ] Airain (2026-12-29 ; Interstys, Tools…) : à l'oreille :
+      1. un son bref ou percussif, puis un son tenu ; les huit corps ; Hauteur, Écart, avec Glissé à 0 puis à 2 s ;
+      2. Métal de 0 à 100, Vibration ; Résonance à 60 s ; Creux, Brillance ; le Mix ; le niveau, d'un réglage à l'autre ;
+      3. clic droit sur la case Son, « Entrée de la piste » : il traite la piste ; revenir au fichier ; Off : la résonance s'éteint seule ;
+      4. Save, Load, Random, Help ; le projet enregistré, rouvert ; 2, 8 et 64 canaux (la charge du processeur) ; avec Averse en même temps.
+- [ ] « Remove… » unique (2026-12-29 ; déposer de nouveau Averse et Galets) : menu Studio, Action, « Remove a user module… », et le menu Action du module :
+      1. Averse joue, « The screen only » : le son continue ; Remove a user module… : Averse sous « Without a screen » ; Averse déposé de nouveau : son écran, sur On ;
+      2. l'écran seul, le projet enregistré, rouvert : Averse est toujours sous « Without a screen » ; l'y choisir : le son se tait ;
+      3. « The screen and its sound », coché : tout part, Galets continue ; 4. Espaces, Morphing : « Remove it », le projecteur est rendu.
 - [x] CMGS Tools (2026-12-29 ; relancer REAPER, pour le script auxiliaire 1.14 ; un projet neuf, une piste de 8 canaux) :
       1. Interstys, menu Studio, Tools… : Averse, Galets, Ressac, Squelette, sans préfixe ; en choisir un l'ouvre dans l'onglet ;
       2. un son (mono, puis stéréo) dans chacun ; les quatre jouent ensemble (Memory use à 10 %) ; Help ne parle plus de « Grains » ;

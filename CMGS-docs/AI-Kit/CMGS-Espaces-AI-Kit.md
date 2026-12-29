@@ -698,7 +698,7 @@ it registers the functions and may define the module too (the same script is not
 that receives a function from a script file takes that file as its script by itself (a line in the log says so).
 A module whose script is not found or not compiled shows it under its title (a clic runs it again).
 
-Deleting a user module (`UserModule "name" remove End`, or Studio > Action > Delete a user module...) gives its
+Deleting a user module (`UserModule "name" remove End`, or Studio > Action > Remove a user module...) gives its
 projectors back the state they had before it (configuration, mode, status, morphing); removing it from a tab does not.
 
 
@@ -1049,7 +1049,7 @@ settings blocks (hppos, Edit, MetaSurface, Sound Brush, Space, Listener ...).
 - **0912** (Game Master, Espaces, Interstys, ScriptMaster) Préset d’un module utilisateur : la fonction `onSave` a échoué, dure plus de 10 s, ou n’a pas rendu un `array(...)` de nombres, de chaînes et de symboles. Rien n’est écrit.
 - **0913** (Game Master, Espaces, Interstys, ScriptMaster) umod(`help ...) : forme incorrecte (`clear, `show, `hide, `title et un texte, des textes, `color ou `back et une couleur 0xRRGGBB).
 - **0914** (tous) settings(data( ... £ nom ... )) : aucune variable externe de ce nom (elle se déclare avant : ext nom = valeur), ou elle n’a pas de valeur, ou c’est un bloc ou une fonction. Un nombre, une chaîne ou un symbole est attendu.
-- **0916** (tous) umod(`instance, module [, `a [, `b ...]]) : les noms (symboles) de 1 à 4 instances, ou 0, sont attendus.
+- **0916** (tous) umod(`instance, module [, `a [, `b ...] [, `own]]) : les noms (symboles) de 1 à 4 instances, ou 0, sont attendus.
 - **0917** (Game Master, Espaces, Interstys, ScriptMaster) Menu Studio, Tools : la liste des outils n’a pas pu être lue : CMGS-auxiliary.eel ne tourne pas, est trop ancien (il faut la version 1.14 : relancer REAPER), ou est occupé.
 - **1001** (tous) Compilateur : mémoire insuffisante pour compiler.
 - **1002** (tous) Compilateur : débordement d'une table (par exemple un appel de plus de 250 arguments : pour une longue liste de constantes, employez `data`).

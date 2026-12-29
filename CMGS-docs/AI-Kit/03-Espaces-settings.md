@@ -405,5 +405,5 @@ it registers the functions and may define the module too (the same script is not
 that receives a function from a script file takes that file as its script by itself (a line in the log says so).
 A module whose script is not found or not compiled shows it under its title (a clic runs it again).
 
-Deleting a user module (`UserModule "name" remove End`, or Studio > Action > Delete a user module...) gives its
+Deleting a user module (`UserModule "name" remove End`, or Studio > Action > Remove a user module...) gives its
 projectors back the state they had before it (configuration, mode, status, morphing); removing it from a tab does not.

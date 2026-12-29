@@ -84,7 +84,7 @@ un service qui existe.
 7. **Il se retire** : tout ce qu'il a créé est rendu.
 8. **Il ne surprend pas** : un réglage extrême est permis, une explosion de niveau ne l'est pas ; sur Off, sa sortie devient vraiment nulle.
 
-La promesse 7 est tenue par le menu des outils (« Remove », plus loin dans ce chapitre). La promesse 6 ne l'est aujourd'hui que par des
+La promesse 7 est tenue par la commande « Remove… » (plus loin dans ce chapitre). La promesse 6 ne l'est aujourd'hui que par des
 lignes écrites à la main.
 
 ## Les briques
@@ -141,7 +141,7 @@ Averse et Galets, et c'est là que les cas imprévus arrivent (mono, trop long, 
 La case ne reçoit pas seulement un fichier : son clic droit choisit **la source** (section suivante).
 
 **4. Le cycle de vie.** Trois mots dans l'en-tête, `tool`, `version`, `needs` (l'application et sa version la plus ancienne), et deux
-entrées du menu Action : Update et Remove (Remove existe dans le menu des outils, sans que le script ait rien à déclarer). Le script déclare ce qu'il a créé ; l'application appelle sa fonction avec
+entrées du menu Action : Update et Remove (Remove existe : `` `own ``, une fois, dans le script). Le script déclare ce qu'il a créé ; l'application appelle sa fonction avec
 `` `new ``, `` `loaded `` ou `` `updated `` (le projet de la fonction de démarrage, plus haut dans le chapitre des modules
 utilisateurs, l'a déjà dessiné). Il faut l'écrire une fois pour toutes : les Grains déposés de nouveau ne refont pas leur
 algorithme, et toute correction du moteur doit aujourd'hui être doublée par un réglage.
@@ -284,7 +284,7 @@ un son en grains, un filtre, une réverbération. Il montre aussi, par sa longue
 
 | Point de départ | L'outil |
 |---|---|
-| existants | Averse, Galets, Ressac |
+| existants | Averse, Galets, Ressac, Airain |
 | recettes Reverb et Shimmer | un espace résonant, de la salle au gel infini |
 | recettes Matrix, Preset-Resonances | Airain : des résonateurs accordés : métal, cloche, accord |
 | recettes Flanger, Phaser, Chorus | un mouvement : un seul outil, plusieurs moteurs |
@@ -325,14 +325,8 @@ notés « (project) ». Un compositeur y met donc ses propres outils, sans rien 
 Le code : `umt_…` dans `mSL_UserPresets` ; la liste vient de `CMGS-auxiliary.eel` 1.14 (commande 35 : les fichiers d'un dossier d'après le début de
 leur nom). Erreur 0917.
 
-**Retirer un outil** (écrit le 29 décembre 2026) : au bas du même menu, le sous-menu « Remove » donne les modules utilisateurs installés, outils
-ou non. En choisir un ouvre un menu qui dit ce qui va partir, et n'agit que si l'on choisit « Remove it » : le module, et, dans Interstys, les
-instances qu'il pilote avec leurs lignes, leurs lecteurs, leurs écrivains et leurs effets, l'algorithme si aucune autre instance ne s'en sert, et
-les bus réservés. Une instance pilotée aussi par un autre module reste. Les présets et les sons, sur le disque, restent. Dans les autres
-applications, seul le module part : ce que son script a changé dans les réglages demeure.
-Limite : un script de l'outil qui tourne encore (une boucle, comme Semis) n'est pas arrêté ; son prochain appel à `umod` donne l'erreur 0892.
-Une fonction de l'outil appelée avant le retrait (``umod(`onRemove …)``) réglerait ce cas.
-Le code : `umt_Remove` et `umt_Graph` dans `mSL_UserPresets`, `umt_HostIns` et `umt_HostRsv` dans chaque application.
+**Retirer un outil** (écrit le 29 décembre 2026) : la commande « Remove… », commune à tous les modules utilisateurs ; voir « Module, outil,
+graphe », plus bas.
 
 Fait le 29 décembre 2026, sans souci des projets antérieurs (décision de l'auteur) ; les présets livrés et `Tools/Lib` attendent.
 
@@ -343,10 +337,10 @@ versions, mais trois outils différents. Ils auront trois noms : Averse, Galets,
 
 *Réflexion, 29 décembre 2026. Le constat vient de l'auteur : un outil est aussi un module
 utilisateur ; « Remove » supprime tout ce qu'il utilise, « Delete a user module » ne retire que son écran. Le même jour,
-l'auteur a retenu les directions B et C, et répondu à la première question : oui, on veut parfois garder le son. Rien n'est encore écrit
-dans le code.*
+l'auteur a retenu les directions B et C, et répondu à la première question : oui, on veut parfois garder le son. C'est
+écrit (« La commande « Remove… » »).*
 
-### Ce que font les commandes aujourd'hui
+### Ce que faisaient les commandes
 
 | Commande | L'écran | Le graphe (Interstys) | Un projecteur emprunté (Espaces) | Les scripts en marche |
 |---|---|---|---|---|
@@ -397,25 +391,29 @@ Dans tous les cas, deux points sont utiles :
 - **les orphelins** : montrer les instances et les bus réservés qui n'ont plus de façade, et proposer de les retirer ;
 - **les scripts** : ``umod(`onRemove …)``, pour qu'un module arrête ses boucles et rende ce qu'il a emprunté.
 
-### Ce que cela donnerait (proposé)
+### La commande « Remove… » (écrite le 29 décembre 2026)
 
-« Remove… » ouvre un menu qui nomme ce que le module utilise :
+Une seule commande, à deux endroits : le menu Studio, Action, « Remove a user module… », et le menu Action du module, « Remove… ». « Delete a user
+module » et le sous-menu de « Tools… » ont disparu. Elle nomme ce que le module utilise, et demande :
 
 ```
 Remove Averse
    The screen only : the sound goes on
-   The screen and its sound : instance averse (4 lines, 4 readers, 8 effects), bus 64
+ ✓ The screen and its sound : its instance averse (lines : 4, writers : 0, readers : 4, effects : 8), its bus 64
 ```
 
-- **Un module qui possède son graphe** : les deux choix, le second coché (celui que l'on attend d'un outil).
-- **Un module qui pilote sans posséder** : le premier est coché ; le second dit que l'instance n'est pas à lui.
-- **Un module sans graphe** : un seul choix, « Remove it ».
-- **La propriété** se dirait là où le script nomme déjà son instance : ``umod(`instance, M, `averse, `own)``. Sans `` `own ``, il pilote.
-  Un bus réservé au nom du module lui appartient déjà.
-- **Garder le son** fait volontairement une instance sans écran. Elle reste visible au bas du même menu, « Without a screen : averse », d'où
-  on peut la retirer. Déposer l'outil de nouveau lui rend son écran, comme aujourd'hui.
-- **La propriété survit à l'écran** : elle est gardée avec l'instance, dans le projet ; sinon on ne saurait plus d'où vient l'orphelin.
-- ``UserModule "X" remove End`` ne demande rien : il garde son effet actuel, l'écran seul. Un mot de plus, `all`, retirerait tout.
+- **Un module qui possède son graphe** : le second choix est coché. ``umod(`instance, M, `averse, `own)`` le dit ; un bus réservé au nom du module
+  est à lui aussi.
+- **Un module qui pilote sans posséder** : le premier est coché ; le second dit que l'instance n'est pas à lui. Une instance que pilote aussi un
+  autre module ne part pas, sauf si le module retiré la possède.
+- **Un module sans graphe** : un seul choix, « Remove it ». Dans Espaces, les projecteurs empruntés sont rendus.
+- **Le son gardé** : l'instance reste dans le menu, sous « Without a screen », au nom de son outil. On peut l'y retirer ; déposer l'outil de nouveau
+  lui rend son écran, sur On si le son joue.
+- **La propriété est gardée avec l'instance**, dans le projet (l'enregistrement `rsv1` : type 2).
+- ``UserModule "X" remove End``, dans un script, ne demande rien : l'écran seul, comme avant.
+- Les présets et les sons, sur le disque, restent toujours. Une boucle du module encore en marche n'est pas arrêtée (``umod(`onRemove …)``, proposé).
+
+Le code : `umt_Graph`, `umt_Remove`, `umt_RmMenu` dans `mSL_UserPresets` ; `umt_HostIns`, `umt_HostRsv`, `umt_HostOwn`, `umt_HostOwned` dans chaque application.
 
 ### Ce qu'il faut trancher
 
@@ -450,7 +448,8 @@ Et noter la réponse ici, même en une ligne :
 | 2026-12-29 | l'auteur, après le menu Tools | retirer un outil et tout son graphe | faite |
 | 2026-12-29 | la boucle d'un outil retiré | ``umod(`onRemove …)`` : l'outil arrête ses scripts | proposé |
 | 2026-12-29 | l'auteur, -54 dB sur le canal 1, Averse et Galets sur Off (une valeur figée dans le câble d'un lecteur arrêté : corrigé dans Interstys) | l'essai de silence, dans la liste d'essais ; à rendre automatique | faite (à la main) ; proposé |
-| 2026-12-29 | l'auteur, Delete et Remove | la propriété d'un graphe ; une seule commande pour retirer ; les orphelins | décidé (B et C), à écrire |
+| 2026-12-29 | l'auteur, Delete et Remove | la propriété d'un graphe ; une seule commande pour retirer ; les orphelins | faite |
+| 2026-12-29 | Airain | la source d'une case, écrite une première fois à la main (fichier ou entrée de la piste) ; un fichier mono étendu à tous les canaux (Math, `bchan One`) | à abstraire dans `sound` |
 | 2026-12-29 | les GRM Tools | glisser entre présets, agitation, surface `xy` | proposé |
 
 ## Le lien avec les méta-algorithmes
@@ -468,6 +467,11 @@ Construire deux ou trois outils avant d'écrire ces couches dira lesquelles sont
    avec elles, et mesurer ce que leur texte a perdu.
 3. **L'élément `sound` et le cycle de vie** : le fichier d'abord, puis l'entrée de la piste, puis la sortie d'un autre outil.
 4. **Un outil nouveau : les résonateurs accordés**, faits des recettes Matrix, en suivant la méthode : c'est elle que l'on essaie, autant que l'outil.
+   Airain 1.0 est écrit (29 décembre 2026), à écouter. Quatre effets Matrix à retards égaux, un par note de l'accord. Ce que les mesures ont appris :
+    - la matrice Householder ou Hadamard des recettes ne convient pas à un peigne accordé : elle éteint, ou décale d'une octave, ce que les canaux ont en
+      commun (un son mono) ; la matrice Ring garde l'énergie, et dédouble la note ;
+    - un passe-haut à 20 Hz dans la boucle divise par deux la durée de résonance à 200 Hz : au minimum, il est coupé ;
+    - les réglages de l'écran sont gardés dans l'instance, en paramètres sans effet : l'écran retiré puis remis les retrouve.
 5. **Glisser entre présets**, écrit pour plusieurs présets pondérés ; puis la surface de présets, l'agitation et la surface `xy`.
 6. **Un outil par application**, puis un chapitre « CMGS Tools » dans le manuel général.
 
