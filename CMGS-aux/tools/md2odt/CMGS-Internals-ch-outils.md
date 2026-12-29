@@ -454,7 +454,7 @@ Et noter la réponse ici, même en une ligne :
 | 2026-12-29 | l'auteur, sur Airain | un clic sur la case Son : du fichier à l'entrée de la piste, et retour ; règle commune aux cases de son qui ont une source (dans les Grains, le clic reste Off, Play, Solo, Mute) | faite dans Airain ; à reprendre dans `sound` |
 | 2026-12-29 | l'auteur, le corps Random d'Airain | un tirage gardé dans l'instance et les présets : un choix au hasard que l'on peut retrouver | à la main dans Airain |
 | 2026-12-29 | l'auteur, un enregistrement d'Airain décalé de zéro | l'essai de la composante continue et des moins de 20 Hz, à côté de l'essai de silence, pour tout outil qui réinjecte | proposé |
-| 2026-12-29 | l'auteur, un fréquencemètre | la hauteur d'un son (`mSL_FreqMeter`, partagé entre applications) : l'effet, et ``call(`freq …)`` | étape 1 faite ; étape 2, une sortie de commande (un outil qui s'accorde sur ce qu'il reçoit) ; étape 3, les partiels d'un accord |
+| 2026-12-29 | l'auteur, un fréquencemètre | la hauteur d'un son (`mSL_FreqMeter`, partagé entre applications) : l'effet, et ``call(`freq …)`` | étapes 1 et 2 faites (la mesure ; la sortie Pitch, en octaves) ; un outil qui s'accorde sur ce qu'il reçoit : proposé ; étape 3, les partiels d'un accord |
 | 2026-12-29 | les GRM Tools | glisser entre présets, agitation, surface `xy` | proposé |
 
 ## Le lien avec les méta-algorithmes

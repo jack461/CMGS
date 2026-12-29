@@ -127,8 +127,8 @@ viennent pas de CMGS). Du plus important au moins important ; les parties sont i
       5. (1.2) la sortie d'« accord » enregistrée dans une ligne reste centrée sur zéro ; des grains de cette ligne réinjectés dans « entree » à
          -40, puis -27 dB : plus de très basses fréquences qui s'emballent.
 - [ ] Fréquencemètre (2026-12-29 ; un effet, type « Frequency meter ») : la source, une voix ou un instrument seul : la note, les cents, lisibles, avec
-      1, 2, 8 et 64 canaux, dans un panneau étroit ; + et - ; un silence, un bruit : « -- » ; A4, Level, Clarity au clavier, clic droit : le défaut ; le
-      projet rouvert.
+      1, 2, 8 et 64 canaux, dans un panneau étroit ; + et - ; un silence, un bruit : « -- » ; A4, Level, Clarity au clavier, clic droit : le défaut ; Out : Pitch
+      vers la fréquence d'un filtre (Oct, profondeur 1, 440 Hz) : il suit la voix ; Glide ; le projet rouvert.
 - [ ] « Remove… » unique (2026-12-29 ; déposer de nouveau Averse et Galets) : menu Studio, Action, « Remove a user module… », et le menu Action du module :
       1. Averse joue, « The screen only » : le son continue ; Remove a user module… : Averse sous « Without a screen » ; Averse déposé de nouveau : son écran, sur On ;
       2. l'écran seul, le projet enregistré, rouvert : Averse est toujours sous « Without a screen » ; l'y choisir : le son se tait ;
