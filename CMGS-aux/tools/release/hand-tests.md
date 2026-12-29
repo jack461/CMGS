@@ -116,7 +116,7 @@ viennent pas de CMGS). Du plus important au moins important ; les parties sont i
       agissent aussitôt ; les touches « p » et « ? » ; menu Action : Save, Load, Random, l'étoile ; le menu Studio : le sous-menu User, les
       autres modules (ajouter, retirer, monter, descendre), Action > Delete a user module ; le projet enregistré, rouvert : les valeurs. Un
       groupe joué par Auto Play pendant ce temps : pas de trou.
-- [ ] Memory use (2026-12-28 ; déposer de nouveau les trois Grains, un son long dans chacun) : menu Action, Memory use, 10 % dans chaque module : la
+- [x] Memory use (2026-12-28 ; déposer de nouveau les trois Grains, un son long dans chacun) : menu Action, Memory use, 10 % dans chaque module : la
       ligne d'aide dit ce qui est lu, le son repart ; le menu : le choix coché, « free now » ; Default rend la longueur ; Mute et Solo gardés (1.0,
       2.0) ; le projet enregistré, rouvert : le choix est là. Dans un module sans cette fonction, l'entrée est grise.
 - [x] Modules utilisateurs dans ScriptMaster (2026-12-28) : déposer `Tuto-04-Pulsation.mSL` : le module s'ouvre ; Départ : les pas s'allument l'un après l'autre ; Tempo, Hasard, Pas agissent aussitôt ; Arrêt ; les touches « p » et « ? » ; menu Action : Help, Save, Load, Random, Identification ? ; enregistrer, fermer, rouvrir : le module est là, à l'arrêt, avec ses valeurs (Tempo, Hasard, Pas), même sans Save ; menu Studio, Action, Delete a user module.
