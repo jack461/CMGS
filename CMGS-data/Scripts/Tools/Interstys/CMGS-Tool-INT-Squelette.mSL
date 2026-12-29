@@ -1,0 +1,184 @@
+// Squelette (CMGS Tools, Interstys ; version 1.0) : le point de départ d'un outil. Il marche tel quel : un son en grains, un filtre, une
+// réverbération, sur tous les canaux de la piste. Copiez ce fichier sous un autre nom, puis changez, dans la copie :
+//   - "Squelette", le nom du module, partout (il apparaît à l'écran et dans le nom des présets) ;
+//   - squelet, le nom de l'instance, et SqueletA, celui de l'algorithme (8 lettres au plus) ;
+//   - les parties 1 à 3. Les parties 4 et 5 changent peu.
+//
+// Pour tout retirer : settings(data( UserModule "Squelette" remove End  Free Instance squelet ));
+
+// ---- 1. le moteur : ce que l'on entend. Il ne sait rien de l'écran.
+
+function creer() (
+    settings(data(
+        Interstys
+        Algorithm SqueletA
+            output sortie
+            param taille 150 10 5000
+            param dens 12 0.1 100
+            param vit 1 0.1 4
+            param f0 8000 40 20000
+            param niveau -6 -60 12
+            param canaux 2 1 128
+            param duree 3 0.1 60
+            param mixrev 25 0 100
+            Line son  length 1  chan 2
+            Reader lecteur  line son  mode Grains  loop loop  outchan canaux  out Own  vol niveau  status Paused
+                   size taille  sizernd 1.5  density dens  speed vit  speedrnd 1.1  plateau 20  fadein 50
+            Effect filtre type Filter  chan canaux  source Reader lecteur  mode LP  freq f0  q 0.707  stages 2
+            Effect reverb type Reverb  chan canaux  source Effect filtre  decay duree  mix mixrev  out sortie
+        End
+        Instance squelet SqueletA  sortie Out:0
+    ));
+);
+
+// ---- 2. la façade : ce que l'on voit. Les potentiomètres portent le nom du paramètre qu'ils règlent.
+
+settings(data(
+UserModule "Squelette"  show  power Off own
+    text   aide     "Déposez un fichier son sur la case Son."
+    pad    son      "Son"
+    pad    act      "Action"  beside  presets
+    dial   taille   groups 1  label "Taille"  min 10   max 5000   default 150   scale log  fmt "%.0f ms"
+    dial   dens     label "Densité"           min 0.1  max 100    default 12    scale log  fmt "%.1f /s"
+    dial   vit      label "Vitesse"           min 0.1  max 4      default 1     scale log  fmt "%.2f"
+    dial   f0       label "Filtre"            min 40   max 20000  default 8000  scale log  fmt "%.0f Hz"
+    dial   duree    label "Réverb durée"      min 0.1  max 60     default 3     scale log  fmt "%.1f s"
+    dial   mixrev   label "Mix (%)"           min 0    max 100    default 25    fmt "%.0f"
+    dial   niveau   label "Volume"            min -60  max 12     default -6    fmt "%.1f dB"
+End
+));
+wait(0.5);    // Interstys installe le module
+
+var M = "Squelette";
+var I = `squelet;
+
+// les réglages : nom, minimum, maximum, 1 si l'échelle est logarithmique, 1 si Random peut le changer (comme dans UserModule)
+var regs = data(`taille 10 5000 1 1  `dens 0.1 100 1 1  `vit 0.1 4 1 1  `f0 40 20000 1 1  `duree 0.1 60 1 1  `mixrev 0 100 0 1  `niveau -60 12 0 0);
+
+// ---- 3. les liens : de la façade au moteur
+
+function aide(s) ( umod(`set, M, `aide, s); );
+function plein() ( strlen(call(`file, I, `son)) > 0; );
+
+// un réglage : le paramètre du même nom prend sa valeur. C'est ici que l'on calcule, si un potentiomètre règle plusieurs choses.
+function regler(nom, v) ( settings(`Set, I, nom, v); );
+
+// autant de canaux que la piste ; en route si le module est On et si un son est là
+function jouer() local(n) (
+    n = max(1, min(128, num_ch()));
+    (n != call(`param, I, `canaux)) ? settings(`Set, I, `canaux, n);
+    settings(`Reader, I, `:, `lecteur, `status, (umod(`power, M) && plein()) ? `Reading : `Paused);
+);
+
+// le nom du fichier p, sans son dossier ("|" sépare les cases d'un pad : un tiret à sa place)
+function nom(p) local(i, c, s) (
+    s = stralloc(); strcpy(s, ""); i = 0;
+    while (i < strlen(p)) (
+        c = strgetch(p, i, 'cu');
+        (c == 124) ? (c = 45);
+        (c == 47) ? strcpy(s, "") : strsetch(s, strlen(s), c, 'cu');      // (47 : le code de "/")
+        i += 1;
+    );
+    s;
+);
+
+function montrer() local(n) (
+    plein() ? ( n = nom(call(`file, I, `son)); umod(`set, M, `son, n); strfree(n); ) : umod(`set, M, `son, "Son");
+    umod(`set, M, `son, -1);        // (aucune case allumée)
+    aide(!plein() ? "Déposez un fichier son sur la case Son." : !umod(`power, M) ? "À l'arrêt : le bouton avant le titre." : "En route.");
+);
+
+// ---- 4. les services
+
+// le son retiré : un nom de fichier vide rend sa mémoire
+function vider() ( settings(`Line, I, `:, `son, `file, ""); jouer(); montrer(); );
+
+// la part de la mémoire pour le son, en % : le choix du menu Action, Memory use ; sans choix (0), 20
+function portion() local(d) ( d = umod(`memory, M); (d[0] > 0) ? d[0] : 20; );
+
+// le fichier q lu (son début, s'il est trop long) : 0, ou une erreur, dite en mots simples
+function prendre(q) local(r) (
+    r = settings(`Line, I, `:, `son, `file, q, `maxmem, portion());
+    // plus assez de mémoire pour l'ancien son et le nouveau ensemble : on retire l'ancien, et l'on recommence
+    (r == 2610) ? ( vider(); wait(1.5); r = settings(`Line, I, `:, `son, `file, q, `maxmem, portion()); );
+    r;
+);
+function erreur(r) (
+    aide(sprintf(0, "Erreur %04d : %s.", r, (r == 2610) ? "pas assez de mémoire" :
+        (r == 2770) ? "fichier introuvable, ou format que JSFX ne lit pas" : (r == 2773) ? "fichier incomplet" : "ce fichier n'a pas pu être lu"));
+);
+function trop() local(s) (
+    s = call(`maxlen, I, `son);
+    (s > 0) ? aide(sprintf(0, "Fichier trop long : seules ses %d premières secondes sont lues.", s));
+);
+
+// un son déposé, la case, le bouton On/Off
+umod(`on, M, `son, -1, `drop, function (ev) local(q, r) (
+    q = stralloc(); strcpy(q, ev[`val]);       // (une copie du chemin, à nous : on va peut-être attendre)
+    r = prendre(q); strfree(q);
+    (r == 0) ? ( umod(`power, M, 1); jouer(); montrer(); trop(); ) : ( montrer(); erreur(r); );
+));
+umod(`on, M, `son, -1, `left, function (ev) ( montrer(); ));
+umod(`on, M, `son, -1, `right, function (ev) (
+    (plein() && (umod(`menu, M, "Retirer le son") == 1)) ? ( vider(); umod(`changed, M); ) : montrer();
+));
+umod(`on, M, `power, function (ev) ( jouer(); montrer(); ));
+umod(`handler, M, function (ev) ( regler(ev[`elem], ev[`val]); ));
+umod(`instance, M, I);      // (le module Patch nomme cet outil, et l'ouvre)
+
+// les présets : Interstys garde les potentiomètres ; ces deux fonctions, le fichier (d : un numéro de version, le chemin)
+umod(`onSave, M, function () ( array(1, call(`file, I, `son)); ));
+umod(`onLoad, M, function (d) local(r) (
+    r = 0;
+    (d != $undef) ? (
+        (strlen(d[1]) == 0) ? ( plein() ? vider(); ) :
+        (strcmp(d[1], call(`file, I, `son)) != 0) ? ( r = prendre(d[1]); (r != 0) ? vider(); );
+    );
+    jouer(); montrer(); (r != 0) ? erreur(r) : trop();
+));
+
+// Random : chaque réglage déplacé d'au plus x % de sa course ; au bout, il rebondit
+umod(`onRandom, M, function (x) local(i, a, b, u, v) (
+    i = 0;
+    while (i < size(regs)) (
+        a = regs[i + 1]; b = regs[i + 2]; v = umod(`get, M, regs[i]);
+        regs[i + 4] ? (
+            u = regs[i + 3] ? log(v / a) / log(b / a) : (v - a) / (b - a);       // sa place, de 0 à 1
+            u = abs(u + x / 100 * (rand(2) - 1));
+            (u > 1) ? (u = 2 - u);
+            v = regs[i + 3] ? a * (b / a) ^ u : a + (b - a) * u;
+            umod(`set, M, regs[i], v); regler(regs[i], v);
+        );
+        i += 5;
+    );
+));
+
+// Memory use : le choix est déjà gardé ("portion" le lit) ; il reste à relire le son
+umod(`onMemory, M, function (x, total, dyn, libre) local(q, r) (
+    plein() ? (
+        q = stralloc(); strcpy(q, call(`file, I, `son));
+        r = prendre(q); strfree(q);
+        (r != 0) ? ( vider(); erreur(r); ) : ( jouer(); montrer(); trop(); );
+    );
+));
+
+umod(`onHelp, M, function () (
+    umod(`help, M, `clear); umod(`help, M, `back, 0x10202C); umod(`help, M, `color, 0xE8F0F4);
+    umod(`help, M, `title, "Squelette : un son en grains, un filtre, une réverbération");
+    umod(`help, M, "Déposez un fichier son sur la case Son ; clic droit : le retirer",
+        "Taille, Densité, Vitesse : la durée des grains, leur nombre par seconde, leur hauteur");
+    umod(`help, M, `title, "Le menu Action");
+    umod(`help, M, "Save, Reload, Load : les présets ; l'étoile du titre : quelque chose a changé depuis",
+        "Random : les potentiomètres changés au hasard, sauf le Volume",
+        "Memory use : la part de la mémoire pour cet outil ; à réduire pour en avoir plusieurs à la fois");
+    umod(`help, M, `show);
+));
+umod(`onKey, M, function (touche, ou, a, b, m) ( (touche == '?') ? ( umod(`help, M); 1; ) : 0; ));
+
+// ---- 5. le démarrage : au premier dépôt, l'instance n'existe pas, on la crée ; projet rouvert, on relit ses réglages
+
+(call(`param, I, `taille) == $undef) ? creer();
+var k = 0;
+while (k < size(regs)) ( umod(`set, M, regs[k], call(`param, I, regs[k])); k += 5; );
+jouer(); montrer();
+print("CMGS Tools : le module \"Squelette\" est prêt.");

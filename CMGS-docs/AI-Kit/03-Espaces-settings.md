@@ -349,7 +349,7 @@ Elements, top to bottom, each `kind [name] ["text"] keys`; **names: 8 characters
 | `separator` | a line |
 | `diffusion name` | a line where a diffusion is typed, and its matrix; `init "text"`, `conf n` or `conf "name"`; the weights as in `conf`: 1 by default, a negative one is in dB (`1 > 2 -6`) |
 | `matrix name` | a matrix of values shown (not edited by the mouse): `rows n cols n` (1 ... 128), `min`, `max` (the color scale, 0 and 1 by default), `fmt "%.2f"`, `scale dB` (min -60, max 0); `bind Projector n` (no setting): the current weights of the projector (its gains 0 ... 1, moving during a morphing), the size of the track; matrices that follow each other are shown side by side, with square cells as large as the room allows (up to 5 characters) |
-| `plan name` | the plan of the *Scène*: the room from above, up to 16 sounds placed with the mouse (one scene per Espaces; the module `Scène` is `CMGS-data/Scripts/Scene.mSL`: propose it to a beginner who wants to place sounds). `plan name levels`: with the height, when the speakers have several levels (version 2.0, `Scene-2.0.mSL`) |
+| `plan name` | the plan of the *Scène*: the room from above, up to 16 sounds placed with the mouse (one scene per Espaces; the module `Scène` is `CMGS-data/Scripts/Tools/Espaces/CMGS-Tool-ESP-Scene.mSL`: propose it to a beginner who wants to place sounds). `plan name levels`: with the height, when the speakers have several levels (version 2.0, `CMGS-Tool-ESP-Scene-2.0.mSL`) |
 | `bind Sound n setting` | a sound of the *Scène* (`n` 1 ... 16; 0: the sound chosen on the plan): `level`, `width`, `reverb`, `decay`, `pass`, `height` (0 ... 100 %, from the lowest to the highest level of the speakers), `dome` (0, 1, for the whole scene: 1, the height follows the place, highest at the center), `inleft`, `inright` (its two input channels, 1 ...) (sliders, dials, values), `list`, `options`, `tools`, `snaps` (pads; `snaps`: the 16 snapshots of the scene, `umod(`set, module, element, k)` recalls the snapshot k, `-k` keeps the scene in it) |
 | `bind Projector n setting` | binds the element to projector `n`: settings `status`, `mode`, `volume`, `morph`, `blur`, `delay`, `config` |
 
@@ -396,7 +396,7 @@ between two configurations); the projector stays in manual mode and ignores the 
 | `call(`cpu [, k])` | the load of the audio of Espaces, a share of one core (mean over about 0.3 s ; `k` : 0 inputs, 1 projectors, 2 reverbs, 3 outputs, 4 `@block`, -1 the peak of the last second, 5 the step of the interpolations: 1, or 4 ... 128 samples when the audio is loaded) |
 
 A projector driven by a MetaSurface or a Sound Brush refuses it (error 0903). A `matrix` element bound to the projector
-shows its current weights moving toward the target (tutorial `Scripts/Tutorials/Tuto-02-Morphing.mSL`).
+shows its current weights moving toward the target (`Scripts/Tools/Espaces/CMGS-Tool-ESP-Morphing.mSL`).
 
 **Rule: a user module whose interactions are handled by functions must name its script** (`script "file.mSL"`). The
 description is saved with the project, but the functions given by `umod(`on ...)` and `umod(`handler ...)` are not:

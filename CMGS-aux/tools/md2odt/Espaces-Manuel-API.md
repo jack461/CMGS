@@ -219,8 +219,8 @@ wait(10);
 call(`target, 2, 0);
 ```
 
-Un élément ``matrix`` d'un module utilisateur, lié au projecteur, en montre les poids qui glissent vers la cible. Le
-tutoriel CMGS-data/Scripts/Tutorials/Tuto-02-Morphing.mSL en est un exemple complet (des cibles calculées, une
+Un élément ``matrix`` d'un module utilisateur, lié au projecteur, en montre les poids qui glissent vers la cible. L'outil
+CMGS-data/Scripts/Tools/Espaces/CMGS-Tool-ESP-Morphing.mSL en est un exemple complet (des cibles calculées, une
 configuration choisie dans un menu, la taille qui suit la piste).
 
 ## L'opération trajectory
@@ -270,7 +270,7 @@ Un module utilisateur est un module construit par un script : des textes, des pa
 des valeurs, des lignes de diffusion et des matrices, de haut en bas. On le choisit ensuite dans le sous-menu User du
 menu des panneaux, comme un module d'Espaces ; il est sauvé avec le projet. Ses éléments peuvent être liés aux réglages
 d'un projecteur (ils les montrent et les changent sans script), ou conduits par les fonctions d'un script, appelées à
-chaque geste. Le module Scène (CMGS-data/Scripts/Scene.mSL et Scene-2.0.mSL) et les tutoriels de CMGS-data/Scripts/Tutorials en sont des
+chaque geste. Le module Scène (CMGS-data/Scripts/Tools/Espaces/, CMGS-Tool-ESP-Scene.mSL et CMGS-Tool-ESP-Scene-2.0.mSL) et les tutoriels de CMGS-data/Scripts/Tutorials en sont des
 exemples.
 
 ### La description
@@ -319,7 +319,7 @@ l'ordre Active, Mute, Solo, Off), ``mode`` (Manual, Random 1 à 16, Hyper Slider
 projecteur sans réglage lui donne la ligne tapée ; une matrice liée au projecteur en montre les poids actuels. ``bind
 Sound n réglage`` lie l'élément à un son de la Scène (n de 1 à 16 ; 0 : le son choisi sur le plan) : ``level``,
 ``width``, ``reverb``, ``height`` (0 à 100 %), ``dome`` (0 ou 1, pour toute la scène), ``decay``, ``pass``, ``inleft``, ``inright``, et les pads ``list``, ``options``, ``tools``,
-``snaps`` (voir les scripts Scene.mSL et Scene-2.0.mSL).
+``snaps`` (voir les scripts CMGS-Tool-ESP-Scene.mSL et CMGS-Tool-ESP-Scene-2.0.mSL).
 
 Un geste sur un élément lié agit sans script. Tout geste sur un module (un curseur aussi) met le projecteur de sa
 diffusion en route, en mode Manual ; la définition du module, elle, ne change rien.

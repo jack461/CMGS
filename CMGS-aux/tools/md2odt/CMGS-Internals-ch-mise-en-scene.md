@@ -346,8 +346,8 @@ voulu : deux gestes simples s'apprennent mieux qu'un geste à trois dimensions a
 
 ### La Scène 2.0 : l'échelle est écrite
 
-*22 décembre 2026.* L'auteur garde la première version sous le nom de **Scène 1.0** (`Scene.mSL`, inchangée ; étiquette git `scene-1.0`). La hauteur
-appartient à la **Scène 2.0** (`Scene-2.0.mSL`). Le moteur est commun : la clé `levels` de l'élément `plan` choisit la 2.0. Sans elle, les gains de la
+*22 décembre 2026.* L'auteur garde la première version sous le nom de **Scène 1.0** (`CMGS-Tool-ESP-Scene.mSL`, inchangée ; étiquette git `scene-1.0`). La hauteur
+appartient à la **Scène 2.0** (`CMGS-Tool-ESP-Scene-2.0.mSL`). Le moteur est commun : la clé `levels` de l'élément `plan` choisit la 2.0. Sans elle, les gains de la
 1.0 sont les mêmes qu'avant, ce qui a été mesuré. Les deux modules portent le même nom : déposer l'un remplace l'autre, et les sons restent.
 
 | Élément | Réalisation |
@@ -506,7 +506,7 @@ Quatre ajouts principaux sont donc nécessaires dans Espaces, et tous serviront 
    Les modules Space A à D en profiteront.
 4. **Les curseurs `Ctl`** : lus par la Scène, et écrits par `slider_automate`, comme le fait déjà Interstys. *(fait pour `Ctl 61`)*
 
-La description du module (`CMGS-data/Scripts/Scene.mSL`) :
+La description du module (`CMGS-data/Scripts/Tools/Espaces/CMGS-Tool-ESP-Scene.mSL`) :
 
 ```
 UserModule "Scène"  power On  columns 8  show

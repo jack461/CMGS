@@ -788,7 +788,7 @@ Une matrice liée au projecteur montre alors le chemin de ses poids vers la cibl
 2. `umod(`bind ...)` : un bloc du script, un projecteur, 0. Écrit le 16 décembre 2026.
 3. Le mode Cible (`call(`target ...)` : `tg_Take`, `tg_Publish`, `tg_BlockHook`, `tg_Release` dans Espaces.jsfx-inc ;
    l'alerte 6 des vues MetaSurface et Sound Brush), test Ex-3031. Écrit le 16 décembre 2026.
-4. Le tutoriel `CMGS-data/Scripts/Tutorials/Tuto-02-Morphing.mSL` (le module « Morphing » : un pad de cibles, le temps,
+4. L'outil `CMGS-data/Scripts/Tools/Espaces/CMGS-Tool-ESP-Morphing.mSL` (le module « Morphing » : un pad de cibles, le temps,
    les poids actuels du projecteur 1 et la cible), l'AI Kit ; le manuel reste à mettre à jour par l'auteur.
 
 Après le premier essai de l'auteur (16 décembre 2026) : des cases de 14 points au plus par défaut (une matrice trop haute
@@ -879,21 +879,21 @@ noms des modules ; elle est incluse avant `mkModuleMenu`. Sa partie 2 donne les 
 
 ### Le tutoriel
 
-`CMGS-data/Scripts/Tutorials/Tuto-03-Grains-1.0.mSL` : quatre cases où déposer des sons, quatre lecteurs en grains, un Mixer, quatre
+`CMGS-data/Scripts/Tools/Interstys/CMGS-Tool-INT-Averse.mSL` : quatre cases où déposer des sons, quatre lecteurs en grains, un Mixer, quatre
 filtres pour trois bandes, 1 à 16 canaux par bande, une Reverb. Les bandes vont dans le bus 48, dont les canaux se suivent
 (« Séparées ») ou se superposent (« Ensemble ») ; la Reverb le lit en entier, et l'envoie dans `Out`.
 
-`Tuto-03-Grains-2.0.mSL` (Grains 2.0) : le même, avec quatre potentiomètres sous chaque case (`groups 4`), propres à chaque lecteur : taille,
-densité, vitesse, gain (`vol`). « Niveau » est devenu le gain des quatre entrées du Mixer. Module « Grains 2 », instance `grains2`, bus 47 : il
-peut servir à côté de Grains 1.0, (`Tuto-03-Grains-1.0.mSL`).
+`CMGS-Tool-INT-Galets.mSL` : le même, avec quatre potentiomètres sous chaque case (`groups 4`), propres à chaque lecteur : taille,
+densité, vitesse, gain (`vol`). « Niveau » est devenu le gain des quatre entrées du Mixer. Module « Galets », instance `galets`, bus 47 : il
+peut servir à côté d'Averse.
 
 Dans les deux (2026-12-28), un effet Scramble, à ses valeurs par défaut, suit le filtre du médium et un autre celui de l'aigu : en
-« Ensemble », les trois bandes d'un même canal se recombinaient presque exactement en leur signal d'origine. Le script de Grains 1.0 ne
+« Ensemble », les trois bandes d'un même canal se recombinaient presque exactement en leur signal d'origine. Le script d'Averse ne
 reprend plus les instances de ses versions antérieures.
  Les curseurs portent le nom des paramètres de l'algorithme ; une seule ligne les relie tous. Test
 Ex-1071.
 
-`Tuto-03-Grains-3.0.mSL` (Grains 3.0, 2026-12-27) : un seul son, lu en allers-retours (type de boucle `bounce`), séparé en quatre bandes
+`CMGS-Tool-INT-Ressac.mSL` (2026-12-27) : un seul son, lu en allers-retours (type de boucle `bounce`), séparé en quatre bandes
 écrites sans fin dans quatre lignes courtes, d'où quatre lecteurs en mode Grains tirent leurs grains. Les réglages de l'écran (moyennes et balances)
 sont des paramètres que l'algorithme n'emploie pas : ils sont gardés avec le projet, et le script en déduit les réglages de chaque lecteur.
 
@@ -901,12 +901,12 @@ sont des paramètres que l'algorithme n'emploie pas : ils sont gardés avec le p
 
 Un module dont un pad porte la clé `presets` a des présets : la dernière case de ce pad devient le menu Action (Save, Save N°, Reload, Load N°,
 Set identification), qu'un clic droit sur le titre du module ouvre aussi. Un préset est un fichier du dossier Data du projet,
-`CMGS-INT-Grains_1-Preset-3.mSL` : l'application (INT, ESP, SCM), le module, l'identification (« Preset » par défaut), le numéro (1 à 32). Il est cherché
+`CMGS-INT-Averse-Preset-3.mSL` : l'application (INT, ESP, SCM), le module, l'identification (« Preset » par défaut), le numéro (1 à 32). Il est cherché
 dans le projet, puis dans `REAPER/Data/CMGS-data/Presets` ; il n'est écrit que dans le projet, par `CMGS-auxiliary.eel`.
 
 ```
 settings(data(
-UserModule "Grains 1"  preset 3 "Preset"
+UserModule "Averse"  preset 3 "Preset"
     taille 150
     place 1
     onLoad  1 "<ProjectDir>/Media/pluie.wav" 1
@@ -965,25 +965,25 @@ Une variable dans un `data` (28 décembre 2026) : `£ nom` est remplacé par la 
 chaîne ou un symbole, avant l'analyse de `settings` : dans tous les blocs, dans toutes les applications (`mSL_DataExt`, appelée par l'évaluateur). La
 valeur est lue à chaque exécution. Erreur 0914. Les variables `ext` sont communes à tous les scripts d'un plugin : un nom propre à chaque module.
 
-Des ressources pour un module (Interstys ; les bus, seul type pour le moment) : `` get(`resource, "Grains 1", `bus, k) `` réserve, au nom de son
+Des ressources pour un module (Interstys ; les bus, seul type pour le moment) : `` get(`resource, "Averse", `bus, k) `` réserve, au nom de son
 propriétaire, son bus de rang `k` (1, 2… ; 1 par défaut) : un bus dont rien ne se sert, depuis le 64 en descendant ; ensuite, toujours le même.
 
 | L'appel | Ce qu'il fait |
 |---|---|
-| `` get(`resource, "Grains 1", `bus, k) `` | le bus de rang `k` ; `$undef` : aucun bus libre |
-| `` get(`resource, "Grains 1", `bus, k, n) `` | le bus `n`, s'il n'est à personne (pour un projet plus ancien) ; 0 : un bus libre |
-| `` get(`resource, "Grains 1", `bus, k, `free) `` | le rend ; son numéro, ou 0 |
-| `` get(`resource, "Grains 1", `free) `` | rend toutes ses ressources ; leur nombre |
+| `` get(`resource, "Averse", `bus, k) `` | le bus de rang `k` ; `$undef` : aucun bus libre |
+| `` get(`resource, "Averse", `bus, k, n) `` | le bus `n`, s'il n'est à personne (pour un projet plus ancien) ; 0 : un bus libre |
+| `` get(`resource, "Averse", `bus, k, `free) `` | le rend ; son numéro, ou 0 |
+| `` get(`resource, "Averse", `free) `` | rend toutes ses ressources ; leur nombre |
 
 Les réservations sont enregistrées avec le projet (bloc `rsv1` : le type, le numéro, le rang, le propriétaire ; un type inconnu est ignoré). Erreur 0915.
-Exemples : les trois Grains. Test Ex-1075.
+Exemples : Averse, Galets et Ressac. Test Ex-1075.
 
 La mémoire (`onMemory`, 28 décembre 2026) : menu Action, Memory use : Default, 2, 3, 5, 10, 15, 20, 30, 50 % ; le choix en cours est coché, la dernière
 ligne dit ce qui est libre. Le plugin ne limite rien lui-même : il garde le choix et appelle la fonction, à qui il revient de relire ses sons, plus courts
 ou plus longs. `x` est le choix, en % de la mémoire dynamique (0 : Default, ce que le script prend de lui-même) ; `total`, la mémoire du plugin ; `dyn`, sa
 mémoire dynamique ; `libre`, ce qui en reste ; tous trois en mots. Le choix est dans le pad (mot 5), donc sauvé avec le projet et gardé quand le module est
 défini de nouveau ; il n'est pas dans les présets. Le script le relit par `` umod(`memory, M) `` à chaque chargement d'un son. Dans Interstys, il devient
-le `maxmem` d'un bloc Line (0.1 au moins). Les trois Grains : dans 1.0 et 2.0, chacun des quatre sons a le quart du choix (20 % sans choix) ; dans 3.0, le
+le `maxmem` d'un bloc Line (0.1 au moins). Averse, Galets et Ressac : dans les deux premiers, chacun des quatre sons a le quart du choix (20 % sans choix) ; dans Ressac, le
 son a le choix moins les quatre lignes, 1 % au moins (40 % sans choix). Erreurs 0893, 0898, 0909. Test Ex-1077.
 
 L'aide a deux tampons de 8192 mots : celui où l'on écrit (`umd_hlB`), copié par `` `show `` dans celui que l'on affiche (`umd_hlS`). Une seule est affichée
@@ -1004,10 +1004,10 @@ rend 0, elle est tapée de nouveau à l'image suivante (`umd_KeyIn`, environ 30 
 panneau, l'onglet, le plugin. Elle est perdue si la réponse vient après 1 s (`UMD_KYDT`), si la souris a quitté le module, ou en cas d'erreur ; 16 touches
 en attente au plus.
 
-Les exemples : Grains 1.0, 2.0 et 3.0, et Morphing (Tuto-02) dans Espaces. Trois points à y voir. Un choix dans un menu ouvert par un clic droit ne met pas
+Les exemples : Averse, Galets et Ressac, et Morphing dans Espaces. Trois points à y voir. Un choix dans un menu ouvert par un clic droit ne met pas
 l'étoile : le script appelle `` umod(`changed, M) ``. Dans Morphing, un clic sur une case lance une action : pendant un Load, la fonction du pad ne
 fait rien (`` umod(`preset, M, `busy) ``), c'est `onLoad` qui lance la cible, une seule fois, quand tout est rendu. `onSave` y rend un bloc de `malloc`,
-de la taille voulue (le tirage de « Hasard »). `onRandom` : les trois Grains déplacent les curseurs d'au plus x % de leur course ; Morphing envoie x % des
+de la taille voulue (le tirage de « Hasard »). `onRandom` : Averse, Galets et Ressac déplacent les curseurs d'au plus x % de leur course ; Morphing envoie x % des
 entrées de la cible sur une autre sortie, à puissance égale.
 
 ### Dans ScriptMaster (2026-12-28)

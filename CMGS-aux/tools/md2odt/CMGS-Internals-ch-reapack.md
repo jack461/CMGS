@@ -60,6 +60,8 @@ Un fichier n'appartient qu'à un paquet ; ReaPack retire les fichiers d'un paque
    provides:
      themes/*.png > CMGS-data/themes/
      Diffusions/* > CMGS-data/Diffusions/
+     Scripts/Tools/Interstys/* > CMGS-data/Scripts/Tools/Interstys/
+     Scripts/Tools/Espaces/* > CMGS-data/Scripts/Tools/Espaces/
      Scripts/Tutorials/* > CMGS-data/Scripts/Tutorials/
      CMGS-Erreurs.tsv > CMGS-data/CMGS-Erreurs.tsv
      CMGS-Erreurs-EN.tsv > CMGS-data/CMGS-Erreurs-EN.tsv
@@ -111,7 +113,7 @@ Fait sur un clone du dépôt (le vrai dépôt n'est pas modifié), avec les en-t
   `ReaPack_AddSetRepository("CMGS-effects", "file://…/index.xml", true, 1)`, `ReaPack_ProcessQueue`, l'action
   `_REAPACK_SYNC`, puis les vérifications. Résultat : `Effects/CMGS-effects/` identique au dossier `CMGS-effects` du
   dépôt (les `.jsfx`, `README.txt`, `CMGS-libs/`), aucune copie dans `Effects/CMGS-effects/CMGS-effects/` (le `../`
-  est accepté) ; `Data/CMGS-data/` avec `themes/`, `Diffusions/`, `Scripts/Tutorials/`, les deux `CMGS-Erreurs` ;
+  est accepté) ; `Data/CMGS-data/` avec `themes/`, `Diffusions/`, `Scripts/Tools/`, `Scripts/Tutorials/`, les deux `CMGS-Erreurs` ;
   `Scripts/CMGS-effects/CMGS-scripts/ReaScript/CMGS-auxiliary.eel` ; les plug-ins chargés par leur chemin
   `CMGS-effects/Espaces.jsfx` et `CMGS-effects/FilePlayer.jsfx`, comme dans les projets.
 

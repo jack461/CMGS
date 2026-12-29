@@ -18,7 +18,7 @@ Il vous faut un ou deux sons, et une installation de huit haut-parleurs, ou un c
 1. Créez une piste dans REAPER, nommez-la « Scène » et donnez-lui **8 canaux** (fenêtre de routage de la piste), même si vous travaillez au casque.
 2. Envoyez ses sorties vers vos huit haut-parleurs. Au casque, gardez la sortie habituelle.
 3. Posez un son stéréo sur cette piste, et ajoutez-lui l'effet **Espaces**.
-4. Dans le dossier de REAPER, allez dans « Data > CMGS-data > Scripts » et déposez le fichier « Scene.mSL » dans la fenêtre du plugin.
+4. Dans le dossier de REAPER, allez dans « Data > CMGS-data > Scripts > Tools > Espaces » et déposez le fichier « CMGS-Tool-ESP-Scene.mSL » dans la fenêtre du plugin.
 
 Le module « Scène » s'ouvre dans l'onglet courant. Il est déjà en marche, et votre son est en scène : lancez la lecture, vous l'entendez devant vous.
 
@@ -149,7 +149,7 @@ Vous pouvez aussi jouer les tableaux en écoutant : mettez l'enveloppe en écri
 ### La Scène 2.0 : les sons en hauteur
 
 Tout ce qui précède vaut pour les deux versions de la Scène. La **Scène 2.0** s'ajoute à la première : elle place aussi les sons en hauteur, quand les
-haut-parleurs sont sur plusieurs niveaux, et elle a plus de touches. Déposez le fichier « Scene-2.0.mSL » au lieu de « Scene.mSL ». Vous pouvez le faire dans un projet
+haut-parleurs sont sur plusieurs niveaux, et elle a plus de touches. Déposez le fichier « CMGS-Tool-ESP-Scene-2.0.mSL » au lieu de « CMGS-Tool-ESP-Scene.mSL ». Vous pouvez le faire dans un projet
 commencé avec la première : le module est remplacé, les sons et les tableaux restent.
 
 Pour l'essayer sans salle à étages, faites un clic droit sur un endroit vide du plan, puis « Deux cercles, bas et haut » et « 8 + 8 ». La piste doit alors avoir

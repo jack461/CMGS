@@ -38,16 +38,18 @@ Trois genres de scripts existent déjà, mélangés. Les séparer clarifie ce qu
 | Présets, aide, mémoire | seulement si c'est le sujet | non | oui |
 | Sa stabilité | peut changer à tout moment | peut changer | une version ; les projets et les présets anciens restent valides |
 
-Le classement proposé de l'existant :
+Le classement de l'existant, rangé le 29 décembre 2026 (les outils dans `CMGS-data/Scripts/Tools`, les tutoriels dans
+`CMGS-data/Scripts/Tutorials`) :
 
-| Script | Lignes | Genre proposé |
+| Script | Lignes | Genre |
 |---|---|---|
+| `Tools/Interstys` : Averse, Galets, Ressac (d'abord Grains 1.0, 2.0, 3.0) | 350 à 440 | des outils |
+| `Tools/Interstys/Squelette` | 190 environ | le point de départ d'un outil |
+| `Tools/Espaces` : Morphing | 334 | un outil ; un tutoriel plus court resterait à en tirer |
+| `Tools/Espaces` : Scene, Scene-2.0 | 48, 70 | un outil (l'essentiel est dans Espaces) |
 | Tuto-01 Projecteur 1 | 26 | tutoriel |
-| Tuto-02 Morphing | 334 | un outil ; un tutoriel plus court resterait à en tirer |
-| Tuto-03 Grains 1.0, 2.0, 3.0 | 354 à 445 | des outils |
 | Tuto-04 Pulsation | 69 | tutoriel |
 | Tuto-05 Semis | 117 | un tutoriel, qui peut devenir un outil |
-| Scène 1.0, 2.0 | 48, 70 | un outil (l'essentiel est dans Espaces) |
 | `CMGS-scripts/Algorithms` | une soixantaine | des recettes : **des moteurs sans façade** |
 | `CMGS-scripts/Presets` | 5 pièces | des processus autonomes, à part |
 
@@ -73,7 +75,7 @@ un service qui existe.
 
 1. **Il sonne tout de suite** : un dépôt, un son, un résultat. Les valeurs par défaut sont déjà intéressantes.
 2. **Il accepte ce qu'on lui donne** : un fichier, l'entrée de la piste, la sortie d'un autre outil ; un son mono, stéréo ou multicanal, à toute fréquence d'échantillonnage, trop long pour
-   la mémoire ; une piste de 1 à 128 canaux. (Grains 3 restait muet avec un son mono : corrigé le 29 décembre 2026.)
+   la mémoire ; une piste de 1 à 128 canaux. (Ressac, alors Grains 3, restait muet avec un son mono : corrigé le 29 décembre 2026.)
 3. **Il ne laisse pas seul** : une ligne d'aide dit quoi faire, ou pourquoi rien ne sort, en mots simples ; Help dit le reste.
 4. **Il vit avec les autres** : ses bus sont réservés (``get(`resource …)``), ses noms lui sont propres, sa mémoire se règle
    (Memory use).
@@ -82,7 +84,8 @@ un service qui existe.
 7. **Il se retire** : tout ce qu'il a créé est rendu.
 8. **Il ne surprend pas** : un réglage extrême est permis, une explosion de niveau ne l'est pas.
 
-Les promesses 6 et 7 ne sont tenues aujourd'hui que par des lignes écrites à la main, ou par une commande donnée en commentaire.
+La promesse 7 est tenue par le menu des outils (« Remove », plus loin dans ce chapitre). La promesse 6 ne l'est aujourd'hui que par des
+lignes écrites à la main.
 
 ## Les briques
 
@@ -133,12 +136,12 @@ surface de présets (plus bas).
 
 **3. L'élément `sound`.** Une case de son complète : dépôt, nom affiché, clic droit (retirer, Mute, Solo), pastilles, chargement
 selon la mémoire permise, son mono ou stéréo, erreur en mots simples, chemin gardé dans les présets. C'est la moitié du texte des
-Grains 1.0 et 2.0, et c'est là que les cas imprévus arrivent (mono, trop long, introuvable).
+Averse et Galets, et c'est là que les cas imprévus arrivent (mono, trop long, introuvable).
 
 La case ne reçoit pas seulement un fichier : son clic droit choisit **la source** (section suivante).
 
 **4. Le cycle de vie.** Trois mots dans l'en-tête, `tool`, `version`, `needs` (l'application et sa version la plus ancienne), et deux
-entrées du menu Action : Update et Remove. Le script déclare ce qu'il a créé ; l'application appelle sa fonction avec
+entrées du menu Action : Update et Remove (Remove existe dans le menu des outils, sans que le script ait rien à déclarer). Le script déclare ce qu'il a créé ; l'application appelle sa fonction avec
 `` `new ``, `` `loaded `` ou `` `updated `` (le projet de la fonction de démarrage, plus haut dans le chapitre des modules
 utilisateurs, l'a déjà dessiné). Il faut l'écrire une fois pour toutes : les Grains déposés de nouveau ne refont pas leur
 algorithme, et toute correction du moteur doit aujourd'hui être doublée par un réglage.
@@ -166,7 +169,7 @@ vient le son :
 | Sortie d'un outil | ce que produit un autre outil de la même application | l'outil, dans la liste de ceux qui sont là |
 | Retirer | rien | |
 
-La case montre la source : le nom du fichier, « In 3-4 », ou « < Grains 1 ». Déposer un fichier revient à la source Fichier. Le choix est
+La case montre la source : le nom du fichier, « In 3-4 », ou « < Averse ». Déposer un fichier revient à la source Fichier. Le choix est
 gardé avec le projet et dans les présets.
 
 **Ce que cela change.** Un outil devient aussi un effet : il traite ce qui arrive sur la piste, un instrument, un micro, un autre
@@ -174,7 +177,7 @@ plugin. Et les outils **s'enchaînent** : des grains dans des résonateurs, les 
 simples au lieu d'en écrire de compliqués. C'est peut-être la brique qui compte le plus.
 
 **Du direct dans des grains.** Un lecteur en grains lit une ligne, non une entrée. Pour une source en direct, un Writer enregistre donc
-sans fin dans une ligne courte, et les grains le suivent : c'est ce que fait déjà Grains 3 pour ses quatre bandes. Il faut alors une
+sans fin dans une ligne courte, et les grains le suivent : c'est ce que fait déjà Ressac pour ses quatre bandes. Il faut alors une
 **durée de mémoire** (5 à 30 s, par exemple), qui compte dans Memory use ; et Gelé, qui arrête l'écriture, prend tout son sens. Un outil
 sans ligne (des résonateurs, un phaser) prend l'entrée directement.
 
@@ -222,7 +225,7 @@ surface n'ajoute alors que le calcul des poids et le dessin.
 4. **Le poids comme probabilité.** Propre aux grains : chaque nouveau grain tire son **son** au hasard, selon les poids. À mi-chemin, un
    grain sur deux vient de chaque préset. Pas de fondu à faire, un seul moteur, et le même nombre de grains : une matière se change en une
    autre grain par grain. Il manque au lecteur en grains de savoir choisir parmi plusieurs lignes ; à défaut, quatre lecteurs, un par
-   son, dont la densité suit le poids : c'est déjà le moteur de Grains 1.0.
+   son, dont la densité suit le poids : c'est déjà le moteur d'Averse.
 
 Proposé : la réponse 1 d'abord, pour tous les outils ; puis la 4 pour les grains, et la 2 pour les autres.
 
@@ -266,10 +269,12 @@ une brique.**
     - trois outils ensemble, puis l'un dans l'autre ; l'outil retiré, pendant qu'un autre l'écoute ;
     - tous les réglages au minimum, puis au maximum.
 
-Une bonne part de cette liste peut être automatique : les mesures de niveau, canal par canal, ont servi ainsi pour Grains 3.
+Une bonne part de cette liste peut être automatique : les mesures de niveau, canal par canal, ont servi ainsi pour Ressac.
 
-**Un squelette** (`Tool-Squelette.mSL`), que l'on copie, porterait les cinq parties, vides et commentées. Il montrerait aussi, par
-sa longueur, ce qui reste à abstraire : **son texte doit raccourcir à chaque nouvelle brique.** C'est la mesure du progrès.
+La liste à copier est dans `CMGS-aux/tools/release/tools-checklist.md`.
+
+**Un squelette** (`Tools/Interstys/CMGS-Tool-INT-Squelette.mSL`), que l'on copie, porte les cinq parties, réduites et commentées ; il marche tel quel :
+un son en grains, un filtre, une réverbération. Il montre aussi, par sa longueur, ce qui reste à abstraire (les services en sont la plus grande part) : **son texte doit raccourcir à chaque nouvelle brique.** C'est la mesure du progrès.
 
 ## Des outils par application
 
@@ -279,7 +284,7 @@ sa longueur, ce qui reste à abstraire : **son texte doit raccourcir à chaque n
 
 | Point de départ | L'outil |
 |---|---|
-| Grains 1.0, 2.0, 3.0 | Averse, Galets, Ressac |
+| existants | Averse, Galets, Ressac |
 | recettes Reverb et Shimmer | un espace résonant, de la salle au gel infini |
 | recettes Matrix, Preset-Resonances | Airain : des résonateurs accordés : métal, cloche, accord |
 | recettes Flanger, Phaser, Chorus | un mouvement : un seul outil, plusieurs moteurs |
@@ -309,10 +314,29 @@ applications. Il demande que ``umod(`preset …)`` puisse être appelée d'une a
 - `CMGS-data/Presets` : les présets livrés (le dossier que les modules lisent déjà, après celui du projet) ;
 - les sons cités par un préset livré : aucun, ou livrés avec lui.
 
-Déplacer un fichier a un coût : un projet garde le chemin de ses scripts, et les notes des utilisateurs le citent. Mieux vaut ranger
-**avant** la version 1.0 que juste après.
+**Le nom du fichier** (décision de l'auteur) : `CMGS-Tool-INT-Averse.mSL` : le genre, le code de l'application (INT Interstys, ESP
+Espaces, GMS Game Master, SCM ScriptMaster ; les mêmes que pour les présets), le nom de l'outil. Le fichier se reconnaît ainsi hors de
+son dossier. Un menu, lui, n'affiche que le nom : « Averse ».
 
-Un numéro de version fait partie de l'outil, pas de son nom : aujourd'hui « Grains 1 », « Grains 2 » et « Grains 3 » ne sont pas trois
+**Le menu des outils** (écrit le 29 décembre 2026) : dans le menu Studio des quatre applications, « Tools… » ouvre la liste des fichiers
+`CMGS-Tool-<code>-*.mSL`, dans l'ordre des noms ; en choisir un le lance, comme si on l'avait déposé. Deux dossiers sont lus :
+`REAPER/Data/CMGS-data/Scripts/Tools/<Application>` (`Interstys`, `Espaces`, `GamePlayer`, `ScriptMaster`), et le dossier Data du projet, dont les outils sont
+notés « (project) ». Un compositeur y met donc ses propres outils, sans rien installer. Le nom : 47 caractères au plus ; 64 outils au plus.
+Le code : `umt_…` dans `mSL_UserPresets` ; la liste vient de `CMGS-auxiliary.eel` 1.14 (commande 35 : les fichiers d'un dossier d'après le début de
+leur nom). Erreur 0917.
+
+**Retirer un outil** (écrit le 29 décembre 2026) : au bas du même menu, le sous-menu « Remove » donne les modules utilisateurs installés, outils
+ou non. En choisir un ouvre un menu qui dit ce qui va partir, et n'agit que si l'on choisit « Remove it » : le module, et, dans Interstys, les
+instances qu'il pilote avec leurs lignes, leurs lecteurs, leurs écrivains et leurs effets, l'algorithme si aucune autre instance ne s'en sert, et
+les bus réservés. Une instance pilotée aussi par un autre module reste. Les présets et les sons, sur le disque, restent. Dans les autres
+applications, seul le module part : ce que son script a changé dans les réglages demeure.
+Limite : un script de l'outil qui tourne encore (une boucle, comme Semis) n'est pas arrêté ; son prochain appel à `umod` donne l'erreur 0892.
+Une fonction de l'outil appelée avant le retrait (``umod(`onRemove …)``) réglerait ce cas.
+Le code : `umt_Remove` et `umt_Graph` dans `mSL_UserPresets`, `umt_HostIns` et `umt_HostRsv` dans chaque application.
+
+Fait le 29 décembre 2026, sans souci des projets antérieurs (décision de l'auteur) ; les présets livrés et `Tools/Lib` attendent.
+
+Un numéro de version fait partie de l'outil, pas de son nom : « Grains 1 », « Grains 2 » et « Grains 3 » n'étaient pas trois
 versions, mais trois outils différents. Ils auront trois noms : Averse, Galets, Ressac.
 
 ## La question à se poser
@@ -336,6 +360,9 @@ Et noter la réponse ici, même en une ligne :
 | 2026-12-29 | les fonctions recopiées | `` `say ``, nom de fichier, erreurs en mots simples | proposé |
 | 2026-12-29 | l'auteur, sur les cases de son des Grains | la source d'une case : fichier, piste, autre outil | proposé |
 | 2026-12-29 | l'auteur, la MetaSurface d'Espaces | la surface de présets ; le poids comme probabilité d'un grain | proposé |
+| 2026-12-29 | l'auteur, le nom des fichiers | un menu Tools, qui installe un outil sans le chercher sur le disque | faite |
+| 2026-12-29 | l'auteur, après le menu Tools | retirer un outil et tout son graphe | faite |
+| 2026-12-29 | la boucle d'un outil retiré | ``umod(`onRemove …)`` : l'outil arrête ses scripts | proposé |
 | 2026-12-29 | les GRM Tools | glisser entre présets, agitation, surface `xy` | proposé |
 
 ## Le lien avec les méta-algorithmes
@@ -347,8 +374,8 @@ Construire deux ou trois outils avant d'écrire ces couches dira lesquelles sont
 
 ## Les étapes proposées
 
-0. **Ranger** (avant la 1.0) : l'accord sur le vocabulaire, les noms, les dossiers. Pas de code.
-1. **Le squelette et la liste d'essais** (avant la 1.0), tirés de Grains 1.0.
+0. **Ranger** (fait le 29 décembre 2026) : l'accord sur le vocabulaire, les noms, les dossiers. Pas de code.
+1. **Le squelette et la liste d'essais** (écrits le 29 décembre 2026), tirés de Grains 1.0.
 2. **Les briques simples** : Random automatique, `` `say ``, nom de fichier, erreurs en mots simples, Annuler. Réécrire les Grains
    avec elles, et mesurer ce que leur texte a perdu.
 3. **L'élément `sound` et le cycle de vie** : le fichier d'abord, puis l'entrée de la piste, puis la sortie d'un autre outil.
@@ -365,8 +392,7 @@ Les étapes 0 et 1 précèdent la version 1.0 ; les suivantes viennent après el
     - Grains 2 devient **Galets** (quatre sons, chacun avec sa taille, sa densité, sa vitesse) ;
     - Grains 3 devient **Ressac** (un son en va-et-vient, en quatre bandes, dispersé dans l'espace).
 
-   Le changement se fait avec le rangement. Il touche les projets et les présets existants (`CMGS-INT-Grains_1-…` n'est pas reconnu par
-   Averse) : une conversion est à prévoir.
+   Fait le jour même, sans conversion des anciens présets ni des anciens projets : table rase.
 2. **Le premier outil nouveau** : des résonateurs accordés, à partir des recettes Matrix ; son nom : **Airain**.
 3. **Avant la version 1.0** : le rangement, le squelette et la liste d'essais. Les nouvelles briques, après.
 
@@ -374,7 +400,7 @@ Les étapes 0 et 1 précèdent la version 1.0 ; les suivantes viennent après el
 
 1. **Le contrat** : ces huit promesses sont-elles les bonnes ? Lesquelles sont obligatoires ?
 2. **Les noms** : Averse, Galets, Ressac, Airain sont choisis ; les outils suivants auront-ils aussi des noms propres ?
-3. **Une dizaine de réglages au plus** : règle ou conseil ? Grains 3 en a 14.
+3. **Une dizaine de réglages au plus** : règle ou conseil ? Ressac en a 14.
 4. **Un outil ouvert** : que devient, à la mise à jour, un outil que l'utilisateur a modifié ? (proposé : il le renomme, et c'est le
    sien)
 5. **La source d'une case** : un outil écouté par un autre continue-t-il à sortir sur la piste ?

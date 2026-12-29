@@ -642,7 +642,7 @@ Elements, top to bottom, each `kind [name] ["text"] keys`; **names: 8 characters
 | `separator` | a line |
 | `diffusion name` | a line where a diffusion is typed, and its matrix; `init "text"`, `conf n` or `conf "name"`; the weights as in `conf`: 1 by default, a negative one is in dB (`1 > 2 -6`) |
 | `matrix name` | a matrix of values shown (not edited by the mouse): `rows n cols n` (1 ... 128), `min`, `max` (the color scale, 0 and 1 by default), `fmt "%.2f"`, `scale dB` (min -60, max 0); `bind Projector n` (no setting): the current weights of the projector (its gains 0 ... 1, moving during a morphing), the size of the track; matrices that follow each other are shown side by side, with square cells as large as the room allows (up to 5 characters) |
-| `plan name` | the plan of the *Scène*: the room from above, up to 16 sounds placed with the mouse (one scene per Espaces; the module `Scène` is `CMGS-data/Scripts/Scene.mSL`: propose it to a beginner who wants to place sounds). `plan name levels`: with the height, when the speakers have several levels (version 2.0, `Scene-2.0.mSL`) |
+| `plan name` | the plan of the *Scène*: the room from above, up to 16 sounds placed with the mouse (one scene per Espaces; the module `Scène` is `CMGS-data/Scripts/Tools/Espaces/CMGS-Tool-ESP-Scene.mSL`: propose it to a beginner who wants to place sounds). `plan name levels`: with the height, when the speakers have several levels (version 2.0, `CMGS-Tool-ESP-Scene-2.0.mSL`) |
 | `bind Sound n setting` | a sound of the *Scène* (`n` 1 ... 16; 0: the sound chosen on the plan): `level`, `width`, `reverb`, `decay`, `pass`, `height` (0 ... 100 %, from the lowest to the highest level of the speakers), `dome` (0, 1, for the whole scene: 1, the height follows the place, highest at the center), `inleft`, `inright` (its two input channels, 1 ...) (sliders, dials, values), `list`, `options`, `tools`, `snaps` (pads; `snaps`: the 16 snapshots of the scene, `umod(`set, module, element, k)` recalls the snapshot k, `-k` keeps the scene in it) |
 | `bind Projector n setting` | binds the element to projector `n`: settings `status`, `mode`, `volume`, `morph`, `blur`, `delay`, `config` |
 
@@ -689,7 +689,7 @@ between two configurations); the projector stays in manual mode and ignores the 
 | `call(`cpu [, k])` | the load of the audio of Espaces, a share of one core (mean over about 0.3 s ; `k` : 0 inputs, 1 projectors, 2 reverbs, 3 outputs, 4 `@block`, -1 the peak of the last second, 5 the step of the interpolations: 1, or 4 ... 128 samples when the audio is loaded) |
 
 A projector driven by a MetaSurface or a Sound Brush refuses it (error 0903). A `matrix` element bound to the projector
-shows its current weights moving toward the target (tutorial `Scripts/Tutorials/Tuto-02-Morphing.mSL`).
+shows its current weights moving toward the target (`Scripts/Tools/Espaces/CMGS-Tool-ESP-Morphing.mSL`).
 
 **Rule: a user module whose interactions are handled by functions must name its script** (`script "file.mSL"`). The
 description is saved with the project, but the functions given by `umod(`on ...)` and `umod(`handler ...)` are not:
@@ -1016,32 +1016,43 @@ settings blocks (hppos, Edit, MetaSurface, Sound Brush, Space, Listener ...).
 - **0872** (Espaces) `settings(data( UserModule ... menu ... ))` : menu Configurations est attendu, et le module a besoin d'une diffusion liée à un projecteur (`diffusion ... bind Projector n`).
 - **0873** (Espaces) Module utilisateur, Save as new configuration... : un numéro de 1 à 4094 non défini est attendu (Replace configuration remplace une configuration existante), ou un nom qui n'est pas celui d'une autre configuration.
 - **0874** (Espaces) Module utilisateur, menu Configurations : aucun numéro de configuration libre, ou pas de mémoire.
-- **0882** (Espaces) `settings(data( UserModule ... ))` : un nom est attendu après UserModule ("nom", non vide).
-- **0883** (Espaces) `settings(data( UserModule ... ))` : une valeur hors de sa plage (columns 1 à 16, lines 1 à 16, bind : le numéro de l’objet, conf 1 à 4095), une clé qui ne s’applique pas à l’élément (cells, roles, lines : pad ; label, fmt, min, max, default : slider, dial, value ; conf, init : diffusion), une clé avant tout élément, ou un élément lié deux fois.
-- **0884** (Espaces) `settings(data( UserModule ... ))` : un "texte" est attendu après la clé (un mot de plus de 8 caractères s’écrit entre guillemets).
-- **0885** (Espaces) `settings(data( UserModule ... ))` : bind : un objet de l’application est attendu (Espaces : Projector n), puis un de ses réglages permis pour cet élément (status, mode : pad, value ; volume, morph, blur, delay : slider, dial, value ; config : value, diffusion ; une diffusion peut n’en nommer aucun).
-- **0886** (Espaces) `settings(data( UserModule ... ))` : un module trop grand (64 éléments, 4096 caractères au plus), ou trop de modules dans les mêmes settings.
-- **0887** (Espaces) `settings(data( UserModule ... ))` : un élément incomplet (un pad sans ses cases ; une diffusion sans bind).
-- **0888** (Espaces) Module utilisateur : pas de mémoire pour lui, ou 255 modules utilisateurs déjà définis.
-- **0889** (Espaces) `settings(data( UserModule ... ))` : le nom d’un élément a 8 caractères au plus, et n’est pas celui d’un autre élément du module.
-- **0890** (Espaces) `settings(data( UserModule ... ))` : le texte d’une diffusion (`init`, ou la matrice identité) n’est pas une diffusion des entrées sur les sorties de la piste (« 1 > 1 ; 2 > 2, 3 0.5 »), ou aucun numéro de configuration n’est libre.
-- **0891** (Espaces) `umod(...)` : une commande est attendue en premier argument (`set, `get, `apply, `on, `handler, `run, `power, `show, `menu, `size, `bind).
-- **0892** (Espaces) `umod(..., module ...)` : aucun module utilisateur de ce nom ("nom"), de cet identifiant (1 à 255) ou de ce numéro (257 à 511).
-- **0893** (Espaces) `umod(`on ...)`, `umod(`handler ...)` : une fonction (ou 0 pour la retirer) est attendue en dernier argument ; un geste s’écrit `left, `right, `Alt_left, `Shift_left, `Cmd_left, `Cmd_Shift_Alt_right ... ou `key (une ligne tapée).
-- **0894** (Espaces) `umod(...)` : pas de mémoire pour les valeurs et les fonctions du module, ou plus de 32 fonctions `on dans un module.
-- **0895** (Espaces) `umod(..., module, élément ...)` : le module n’a pas d’élément de ce nom (le nom donné à l’élément dans sa description, par exemple `diff).
-- **0896** (Espaces) `umod(`set, module, élément, valeur)` : quatre arguments ; un nombre pour un pad, un slider, un dial, une valeur ; un séparateur n’a pas de valeur.
-- **0897** (Espaces) `umod(`apply, module, élément)` : l’élément n’est pas une diffusion.
-- **0898** (Espaces) Module utilisateur : une fonction donnée par `umod(`on ...)` ou `umod(`handler ...)` n’a pas pu être lancée (pas de processus libre, ou une erreur dans ses arguments) ; le System Log donne l’erreur.
-- **0899** (Espaces) Module utilisateur : son script (`script "fichier"`) est introuvable ; cherché tel quel s’il contient un « / », sinon dans le dossier Data du projet, puis dans REAPER/Data/CMGS.
-- **0900** (Espaces) `umod(`power, module [, on])` : le module n’a pas de bouton On/Off (`power` dans sa description), ou on n’est pas un nombre (0 : Off).
-- **0901** (Espaces) `settings(data( UserModule ... ))` : un élément `matrix` sans taille (`rows n cols n`) ni lien (`bind Projector n`), un `bind` avec un réglage (une matrice montre les poids de l’objet), ou `scale` suivi d’autre chose que `lin` ou `dB`.
+- **0882** (Game Master, Espaces, Interstys, ScriptMaster) `settings(data( UserModule ... ))` : un nom est attendu après UserModule ("nom", non vide).
+- **0883** (Game Master, Espaces, Interstys, ScriptMaster) `settings(data( UserModule ... ))` : une valeur hors de sa plage (columns 1 à 16, lines 1 à 16, groups 1 à 16, bind : le numéro de l’objet, conf 1 à 4095 ; scale log : 0 < min < max, sans bind), une clé qui ne s’applique pas à l’élément (cells, roles, lines : pad ; groups : dial ; label, fmt, min, max, default : slider, dial, value ; conf, init : diffusion), une clé avant tout élément, ou un élément lié deux fois.
+- **0884** (Game Master, Espaces, Interstys, ScriptMaster) `settings(data( UserModule ... ))` : un "texte" est attendu après la clé (un mot de plus de 8 caractères s’écrit entre guillemets).
+- **0885** (Game Master, Espaces, Interstys, ScriptMaster) `settings(data( UserModule ... ))` : bind : un objet de l’application est attendu (Espaces : Projector n), puis un de ses réglages permis pour cet élément (status, mode : pad, value ; volume, morph, blur, delay : slider, dial, value ; config : value, diffusion ; une diffusion peut n’en nommer aucun).
+- **0886** (Game Master, Espaces, Interstys, ScriptMaster) `settings(data( UserModule ... ))` : un module trop grand (64 éléments, 4096 caractères au plus), ou trop de modules dans les mêmes settings.
+- **0887** (Game Master, Espaces, Interstys, ScriptMaster) `settings(data( UserModule ... ))` : un élément incomplet (un pad sans ses cases ; une diffusion sans bind).
+- **0888** (Game Master, Espaces, Interstys, ScriptMaster) Module utilisateur : pas de mémoire pour lui, ou 255 modules utilisateurs déjà définis.
+- **0889** (Game Master, Espaces, Interstys, ScriptMaster) `settings(data( UserModule ... ))` : le nom d’un élément a 8 caractères au plus, et n’est pas celui d’un autre élément du module.
+- **0890** (Game Master, Espaces, Interstys, ScriptMaster) `settings(data( UserModule ... ))` : le texte d’une diffusion (`init`, ou la matrice identité) n’est pas une diffusion des entrées sur les sorties de la piste (« 1 > 1 ; 2 > 2, 3 0.5 »), ou aucun numéro de configuration n’est libre.
+- **0891** (Game Master, Espaces, Interstys, ScriptMaster) `umod(...)` : une commande est attendue en premier argument (`set, `get, `apply, `on, `handler, `run, `power, `show, `menu, `size, `bind, `preset, `onMemory, `memory ... : le message donne la liste).
+- **0892** (Game Master, Espaces, Interstys, ScriptMaster) `umod(..., module ...)` : aucun module utilisateur de ce nom ("nom"), de cet identifiant (1 à 255) ou de ce numéro (257 à 511).
+- **0893** (Game Master, Espaces, Interstys, ScriptMaster) `umod(`on ...)`, `umod(`handler ...)`, `umod(`onSave|`onLoad|`onRandom|`onHelp|`onKey|`onMemory ...)` : une fonction (ou 0 pour la retirer) est attendue en dernier argument ; un geste s’écrit `left, `right, `Alt_left, `Shift_left, `Cmd_left, `Cmd_Shift_Alt_right ... ou `key (une ligne tapée).
+- **0894** (Game Master, Espaces, Interstys, ScriptMaster) `umod(...)` : pas de mémoire pour les valeurs et les fonctions du module, ou plus de 32 fonctions `on dans un module.
+- **0895** (Game Master, Espaces, Interstys, ScriptMaster) `umod(..., module, élément ...)` : le module n’a pas d’élément de ce nom (le nom donné à l’élément dans sa description, par exemple `diff).
+- **0896** (Game Master, Espaces, Interstys, ScriptMaster) `umod(`set, module, élément, valeur)` : quatre arguments ; un nombre pour un pad, un slider, un dial, une valeur ; un séparateur n’a pas de valeur.
+- **0897** (Game Master, Espaces, Interstys, ScriptMaster) `umod(`apply, module, élément)` : l’élément n’est pas une diffusion.
+- **0898** (Game Master, Espaces, Interstys, ScriptMaster) Module utilisateur : une fonction donnée par `umod(`on ...)`, `umod(`handler ...)`, `umod(`onMemory ...)`, etc. n’a pas pu être lancée (pas de processus libre, ou une erreur dans ses arguments) ; le System Log donne l’erreur.
+- **0899** (Game Master, Espaces, Interstys, ScriptMaster) Module utilisateur : son script (`script "fichier"`) est introuvable ; cherché tel quel s’il contient un « / », sinon dans le dossier Data du projet, puis dans REAPER/Data/CMGS.
+- **0900** (Game Master, Espaces, Interstys, ScriptMaster) `umod(`power, module [, on])` : le module n’a pas de bouton On/Off (`power` dans sa description), ou on n’est pas un nombre (0 : Off).
+- **0901** (Game Master, Espaces, Interstys, ScriptMaster) `settings(data( UserModule ... ))` : un élément `matrix` sans taille (`rows n cols n`) ni lien (`bind Projector n`), un `bind` avec un réglage (une matrice montre les poids de l’objet), ou `scale` suivi d’autre chose que `lin` ou `dB`.
 - **0902** (Espaces) `umod(..., module, matrice ...)` : une commande invalide sur un élément `matrix` (`get`, `set`, `size`, `bind`, `on` seulement), une case hors de la matrice, un bloc attendu ou trop petit, une matrice qui montre les poids d’un projecteur (lecture seule), ou `size` / `bind` sur un élément qui n’est pas une matrice.
 - **0903** (Espaces) `call(`target, n, m, rows, cols [, t])` : n n’est pas le numéro d’un projecteur, m n’est pas un bloc ou ne contient pas rows × cols valeurs, rows et cols hors de 1 … 128, t négatif, un nombre d’arguments faux, ou le projecteur est piloté par une vue d’une MetaSurface ou d’une Sound Brush.
 - **0904** (Espaces) `umod(`menu, module, "A|B|C" [, `config [, c]])` : les articles ne sont pas une chaîne, un argument après eux n’est pas `config, ou la configuration cochée n’est pas un nombre.
 - **0905** (Espaces) Module utilisateur : l’élément `plan` n’existe que dans une application qui a un plan à montrer (la Scène d’Espaces).
+- **0906** (Game Master, Espaces, Interstys, ScriptMaster) `umod(`dots, module, pad, cell, c1 [, c2 [, c3]])` : l’élément n’est pas un pad sans `bind`, la case n’est pas un nombre de 0 à 63, ou une couleur n’est ni un nombre de 0 à 0xFFFFFF, ni `mute, ni `solo, ni -1 (aucune).
+- **0907** (Game Master, Espaces, Interstys, ScriptMaster) Préset d’un module utilisateur (`UserModule "nom" preset n "ident" … End`) : un nom d’élément suivi de sa valeur (nombre ou chaîne) est attendu ; après `onLoad`, des nombres, des chaînes ou des symboles ; puis `End`.
+- **0908** (Game Master, Espaces, Interstys, ScriptMaster) Préset d’un module utilisateur : le module n’existe pas, ou aucun de ses pads n’a la clé `presets`.
+- **0909** (Game Master, Espaces, Interstys, ScriptMaster) `umod(`preset, module, `save|`load [, n])` : n n’est pas un nombre de 1 à 32 ; ou un préset est déjà en cours de lecture ou d’écriture. `umod(`random, module, x)`, `umod(`memory, module, x)` : x n’est pas un nombre de 0 à 100.
+- **0910** (Game Master, Espaces, Interstys, ScriptMaster) Préset d’un module utilisateur : le fichier n’existe pas (dossier Data du projet, puis REAPER/Data/CMGS-data/Presets), ou n’a pas pu être lu.
+- **0911** (Game Master, Espaces, Interstys, ScriptMaster) Préset d’un module utilisateur : le fichier n’a pas pu être écrit (CMGS-auxiliary.eel arrêté, trop ancien ou occupé ; texte trop long).
+- **0912** (Game Master, Espaces, Interstys, ScriptMaster) Préset d’un module utilisateur : la fonction `onSave` a échoué, dure plus de 10 s, ou n’a pas rendu un `array(...)` de nombres, de chaînes et de symboles. Rien n’est écrit.
+- **0913** (Game Master, Espaces, Interstys, ScriptMaster) umod(`help ...) : forme incorrecte (`clear, `show, `hide, `title et un texte, des textes, `color ou `back et une couleur 0xRRGGBB).
+- **0914** (tous) settings(data( ... £ nom ... )) : aucune variable externe de ce nom (elle se déclare avant : ext nom = valeur), ou elle n’a pas de valeur, ou c’est un bloc ou une fonction. Un nombre, une chaîne ou un symbole est attendu.
+- **0916** (tous) umod(`instance, module [, `a [, `b ...]]) : les noms (symboles) de 1 à 4 instances, ou 0, sont attendus.
+- **0917** (Game Master, Espaces, Interstys, ScriptMaster) Menu Studio, Tools : la liste des outils n’a pas pu être lue : CMGS-auxiliary.eel ne tourne pas, est trop ancien (il faut la version 1.14 : relancer REAPER), ou est occupé.
 - **1001** (tous) Compilateur : mémoire insuffisante pour compiler.
-- **1002** (tous) Compilateur : débordement d'une table.
+- **1002** (tous) Compilateur : débordement d'une table (par exemple un appel de plus de 250 arguments : pour une longue liste de constantes, employez `data`).
 - **1003** (tous) Compilateur : mémoire insuffisante pour la table des variables locales.
 - **1010** (tous) Compilateur : erreur en créant la table des constantes.
 - **1016** (tous) Création d'un processus impossible : plus de place.
