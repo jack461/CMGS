@@ -26,7 +26,7 @@ tous les plugins).
 **Erreurs de scripts.** Une erreur de **compilation** est signalée avec le numéro de la ligne et la position dans la
 ligne où le compilateur s'est arrêté. Une erreur d'**exécution** arrête le processus qui l'a commise, et lui seul
 (sauf en mode de mise au point, après `` call(`errLock, 1); `` : voir le § 13.3). Un script peut signaler lui-même une
-erreur par la fonction `error(n)` : le code affiché est alors **10000 + n**. Dans la console mSL (§ 8.6), `? n`
+erreur par la fonction `error(n)` : le code affiché est alors **10000 + n**. Dans la console mSL (§ 8.6), `? n`
 donne l'explication de l'erreur n et le détail de sa dernière occurrence (l'identificateur en cause, le mot refusé…).
 
 **Erreurs internes.** Les erreurs marquées « erreur interne » ou « erreur système » ne devraient pas se produire :
@@ -79,7 +79,7 @@ plus utilisés : ils concernaient les anciens fichiers de configuration séparé
 | 0140 | Game Master | Configuration de haut-parleurs : numéro de HP hors limites. |
 | 0141 | Game Master | Configuration de haut-parleurs : numéro de configuration hors limites. |
 | 0148 | tous | Interprète : instruction interne inconnue (code machine invalide). |
-| 0202 | Espaces | Table de diffusion : le numéro de diffusion est déjà utilisé. |
+| 0202 | Espaces | Settings : cette configuration est déjà définie, et différente ; le chargement est annulé (règle redefine Cancel, par défaut pour conf ; voir redefine Warn, Keep, Replace). |
 | 0203 | Espaces | Table de diffusion : erreur de syntaxe dans une déclaration de diffusion. |
 | 0204 | Espaces | Table de diffusion : numéro de canal incorrect ou manquant dans une diffusion. |
 | 0206 | Espaces | Table de diffusion : le caractère « > » est attendu. |
@@ -98,29 +98,30 @@ plus utilisés : ils concernaient les anciens fichiers de configuration séparé
 | 0219 | Espaces | Table de diffusion : mode incorrect (opmod). |
 | 0220 | Espaces | Table de diffusion : délai aléatoire incorrect (rdelay). |
 | 0222 | Espaces | Table de diffusion : numéro de banque attendu. |
-| 0223 | Espaces | Table de diffusion : le numéro de préset est déjà utilisé. |
+| 0223 | Espaces | Settings : ce préset (prop) est déjà défini, et différent ; le chargement est annulé (règle redefine Cancel, par défaut pour prop ; voir redefine Warn, Keep, Replace). |
 | 0224 | Espaces | Table de diffusion : numéro de préset ou parenthèse attendus après prop. |
 | 0225 | Espaces | Table de diffusion : numéro de préset ou parenthèse attendus après prop. |
 | 0226 | Espaces | Table de diffusion : déclaration incorrecte dans un préset. |
 | 0227 | Espaces | Table de diffusion : déclaration incorrecte dans un préset. |
 | 0228 | Espaces | Table de diffusion : valeur de morpht attendue dans un préset. |
 | 0229 | Espaces | Table de diffusion : valeur de rdelay attendue dans un préset. |
-| 0230 | Espaces | Table de diffusion : diffusion non définie (indiff, outdiff) : elle doit être déclarée avant le préset. |
-| 0231 | Espaces | Table de diffusion : numéro de diffusion attendu (indiff, outdiff). |
+| 0230 | Espaces | Table de diffusion : diffusion non définie (indiff, outdiff, config) : elle doit être déclarée avant le préset. |
+| 0231 | Espaces | Table de diffusion : numéro de diffusion attendu (indiff, outdiff, config). |
 | 0233 | Espaces | Table de diffusion : numéro de diffusion attendu après defaultconf. |
 | 0234 | Espaces | Table de diffusion : numéro de banque attendu (sgi, pad). |
-| 0235 | Espaces | Table de diffusion : numéro de projecteur attendu (pload). |
-| 0236 | Espaces | Table de diffusion : préset non défini (pload). |
-| 0237 | Espaces | Table de diffusion : numéro de préset attendu (pload). |
+| 0235 | Espaces | Table de diffusion : numéro de projecteur attendu (pload, psave, csave, pfreeze). |
+| 0236 | Espaces | Table de diffusion : préset non défini (pload ; son numéro, ou son nom). |
+| 0237 | Espaces | Table de diffusion : numéro ou nom de préset attendu (pload, psave). |
 | 0238 | Espaces | Table de diffusion : numéro de préset attendu après remove prop. |
 | 0239 | Espaces | Table de diffusion : numéro de couleur attendu (color). |
 | 0240 | Espaces | Table de diffusion : numéro de couleur attendu (color). |
+| 0241 | Espaces | Table de diffusion, préset (prop) : valeur attendue pour blur (0 à 100), hyper (0 à 1), ambitus (2 à 32) ou volume (-120 à 0 dB, ou Off). |
 | 0250 | Espaces | Table de diffusion : numéro de haut-parleur (1 à 128), frame, size ou « ; » attendu (hppos). |
-| 0251 | Espaces | Table de diffusion : « < », On ou Off attendu après un numéro de haut-parleur (hppos). |
+| 0251 | Espaces | Table de diffusion : « < », On, Off ou Sub attendu après un numéro de haut-parleur (hppos). |
 | 0252 | Espaces | Table de diffusion : position x attendue, un nombre (hppos ; le cadre est vérifié à la fin : 2426). |
 | 0253 | Espaces | Table de diffusion : position y attendue, un nombre (hppos ; le cadre est vérifié à la fin : 2426). |
 | 0254 | Espaces | Table de diffusion : position z attendue, un nombre (hppos ; le cadre est vérifié à la fin : 2426). |
-| 0255 | Espaces | Table de diffusion : On, Off, « , » ou « ; » attendu (hppos). |
+| 0255 | Espaces | Table de diffusion : On, Off, Sub, « , » ou « ; » attendu (hppos). |
 | 0256 | Espaces | Table de diffusion : la configuration est trop grande (plus de 34 000 mots ; conf). |
 | 0257 | Game Master | Liste d'actions trop longue. |
 | 0258 | Game Master | Liste d'actions : adresse incorrecte (trop basse). |
@@ -129,6 +130,10 @@ plus utilisés : ils concernaient les anciens fichiers de configuration séparé
 | 0261 | Game Master | Action inconnue (non reconnue). |
 | 0262 | Game Master | Macro-définition : symbole introuvable. |
 | 0263 | Game Master | Action inconnue. |
+| 0264 | Espaces | Settings, redefine : Cancel, Warn, Keep ou Replace est attendu (précédé ou non d'un genre : conf, prop, source, trajectory, hppos, group, actions, Curve, Meta, UserModule). |
+| 0265 | Espaces | Settings : cet élément (source, trajectoire, disposition hppos, groupe, action, courbe, Meta, module utilisateur) est déjà défini, et différent ; règle redefine Cancel (annulation du chargement) ou Warn (l'ancien est gardé). |
+| 0266 | Espaces | Settings, hppos : après hpcolor, un numéro de couleur dans [0, 16] est attendu (0 : aucune couleur). |
+| 0267 | Espaces | Settings, hppos : la couleur d'un haut-parleur (le nombre après sa position, ou après On, Off, Sub) doit être un numéro dans [0, 16]. |
 | 0269 | Espaces | Table de diffusion : état inconnu de l'analyseur (erreur interne). |
 | 0297 | Espaces | Table de diffusion : caractère inattendu. |
 | 0298 | Espaces | Table de diffusion : mot-clé inconnu. |
@@ -229,34 +234,54 @@ plus utilisés : ils concernaient les anciens fichiers de configuration séparé
 | 0788 | Game Master | Table : capacité dépassée. |
 | 0870 | Game Master, Interstys | Module défini par un script (`gui`) : description incorrecte. |
 | 0871 | Game Master, Interstys | Module défini par un script (`gui`) : description incorrecte. |
+| 0872 | Espaces | `settings(data( UserModule ... menu ... ))` : menu Configurations est attendu, et le module a besoin d'une diffusion liée à un projecteur (`diffusion ... bind Projector n`). |
+| 0873 | Espaces | Module utilisateur, Save as new configuration... : un numéro de 1 à 4094 non défini est attendu (Replace configuration remplace une configuration existante), ou un nom qui n'est pas celui d'une autre configuration. |
+| 0874 | Espaces | Module utilisateur, menu Configurations : aucun numéro de configuration libre, ou pas de mémoire. |
 | 0880 | Game Master, Interstys | Module défini par un script (`gui`) : description incorrecte. |
 | 0881 | Game Master, Interstys | Module défini par un script (`gui`) : description incorrecte. |
-| 0882 | Espaces | `settings(data( UserModule ... ))` : un nom est attendu après UserModule ("nom", non vide). |
-| 0883 | Espaces | `settings(data( UserModule ... ))` : une valeur hors de sa plage (columns 1 à 16, lines 1 à 16, bind : le numéro de l’objet, conf 1 à 4095), une clé qui ne s’applique pas à l’élément (cells, roles, lines : pad ; label, fmt, min, max, default : slider, dial, value ; conf, init : diffusion), une clé avant tout élément, ou un élément lié deux fois. |
-| 0884 | Espaces | `settings(data( UserModule ... ))` : un "texte" est attendu après la clé (un mot de plus de 8 caractères s’écrit entre guillemets). |
-| 0885 | Espaces | `settings(data( UserModule ... ))` : bind : un objet de l’application est attendu (Espaces : Projector n), puis un de ses réglages permis pour cet élément (status, mode : pad, value ; volume, morph, blur, delay : slider, dial, value ; config : value, diffusion ; une diffusion peut n’en nommer aucun). |
-| 0886 | Espaces | `settings(data( UserModule ... ))` : un module trop grand (64 éléments, 4096 caractères au plus), ou trop de modules dans les mêmes settings. |
-| 0887 | Espaces | `settings(data( UserModule ... ))` : un élément incomplet (un pad sans ses cases ; une diffusion sans bind). |
-| 0888 | Espaces | Module utilisateur : pas de mémoire pour lui, ou 255 modules utilisateurs déjà définis. |
-| 0889 | Espaces | `settings(data( UserModule ... ))` : le nom d’un élément a 8 caractères au plus, et n’est pas celui d’un autre élément du module. |
-| 0890 | Espaces | `settings(data( UserModule ... ))` : le texte d’une diffusion (`init`, ou la matrice identité) n’est pas une diffusion des entrées sur les sorties de la piste (« 1 > 1 ; 2 > 2, 3 0.5 »), ou aucun numéro de configuration n’est libre. |
-| 0891 | Espaces | `umod(...)` : une commande est attendue en premier argument (`` `set ``, `` `get ``, `` `apply ``, `` `on ``, `` `handler ``, `` `run ``, `` `power ``). |
-| 0892 | Espaces | `umod(..., module ...)` : aucun module utilisateur de ce nom ("nom"), de cet identifiant (1 à 255) ou de ce numéro (257 à 511). |
-| 0893 | Espaces | `` umod(`on ...) ``, `` umod(`handler ...) `` : une fonction (ou 0 pour la retirer) est attendue en dernier argument ; un geste s’écrit `` `left ``, `` `right ``, `` `Alt_left ``, `` `Shift_left ``, `` `Cmd_left ``, `` `Cmd_Shift_Alt_right `` ... ou `` `key `` (une ligne tapée). |
-| 0894 | Espaces | `umod(...)` : pas de mémoire pour les valeurs et les fonctions du module, ou plus de 32 fonctions `` `on `` dans un module. |
-| 0895 | Espaces | `umod(..., module, élément ...)` : le module n’a pas d’élément de ce nom (le nom donné à l’élément dans sa description, par exemple `` `diff ``). |
-| 0896 | Espaces | `` umod(`set, module, élément, valeur) `` : quatre arguments ; un nombre pour un pad, un slider, un dial, une valeur ; un séparateur n’a pas de valeur. |
-| 0897 | Espaces | `` umod(`apply, module, élément) `` : l’élément n’est pas une diffusion. |
-| 0898 | Espaces | Module utilisateur : une fonction donnée par `` umod(`on ...) `` ou `` umod(`handler ...) `` n’a pas pu être lancée (pas de processus libre, ou une erreur dans ses arguments) ; le System Log donne l’erreur. |
-| 0899 | Espaces | Module utilisateur : son script (`script "fichier"`) est introuvable ; cherché tel quel s’il contient un « / », sinon dans le dossier Data du projet, puis dans REAPER/Data/CMGS. |
-| 0900 | Espaces | `` umod(`power, module [, on]) `` : le module n’a pas de bouton On/Off (`power` dans sa description), ou on n’est pas un nombre (0 : Off). |
+| 0882 | Game Master, Espaces, Interstys, ScriptMaster | `settings(data( UserModule ... ))` : un nom est attendu après UserModule ("nom", non vide). |
+| 0883 | Game Master, Espaces, Interstys, ScriptMaster | `settings(data( UserModule ... ))` : une valeur hors de sa plage (columns 1 à 16, lines 1 à 16, groups 1 à 16, bind : le numéro de l’objet, conf 1 à 4095 ; scale log : 0 < min < max, sans bind), une clé qui ne s’applique pas à l’élément (cells, roles, lines : pad ; groups : dial ; label, fmt, min, max : slider, dial, value ; default : de même, et un pad sans bind, l’une de ses cases, à partir de 0 ; conf, init : diffusion), une clé avant tout élément, ou un élément lié deux fois. |
+| 0884 | Game Master, Espaces, Interstys, ScriptMaster | `settings(data( UserModule ... ))` : un "texte" est attendu après la clé (un mot de plus de 8 caractères s’écrit entre guillemets). |
+| 0885 | Game Master, Espaces, Interstys, ScriptMaster | `settings(data( UserModule ... ))` : bind : un objet de l’application est attendu (Espaces : Projector n), puis un de ses réglages permis pour cet élément (status, mode : pad, value ; volume, morph, blur, delay : slider, dial, value ; config : value, diffusion ; une diffusion peut n’en nommer aucun). |
+| 0886 | Game Master, Espaces, Interstys, ScriptMaster | `settings(data( UserModule ... ))` : un module trop grand (64 éléments, 4096 caractères au plus), ou trop de modules dans les mêmes settings. |
+| 0887 | Game Master, Espaces, Interstys, ScriptMaster | `settings(data( UserModule ... ))` : un élément incomplet (un pad sans ses cases ; une diffusion sans bind). |
+| 0888 | Game Master, Espaces, Interstys, ScriptMaster | Module utilisateur : pas de mémoire pour lui, ou 255 modules utilisateurs déjà définis. |
+| 0889 | Game Master, Espaces, Interstys, ScriptMaster | `settings(data( UserModule ... ))` : le nom d’un élément a 8 caractères au plus, et n’est pas celui d’un autre élément du module. |
+| 0890 | Game Master, Espaces, Interstys, ScriptMaster | `settings(data( UserModule ... ))` : le texte d’une diffusion (`init`, ou la matrice identité) n’est pas une diffusion des entrées sur les sorties de la piste (« 1 > 1 ; 2 > 2, 3 0.5 »), ou aucun numéro de configuration n’est libre. |
+| 0891 | Game Master, Espaces, Interstys, ScriptMaster | `umod(...)` : une commande est attendue en premier argument (`` `set ``, `` `get ``, `` `apply ``, `` `on ``, `` `handler ``, `` `run ``, `` `power ``, `` `show ``, `` `menu ``, `` `size ``, `` `bind ``, `` `preset ``, `` `onMemory ``, `` `memory ``, `` `reset `` ... : le message donne la liste). |
+| 0892 | Game Master, Espaces, Interstys, ScriptMaster | `umod(..., module ...)` : aucun module utilisateur de ce nom ("nom"), de cet identifiant (1 à 255) ou de ce numéro (257 à 511). |
+| 0893 | Game Master, Espaces, Interstys, ScriptMaster | `` umod(`on ...) ``, `` umod(`handler ...) ``, `` umod(`onSave\|`onLoad\|`onRandom\|`onHelp\|`onKey\|`onMemory ...) `` : une fonction (ou 0 pour la retirer) est attendue en dernier argument ; un geste s’écrit `` `left ``, `` `right ``, `` `Alt_left ``, `` `Shift_left ``, `` `Cmd_left ``, `` `Cmd_Shift_Alt_right `` ... ou `` `key `` (une ligne tapée). |
+| 0894 | Game Master, Espaces, Interstys, ScriptMaster | `umod(...)` : pas de mémoire pour les valeurs et les fonctions du module, ou plus de 32 fonctions `` `on `` dans un module. |
+| 0895 | Game Master, Espaces, Interstys, ScriptMaster | `umod(..., module, élément ...)` : le module n’a pas d’élément de ce nom (le nom donné à l’élément dans sa description, par exemple `` `diff ``). |
+| 0896 | Game Master, Espaces, Interstys, ScriptMaster | `` umod(`set, module, élément, valeur) `` : quatre arguments ; un nombre pour un pad, un slider, un dial, une valeur ; un séparateur n’a pas de valeur. |
+| 0897 | Game Master, Espaces, Interstys, ScriptMaster | `` umod(`apply, module, élément) `` : l’élément n’est pas une diffusion. |
+| 0898 | Game Master, Espaces, Interstys, ScriptMaster | Module utilisateur : une fonction donnée par `` umod(`on ...) ``, `` umod(`handler ...) ``, `` umod(`onMemory ...) ``, etc. n’a pas pu être lancée (pas de processus libre, ou une erreur dans ses arguments) ; le System Log donne l’erreur. |
+| 0899 | Game Master, Espaces, Interstys, ScriptMaster | Module utilisateur : son script (`script "fichier"`) est introuvable ; cherché tel quel s’il contient un « / », sinon dans le dossier Data du projet, puis dans REAPER/Data/CMGS. |
+| 0900 | Game Master, Espaces, Interstys, ScriptMaster | `` umod(`power, module [, on]) `` : le module n’a pas de bouton On/Off (`power` dans sa description), ou on n’est pas un nombre (0 : Off). |
+| 0901 | Game Master, Espaces, Interstys, ScriptMaster | `settings(data( UserModule ... ))` : un élément `matrix` sans taille (`rows n cols n`) ni lien (`bind Projector n`), un `bind` avec un réglage (une matrice montre les poids de l’objet), ou `scale` suivi d’autre chose que `lin` ou `dB`. |
+| 0902 | Espaces | `umod(..., module, matrice ...)` : une commande invalide sur un élément `matrix` (`get`, `set`, `size`, `bind`, `on` seulement), une case hors de la matrice, un bloc attendu ou trop petit, une matrice qui montre les poids d’un projecteur (lecture seule), ou `size` / `bind` sur un élément qui n’est pas une matrice. |
+| 0903 | Espaces | `` call(`target, n, m, rows, cols [, t]) `` : n n’est pas le numéro d’un projecteur, m n’est pas un bloc ou ne contient pas rows × cols valeurs, rows et cols hors de 1 … 128, t négatif, un nombre d’arguments faux, ou le projecteur est piloté par une vue d’une MetaSurface ou d’une Sound Brush. |
+| 0904 | Espaces | `` umod(`menu, module, "A\|B\|C" [, `config [, c]]) `` : les articles ne sont pas une chaîne, un argument après eux n’est pas `` `config ``, ou la configuration cochée n’est pas un nombre. |
+| 0905 | Espaces | Module utilisateur : l’élément `plan` n’existe que dans une application qui a un plan à montrer (la Scène d’Espaces). |
+| 0906 | Game Master, Espaces, Interstys, ScriptMaster | `` umod(`dots, module, pad, cell, c1 [, c2 [, c3]]) `` : l’élément n’est pas un pad sans `bind`, la case n’est pas un nombre de 0 à 63, ou une couleur n’est ni un nombre de 0 à 0xFFFFFF, ni `` `mute ``, ni `` `solo ``, ni -1 (aucune). |
+| 0907 | Game Master, Espaces, Interstys, ScriptMaster | Préset d’un module utilisateur (`UserModule "nom" preset n "ident" … End`) : un nom d’élément suivi de sa valeur (nombre ou chaîne) est attendu ; après `onLoad`, des nombres, des chaînes ou des symboles ; puis `End`. |
+| 0908 | Game Master, Espaces, Interstys, ScriptMaster | Préset d’un module utilisateur : le module n’existe pas, ou aucun de ses pads n’a la clé `presets`. |
+| 0909 | Game Master, Espaces, Interstys, ScriptMaster | `` umod(`preset, module, `save\|`load [, n]) `` : n n’est pas un nombre de 1 à 32 ; ou un préset est déjà en cours de lecture ou d’écriture. `` umod(`reset, module) `` : de même. `` umod(`random, module, x) ``, `` umod(`memory, module, x) `` : x n’est pas un nombre de 0 à 100. |
+| 0910 | Game Master, Espaces, Interstys, ScriptMaster | Préset d’un module utilisateur : le fichier n’existe pas (dossier Data du projet, puis REAPER/Data/CMGS-data/Presets), ou n’a pas pu être lu. |
+| 0911 | Game Master, Espaces, Interstys, ScriptMaster | Préset d’un module utilisateur : le fichier n’a pas pu être écrit (CMGS-auxiliary.eel arrêté, trop ancien ou occupé ; texte trop long). |
+| 0912 | Game Master, Espaces, Interstys, ScriptMaster | Préset d’un module utilisateur : la fonction `onSave` a échoué, dure plus de 10 s, ou n’a pas rendu un `array(...)` de nombres, de chaînes et de symboles. Rien n’est écrit. |
+| 0913 | Game Master, Espaces, Interstys, ScriptMaster | umod(`` `help `` ...) : forme incorrecte (`` `clear ``, `` `show ``, `` `hide ``, `` `title `` et un texte, des textes, `` `color `` ou `` `back `` et une couleur 0xRRGGBB). |
+| 0914 | tous | settings(data( ... £ nom ... )) : aucune variable externe de ce nom (elle se déclare avant : ext nom = valeur), ou elle n’a pas de valeur, ou c’est un bloc ou une fonction. Un nombre, une chaîne ou un symbole est attendu. |
+| 0915 | Interstys | get(`` `resource ``, "nom", `` `bus `` [, k [, n ou `` `free ``]]), get(`` `resource ``, "nom", `` `free ``) : le nom du propriétaire (1 à 32 caractères), le rang k de ce bus pour lui (depuis 1), un bus voulu n de 0 à 64 (0 : un bus libre) ou `` `free `` pour le rendre. |
+| 0916 | tous | umod(`` `instance ``, module [, `` `a `` [, `` `b `` ...] [, `` `own ``]]) : les noms (symboles) de 1 à 4 instances, ou 0, sont attendus. |
+| 0917 | Game Master, Espaces, Interstys, ScriptMaster | Menu Studio, Tools : la liste des outils n’a pas pu être lue : CMGS-auxiliary.eel ne tourne pas, est trop ancien (il faut la version 1.14 : relancer REAPER), ou est occupé. |
 
 ## Codes 1000 à 1999
 
 | Code | Application | Signification |
 |--------|----------------------|----------------------------------------------------------------------|
 | 1001 | tous | Compilateur : mémoire insuffisante pour compiler. |
-| 1002 | tous | Compilateur : débordement d'une table. |
+| 1002 | tous | Compilateur : débordement d'une table (par exemple un appel de plus de 250 arguments : pour une longue liste de constantes, employez `data`). |
 | 1003 | tous | Compilateur : mémoire insuffisante pour la table des variables locales. |
 | 1010 | tous | Compilateur : erreur en créant la table des constantes. |
 | 1016 | tous | Création d'un processus impossible : plus de place. |
@@ -450,7 +475,7 @@ plus utilisés : ils concernaient les anciens fichiers de configuration séparé
 | 2456 | Espaces | `settings(data( SoundBrush ... ))` : une clé des MetaSurfaces qu’une Sound Brush n’a pas (zone, aspect, surface, band, stretch, rule, edge). |
 | 2457 | Espaces | `settings(data( SoundBrush ... inputs ... ))` ou `outputs` : une permutation est attendue, des numéros de 1 à 128 tous différents. |
 | 2458 | Espaces | Sound Brush, export : aucune Sound Brush utilisée, le script CMGS-auxiliary.eel ne tourne pas, est trop ancien ou est occupé, le texte est trop long, ou le fichier n’a pas pu être écrit : rien n’est écrit. |
-| 2459 | Espaces | Hppos use : cette disposition des haut-parleurs n’est pas définie (hppos "nom" … ; d’abord). |
+| 2459 | Espaces | Hppos use : cette disposition des haut-parleurs (son nom, ou son numéro) n’est pas définie (hppos "nom" … ; d’abord). |
 | 2460 | Espaces | Projet : des enregistrements de la configuration trop grands, perdus au chargement. |
 | 2461 | Espaces | Configurations, copie ou renumérotation : un numéro de source (1 à 255) ou de diffusion (1 à 4094) est attendu. |
 | 2462 | Espaces | Configurations : ce numéro est déjà utilisé : supprimer d’abord la source ou la diffusion. |
@@ -460,7 +485,7 @@ plus utilisés : ils concernaient les anciens fichiers de configuration séparé
 | 2466 | Espaces | Configurations : pas de mémoire pour la copie. |
 | 2467 | Espaces | Export (Configurations, Trajectories) : le script CMGS-auxiliary.eel ne tourne pas, est trop ancien (à relancer), ou est occupé : rien n’est écrit. |
 | 2468 | Espaces | Export (Configurations, Trajectories) : le texte est trop long : rien n’est écrit. |
-| 2469 | Espaces | Hppos : trop de dispositions nommées des haut-parleurs (8 au plus). |
+| 2469 | Espaces | Hppos : trop de dispositions nommées des haut-parleurs (64 au plus). |
 | 2470 | Espaces | Numéro de trajectoire attendu, de 1 à 128 (trajectory). |
 | 2471 | Espaces | « nom », closed, open ou « : » attendu (trajectory). |
 | 2472 | Espaces | Coordonnée attendue, de −10 à 10 (trajectory ; ou plus de 4096 points). |
@@ -483,9 +508,9 @@ plus utilisés : ils concernaient les anciens fichiers de configuration séparé
 | 2490 | Espaces | Edit, settings : une valeur hors de sa plage (coordonnées, courbures, On / Off). |
 | 2491 | Espaces | Edit, settings : plus de 128 points. |
 | 2492 | Espaces | Numéro de source attendu, de 1 à 255 (source). |
-| 2493 | Espaces | « : » attendu après le numéro (source). |
+| 2493 | Espaces | « "nom" » ou « : » attendu après le numéro (source). |
 | 2494 | Espaces | Numéro de point attendu, de 1 à 128, suivi de « < » (source ; ou plus de 128 points). |
-| 2495 | Espaces | Coordonnée attendue, entre −1 et 1 (source). |
+| 2495 | Espaces | Coordonnée attendue, entre −1 et 1, ou LFE à la place des trois coordonnées (source). |
 | 2496 | Espaces | « , » ou « ; » attendu (source). |
 | 2497 | Espaces | Space (préset) : la source n’est pas déclarée. |
 | 2498 | Espaces | Space (préset) : un numéro de source (ou Mono) est attendu. |
@@ -503,6 +528,7 @@ plus utilisés : ils concernaient les anciens fichiers de configuration séparé
 | 2513 | Espaces | `settings(data( Reverb ... ))` : après mod, une entrée est attendue (Decay, Damping, Size ; Dry p, Send p) ; après send, dry, mod Dry, mod Send, un numéro de projecteur de 1 à 24. |
 | 2514 | Espaces | `settings(data( Reverb ... mod ... ))` : une source est attendue : B1 à B64 (ou 1 à 64), None ou Off. |
 | 2515 | Espaces | Reverb, export : le script CMGS-auxiliary.eel ne tourne pas, est trop ancien ou est occupé, le texte est trop long, ou le fichier n’a pas pu être écrit. |
+| 2516 | Espaces | Banks, Type a number... : un numéro de configuration dans [0, 4094] est attendu (0 : l'item vidé ; un numéro non défini est gardé, marqué « n ? »). |
 | 2520 | Espaces | `settings(data( Listener X ... ))` : un point d’écoute A, B, C, D (ou 1 à 4) est attendu après Listener. |
 | 2521 | Espaces | `settings(data( Listener ... ))` : une valeur hors de sa plage (channel 1 à 128 ou Auto ; level −60 à 24 dB ; at, room : des mètres, room 0,5 à 1000 ; yaw, roll −180 à 180 ; pitch −90 à 90 ; spacing 0 à 2 m ; angle 0 à 90 ; directivity 0 à 1 ; width 0 à 2 ; mindist 0,1 à 5 m ; outside 0, 1, 2 ou 4). |
 | 2522 | Espaces | `settings(data( Listener ... ))` : un mot de la liste de la clé est attendu (output Off, Stereo ; mode Replace, Add ; mute On, Off ; pair AB, XY, ORTF, NOS, Blumlein, MS, Mono ; delays Real, Aligned ; gain Distance, None ; outside Off, On). |
@@ -510,6 +536,26 @@ plus utilisés : ils concernaient les anciens fichiers de configuration séparé
 | 2524 | Espaces | `settings(data( Space n ... ))` : un projecteur 1 à 16 est attendu après Space. |
 | 2525 | Espaces | `settings(data( Space ... ))` : une valeur hors de sa plage (at, place x y z −4 à 4 ; size, place size 0,05 à 10 ; les angles −360 à 360 ; reach 0 à 3 ; level −120 à 12 dB ; rolloff 1 à 24 ; mix, spread 0 à 1 ; radius 0,05 à 1,5 ; glide 1 à 300 s ; speed −240 à 240 ; roomsize 1 à 2 ; space 1 à 255, None ou Mono), ou place sans trajectoire (A à H) ni path avant lui. |
 | 2526 | Espaces | `settings(data( Space ... ))` : un mot de la liste de la clé est attendu (mode Trajectory, Direct, Move ; attached, anim, limit On, Off ; law Equal, Radius, DBAP ; chain AB, ABC ... ABCDEFGH, AA ; pace Path, Points ; dyn Linear, Quad, Cubic, Quartic, Quintic, Exp, Circle, Sine, Elastic, Bounce ; frame Absolute, Trajectory). |
+| 2527 | Espaces | `settings(data( Bass ... ))` : une valeur hors de sa plage (freq 20 à 400 Hz ; sub, lfe −40 à 20 dB ; lfelp 20 à 400 Hz ou Off). |
+| 2528 | Espaces | `settings(data( Bass ... ))` : un mot de la liste de la clé est attendu (on On, Off ; order LR2, LR4, LR8 ; law Nearest, Distance, All). |
+| 2529 | Espaces | Bass, export : le script CMGS-auxiliary.eel ne tourne pas, est trop ancien ou est occupé, le texte est trop long, ou le fichier n’a pas pu être écrit. |
+| 2530 | Espaces | Edit, les points deviennent les haut-parleurs d’Espaces : l’éditeur n’a pas de point. |
+| 2531 | Espaces | Edit, les points deviennent les haut-parleurs d’Espaces : la disposition est refusée (l’erreur juste avant dans le log : un point hors du cadre, plus de mémoire) ; rien ne change. |
+| 2532 | Espaces | Edit, nouvelle disposition nommée des haut-parleurs : le nom a 31 caractères au plus. |
+| 2533 | Espaces | Edit, nouvelle disposition nommée des haut-parleurs : il y a déjà 64 dispositions nommées (module Configurations, vue Speakers : en supprimer une). |
+| 2534 | Espaces | Configurations, vue Speakers (renommer, copier, nommer) : le nom d’une disposition a 31 caractères au plus. |
+| 2535 | Espaces | Configurations, vue Speakers (renommer, copier, nommer) : une disposition porte déjà ce nom. |
+| 2536 | Espaces | Configurations, vue Speakers (copier, nommer) : il y a déjà 64 dispositions nommées : en supprimer une. |
+| 2537 | Espaces | Configurations, vue Speakers, export : le script CMGS-auxiliary.eel ne tourne pas, est trop ancien (à relancer), ou est occupé : rien n’est écrit. |
+| 2538 | Espaces | Configurations, vue Speakers, export : le texte est trop long : rien n’est écrit. |
+| 2539 | Espaces | Présets des projecteurs (sauver, copier, renuméroter) : un numéro de 0 à 511, un nom de 31 caractères au plus, ou les deux (12 Nappe). |
+| 2540 | Espaces | Présets des projecteurs (sauver, copier, psave) : plus de numéro libre, ou plus de mémoire. |
+| 2541 | Espaces | Configurations, vue Presets, export : le script CMGS-auxiliary.eel ne tourne pas, est trop ancien (à relancer), ou est occupé : rien n’est écrit. |
+| 2542 | Espaces | Configurations, vue Presets, export : le texte est trop long : rien n’est écrit. |
+| 2543 | Espaces | csave, touche # : la matrice d’un projecteur spatial (qui a une source) n’est pas une configuration. |
+| 2544 | Espaces | csave, touche # : le projecteur est Off, ou sa matrice est vide : rien n’est sauvé. |
+| 2545 | Espaces | csave, touche # : numéro de configuration (1 à 4094), nom, ou les deux, attendus. |
+| 2546 | Espaces | csave, touche # : plus de numéro libre pour la configuration, ou plus de mémoire. |
 | 2601 | Interstys | Numéro de lecteur (Reader) invalide. |
 | 2602 | Interstys | Numéro d'enregistreur (Writer) invalide. |
 | 2603 | Interstys | Lecteur non défini, ou pas en mode délai. |
