@@ -848,6 +848,7 @@ blocs d'Interstys (`Algorithm`, `Instance`...) peuvent être dans les mêmes set
 | `` call(`file, instance, ligne) `` | Interstys | le fichier son d'une ligne |
 | `Line id file ""` | settings d'Interstys | le fichier retiré : une ligne neuve et muette (1 s par défaut), la mémoire rendue |
 | `Line id file "…" maxlen s maxmem p` | settings d'Interstys | le début seulement d'un fichier trop long : *s* secondes au plus, ou ce que *p* % de la mémoire des lignes peut contenir |
+| `` call(`chan, instance, ligne) `` | Interstys | le nombre de canaux d'une ligne (ceux de son fichier : 1 pour un son mono) |
 | `` call(`maxlen, instance, ligne) `` | Interstys | les secondes lues d'un fichier trop long ; 0 s'il est lu en entier |
 | `` call(`status, instance, lecteur) `` | Interstys | l'état d'un lecteur : 1 s'il joue, + 2 s'il est Mute, + 4 s'il est Solo |
 | `pad … beside` | description, dans toute application | le pad est sur la même ligne que le pad qui le précède ; la largeur est partagée selon le nombre de cases |
@@ -878,13 +879,13 @@ noms des modules ; elle est incluse avant `mkModuleMenu`. Sa partie 2 donne les 
 
 ### Le tutoriel
 
-`CMGS-data/Scripts/Tutorials/Tuto-03-Grains.mSL` : quatre cases où déposer des sons, quatre lecteurs en grains, un Mixer, quatre
+`CMGS-data/Scripts/Tutorials/Tuto-03-Grains-1.0.mSL` : quatre cases où déposer des sons, quatre lecteurs en grains, un Mixer, quatre
 filtres pour trois bandes, 1 à 16 canaux par bande, une Reverb. Les bandes vont dans le bus 48, dont les canaux se suivent
 (« Séparées ») ou se superposent (« Ensemble ») ; la Reverb le lit en entier, et l'envoie dans `Out`.
 
 `Tuto-03-Grains-2.0.mSL` (Grains 2.0) : le même, avec quatre potentiomètres sous chaque case (`groups 4`), propres à chaque lecteur : taille,
 densité, vitesse, gain (`vol`). « Niveau » est devenu le gain des quatre entrées du Mixer. Module « Grains 2 », instance `grains2`, bus 47 : il
-peut servir à côté de Grains 1.0, (`Tuto-03-Grains.mSL`).
+peut servir à côté de Grains 1.0, (`Tuto-03-Grains-1.0.mSL`).
 
 Dans les deux (2026-12-28), un effet Scramble, à ses valeurs par défaut, suit le filtre du médium et un autre celui de l'aigu : en
 « Ensemble », les trois bandes d'un même canal se recombinaient presque exactement en leur signal d'origine. Le script de Grains 1.0 ne
