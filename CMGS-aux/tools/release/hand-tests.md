@@ -119,7 +119,7 @@ viennent pas de CMGS). Du plus important au moins important ; les parties sont i
 - [x] Memory use (2026-12-28 ; déposer de nouveau les trois Grains, un son long dans chacun) : menu Action, Memory use, 10 % dans chaque module : la
       ligne d'aide dit ce qui est lu, le son repart ; le menu : le choix coché, « free now » ; Default rend la longueur ; Mute et Solo gardés (1.0,
       2.0) ; le projet enregistré, rouvert : le choix est là. Dans un module sans cette fonction, l'entrée est grise.
-- [ ] CMGS Tools (2026-12-29 ; relancer REAPER, pour le script auxiliaire 1.14 ; un projet neuf, une piste de 8 canaux) :
+- [x] CMGS Tools (2026-12-29 ; relancer REAPER, pour le script auxiliaire 1.14 ; un projet neuf, une piste de 8 canaux) :
       1. Interstys, menu Studio, Tools… : Averse, Galets, Ressac, Squelette, sans préfixe ; en choisir un l'ouvre dans l'onglet ;
       2. un son (mono, puis stéréo) dans chacun ; les quatre jouent ensemble (Memory use à 10 %) ; Help ne parle plus de « Grains » ;
       3. Save, Load, Random dans Squelette et Averse ; le fichier s'appelle `CMGS-INT-Averse-Preset-1.mSL` ;

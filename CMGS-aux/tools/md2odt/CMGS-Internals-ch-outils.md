@@ -339,6 +339,92 @@ Fait le 29 décembre 2026, sans souci des projets antérieurs (décision de l'au
 Un numéro de version fait partie de l'outil, pas de son nom : « Grains 1 », « Grains 2 » et « Grains 3 » n'étaient pas trois
 versions, mais trois outils différents. Ils auront trois noms : Averse, Galets, Ressac.
 
+## Module, outil, graphe : que veut dire « retirer » ?
+
+*Réflexion, 29 décembre 2026. Le constat vient de l'auteur : un outil est aussi un module
+utilisateur ; « Remove » supprime tout ce qu'il utilise, « Delete a user module » ne retire que son écran. Le même jour,
+l'auteur a retenu les directions B et C, et répondu à la première question : oui, on veut parfois garder le son. Rien n'est encore écrit
+dans le code.*
+
+### Ce que font les commandes aujourd'hui
+
+| Commande | L'écran | Le graphe (Interstys) | Un projecteur emprunté (Espaces) | Les scripts en marche |
+|---|---|---|---|---|
+| fermer le panneau, Clear Tab | caché ; le module reste installé | reste | reste | continuent |
+| Action, « Delete a user module » | supprimé | **reste, et sonne** | rendu | continuent |
+| `UserModule "X" remove End`, dans un script | supprimé | reste, et sonne | rendu | continuent |
+| « Tools… », Remove | supprimé | supprimé, bus rendus | rendu | continuent |
+| Clear All | reste | supprimé, avec tout le reste | mis sur Off | arrêtés |
+
+Trois défauts apparaissent :
+
+1. **Deux mots voisins, deux effets différents.** Rien, dans « Delete » et « Remove », ne dit lequel garde le son.
+2. **Deux menus pour les mêmes objets.** Remove, dans « Tools… », liste tous les modules utilisateurs, outils ou non.
+3. **Un graphe orphelin.** Après Delete, l'instance joue encore, son bus reste réservé, et Remove ne peut plus rien : il ne connaît que
+   les modules installés. Il reste à déposer l'outil de nouveau (il retrouve son instance), puis à choisir Remove ; ou à la supprimer à la main.
+
+### Les concepts
+
+Le mot « module » recouvre trois choses :
+
+- **la façade** : l'écran, ses cases, ses curseurs, ses présets ;
+- **le graphe** : ce que le script a créé dans l'application (instances, bus) ou emprunté (un projecteur) ;
+- **le script** : ses fonctions, et ses boucles en marche.
+
+La vraie différence n'est donc pas entre « outil » et « module utilisateur » : un outil est un module utilisateur qui tient le contrat.
+Elle est entre un module qui **possède** son graphe et un module qui **regarde** quelque chose qui existe sans lui :
+
+- Averse possède son instance : sans lui, elle n'a pas de raison d'être ;
+- un tableau de bord posé sur un patch fait à la main ne possède rien : le retirer ne doit pas toucher au patch.
+
+Le code connaît déjà une partie de cette différence : ``umod(`instance …)`` dit quelle instance un module pilote. Mais « piloter » n'est pas
+« posséder », et c'est peut-être le mot qui manque.
+
+### Quatre directions
+
+| | Ce que cela change | Pour | Contre |
+|---|---|---|---|
+| **A. Garder les deux, mieux nommées** | « Remove the screen only », « Remove with its sound » | presque rien à écrire ; aucun effet nouveau | deux commandes à comprendre ; les orphelins restent |
+| **B. Une seule commande, qui demande** | « Remove… » : le menu dit ce que le module utilise, et propose les deux choix | un seul mot, un seul endroit ; le choix se fait en voyant ses effets | un clic de plus |
+| **C. La propriété, dite par le script** | le module déclare ce qu'il possède ; retirer enlève cela, et cela seul | rien à demander ; juste pour les outils et pour les tableaux de bord | un mot de plus dans mSL ; les scripts actuels à compléter |
+| **D. Tout est toujours retiré** | Delete devient Remove | le plus simple | perd un patch que l'on voulait garder |
+
+**Retenu par l'auteur** : B d'abord, puis C, qui donnerait à B son choix par défaut. Un seul « Remove… », dans le menu Action du Studio et
+dans celui du module ; « Tools… » ne servirait plus qu'à ouvrir un outil. D est à écarter : on ne peut pas revenir en arrière.
+
+Dans tous les cas, deux points sont utiles :
+
+- **les orphelins** : montrer les instances et les bus réservés qui n'ont plus de façade, et proposer de les retirer ;
+- **les scripts** : ``umod(`onRemove …)``, pour qu'un module arrête ses boucles et rende ce qu'il a emprunté.
+
+### Ce que cela donnerait (proposé)
+
+« Remove… » ouvre un menu qui nomme ce que le module utilise :
+
+```
+Remove Averse
+   The screen only : the sound goes on
+   The screen and its sound : instance averse (4 lines, 4 readers, 8 effects), bus 64
+```
+
+- **Un module qui possède son graphe** : les deux choix, le second coché (celui que l'on attend d'un outil).
+- **Un module qui pilote sans posséder** : le premier est coché ; le second dit que l'instance n'est pas à lui.
+- **Un module sans graphe** : un seul choix, « Remove it ».
+- **La propriété** se dirait là où le script nomme déjà son instance : ``umod(`instance, M, `averse, `own)``. Sans `` `own ``, il pilote.
+  Un bus réservé au nom du module lui appartient déjà.
+- **Garder le son** fait volontairement une instance sans écran. Elle reste visible au bas du même menu, « Without a screen : averse », d'où
+  on peut la retirer. Déposer l'outil de nouveau lui rend son écran, comme aujourd'hui.
+- **La propriété survit à l'écran** : elle est gardée avec l'instance, dans le projet ; sinon on ne saurait plus d'où vient l'orphelin.
+- ``UserModule "X" remove End`` ne demande rien : il garde son effet actuel, l'écran seul. Un mot de plus, `all`, retirerait tout.
+
+### Ce qu'il faut trancher
+
+1. Veut-on parfois garder le son en retirant l'écran ? **Oui** (l'auteur, 29 décembre 2026).
+2. Un outil retiré par erreur : le menu de confirmation suffit-il, ou faut-il pouvoir annuler ?
+3. Dans les autres applications, que possède un outil ? Un projecteur (Espaces) ; des clips, des générateurs (Game Master) ?
+4. Un graphe que l'utilisateur a modifié à la main appartient-il encore à l'outil ?
+5. Retirer un outil dont un autre écoute la sortie (« La source d'une case ») : prévenir, refuser, ou laisser faire ?
+
 ## La question à se poser
 
 À la fin de chaque développement, nouveau ou ancien, se demander :
@@ -364,6 +450,7 @@ Et noter la réponse ici, même en une ligne :
 | 2026-12-29 | l'auteur, après le menu Tools | retirer un outil et tout son graphe | faite |
 | 2026-12-29 | la boucle d'un outil retiré | ``umod(`onRemove …)`` : l'outil arrête ses scripts | proposé |
 | 2026-12-29 | l'auteur, -54 dB sur le canal 1, Averse et Galets sur Off (une valeur figée dans le câble d'un lecteur arrêté : corrigé dans Interstys) | l'essai de silence, dans la liste d'essais ; à rendre automatique | faite (à la main) ; proposé |
+| 2026-12-29 | l'auteur, Delete et Remove | la propriété d'un graphe ; une seule commande pour retirer ; les orphelins | décidé (B et C), à écrire |
 | 2026-12-29 | les GRM Tools | glisser entre présets, agitation, surface `xy` | proposé |
 
 ## Le lien avec les méta-algorithmes
@@ -405,3 +492,4 @@ Les étapes 0 et 1 précèdent la version 1.0 ; les suivantes viennent après el
 4. **Un outil ouvert** : que devient, à la mise à jour, un outil que l'utilisateur a modifié ? (proposé : il le renomme, et c'est le
    sien)
 5. **La source d'une case** : un outil écouté par un autre continue-t-il à sortir sur la piste ?
+6. **Retirer** : B et C sont retenus ; restent les questions 2 à 5 de « Module, outil, graphe ».
